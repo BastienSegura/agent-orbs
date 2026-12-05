@@ -990,10 +990,6 @@ def _setup_logging() -> None:
 def main() -> int:
     paths.ensure()
     _setup_logging()
-    try:
-        write_instructions()  # for the bridges not written in Python
-    except OSError:
-        log.exception("instructions.json")
     native.prepare_env()
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv)
@@ -1002,9 +998,13 @@ def main() -> int:
     app.setApplicationName("Agent Orbs")
     lock = QLockFile(str(paths.LOCK))
     lock.setStaleLockTime(0)
-    if not lock.tryLock(200):
+    if not lock.tryLock(200):  # several bridges may start the app at once: one wins
         log.info("already running")
         return 0
+    try:
+        write_instructions()  # for the bridges not written in Python
+    except OSError:
+        log.exception("instructions.json")
     manager = Manager()
     code = app.exec()
     manager.state.save(force=True)

@@ -166,3 +166,25 @@ def test_connect_codex_and_claude(tmp_path, monkeypatch):
     assert hooks["PreToolUse"][0]["matcher"] == "AskUserQuestion|ExitPlanMode"
     connect.connect_claude(remove=True)
     assert json.loads(settings.read_text(encoding="utf-8"))["hooks"] == {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]}
+
+
+def test_write_json_retries_and_never_leaves_a_temp_file(monkeypatch):
+    target = paths.ROOT / "probe.json"
+    real, calls = common.os.replace, []
+
+    def flaky(src, dst):
+        calls.append(1)
+        if len(calls) == 1:  # a reader has the file open for a moment
+            raise PermissionError("in use")
+        real(src, dst)
+
+    monkeypatch.setattr(common.time, "sleep", lambda s: None)
+    monkeypatch.setattr(common.os, "replace", flaky)
+    common.write_json(target, {"a": 1})
+    assert json.loads(target.read_text(encoding="utf-8")) == {"a": 1} and len(calls) == 2
+
+    monkeypatch.setattr(common.os, "replace", lambda src, dst: (_ for _ in ()).throw(PermissionError("in use")))
+    with pytest.raises(PermissionError):
+        common.write_json(target, {"a": 2})
+    assert not list(paths.ROOT.glob("probe.json.*.tmp"))
+    target.unlink()
