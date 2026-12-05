@@ -1,0 +1,8 @@
+{
+  "name": "agent-orbs",
+  "version": "0.1.0",
+  "description": "Gives a session a floating orb: status at a glance and a short spoken answer on click. Join with $orb, leave with $orb off.",
+  "author": { "name": "Bastien Ségura" },
+  "license": "MIT",
+  "repository": "https://github.com/BastienSegura/agent-orbs"
+}

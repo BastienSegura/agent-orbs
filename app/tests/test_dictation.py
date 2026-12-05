@@ -1,0 +1,180 @@
+"""Hold-to-talk with a fake microphone and transcriber."""
+
+import time
+
+import numpy as np
+import pytest
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import QApplication
+
+from agent_orbs import app as orbs_app
+from agent_orbs import paths, stt
+from test_manager import FakePlayer, FakeSpeaker, write_session
+
+
+class FakeDictation:
+    last = None
+
+    def __init__(self, transcriber, on_started, on_partial, on_final, on_error):
+        self.on_started, self.on_partial, self.on_final, self.on_error = on_started, on_partial, on_final, on_error
+        self.finished = self.cancelled = False
+        FakeDictation.last = self
+
+    def finish(self):
+        self.finished = True
+
+    def cancel(self):
+        self.cancelled = True
+
+
+@pytest.fixture()
+def manager(monkeypatch):
+    QApplication.instance() or QApplication([])
+    paths.ensure()
+    for folder in (paths.SESSIONS, paths.JOINED, paths.INBOX):
+        for f in folder.glob("*.json"):
+            f.unlink()
+    paths.APP_STATE.unlink(missing_ok=True)
+    monkeypatch.setattr(orbs_app, "Player", FakePlayer)
+    monkeypatch.setattr(orbs_app, "Speaker", FakeSpeaker)
+    monkeypatch.setattr(orbs_app, "Dictation", FakeDictation)
+    monkeypatch.setattr(orbs_app.Transcriber, "available", staticmethod(lambda: True))
+    m = orbs_app.Manager()
+    write_session("d1", working=False)
+    m._poll()
+    yield m
+    for orb in list(m.orbs.values()):
+        orb.close()
+
+
+def flush():
+    QApplication.processEvents()
+
+
+def test_hold_listen_click_send_delivers_to_the_inbox(manager):
+    orb = manager.orbs["d1"]
+    manager.begin_dictation(orb)
+    fake = FakeDictation.last
+    assert orb.mode == "listening"
+    assert manager.dictation.phase == "starting"
+
+    fake.on_started()
+    fake.on_partial("hello wor")
+    flush()
+    assert manager.dictation.phase == "listening"
+    assert manager.dictation.partial == "hello wor"
+
+    # no chime while the microphone is on
+    write_session("d1", working=False, replyId="t5", spoken={"turnId": "t5", "text": "Done."})
+    manager._poll()
+    assert "chime" not in manager.player.played
+
+    manager.send_dictation()
+    assert fake.finished and manager.dictation.phase == "transcribing" and orb.rendering
+
+    fake.on_final("Hello world.", 2.0)
+    flush()
+    assert manager.dictation is None and not orb.rendering
+    inbox = paths.INBOX / "d1.json"
+    assert inbox.exists() and '"Hello world."' in inbox.read_text(encoding="utf-8")
+    assert "Hello world." in (paths.LOGS / "transcripts.log").read_text(encoding="utf-8")
+
+    inbox.unlink()  # the bridge picked it up
+    manager._check_deliveries()
+    assert manager.notes["d1"].text == "Sent"
+
+
+def test_undelivered_text_goes_to_the_clipboard(manager):
+    manager._deliver("d1", "Please check the backlog.")
+    sid = "d1"
+    delivery_id, text, _ = manager.deliveries[sid]
+    manager.deliveries[sid] = (delivery_id, text, time.monotonic() - 1)
+    manager._check_deliveries()
+    assert QGuiApplication.clipboard().text() == "Please check the backlog."
+    assert "alert" in manager.player.played
+    assert not (paths.INBOX / "d1.json").exists()
+    assert "clipboard" in manager.notes["d1"].text
+
+
+def test_a_bridge_without_an_inbox_gets_the_clipboard(manager, monkeypatch):
+    from agent_orbs import native
+
+    opened = []
+    monkeypatch.setattr(native, "bring_forward", lambda pids, app: opened.append((pids, app)) or True)
+    write_session("d1", working=False, dictation="clipboard", app="Terminal")
+    manager._poll()
+    manager._deliver("d1", "Run the tests, please.")
+    assert QGuiApplication.clipboard().text() == "Run the tests, please."
+    assert not (paths.INBOX / "d1.json").exists() and "d1" not in manager.deliveries
+    assert opened == [([], "Terminal")]
+    assert manager.notes["d1"].text.startswith("Copied")
+    assert "alert" not in manager.player.played
+
+
+def test_drag_away_then_release_cancels(manager):
+    orb = manager.orbs["d1"]
+    manager.begin_dictation(orb)
+    fake = FakeDictation.last
+    manager.dictation_dragged(orb, 80)
+    assert manager.dictation.cancel_armed
+    manager.dictation_dragged(orb, 20)
+    assert not manager.dictation.cancel_armed
+    manager.dictation_dragged(orb, 75)
+    manager.dictation_released(orb)
+    assert manager.dictation is None and fake.cancelled
+    assert orb.mode == "idle"
+
+
+def test_click_elsewhere_cancels_but_not_the_holding_press(manager, monkeypatch):
+    from PySide6.QtCore import QPointF
+
+    from agent_orbs import native
+
+    orb = manager.orbs["d1"]
+    orb.move_center(QPointF(3000, 3000))  # far from the cursor
+    state = {"down": True}
+    monkeypatch.setattr(native, "left_button_down", lambda: state["down"])
+    manager._button_was_down = True  # the press that started the hold
+    orb.holding = True
+    manager.begin_dictation(orb)
+    manager._check_click_away()
+    assert manager.dictation is not None  # still the same press
+    state["down"] = False
+    orb.holding = False
+    manager._check_click_away()  # released: keeps listening
+    assert manager.dictation is not None
+    state["down"] = True
+    manager._check_click_away()  # a new click elsewhere
+    assert manager.dictation is None and FakeDictation.last.cancelled
+    assert manager.notes["d1"].text == "Cancelled"
+
+
+def test_release_nearby_keeps_listening(manager):
+    orb = manager.orbs["d1"]
+    manager.begin_dictation(orb)
+    manager.dictation_dragged(orb, 10)
+    manager.dictation_released(orb)
+    assert manager.dictation is not None
+
+
+def test_empty_transcript_sends_nothing(manager):
+    orb = manager.orbs["d1"]
+    manager.begin_dictation(orb)
+    FakeDictation.last.on_final("", 0.4)
+    flush()
+    assert not (paths.INBOX / "d1.json").exists()
+    assert manager.notes["d1"].text == "Nothing heard"
+
+
+def test_normalize_spoken_shortcuts():
+    assert stt.normalize("Dollar orb Life backlog") == "$orb Life backlog"
+    assert stt.normalize("Dollar Orb, please check.") == "$orb, please check."
+    assert stt.normalize("please dollar talk off") == "please $talk off"
+
+
+def test_find_pause():
+    rate = stt.RATE
+    loud = 0.2 * np.sin(np.linspace(0, 2000, rate * 7))
+    audio = np.concatenate([loud, np.zeros(rate), loud]).astype(np.float32)
+    cut = stt.find_pause(audio, not_before=rate * 6)
+    assert cut is not None and rate * 7 <= cut <= rate * 8

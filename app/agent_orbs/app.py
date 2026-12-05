@@ -1,0 +1,1012 @@
+"""The orb manager: sessions in, orbs out, clicks to speech."""
+
+from __future__ import annotations
+
+import logging
+import logging.handlers
+import math
+import random
+import sys
+import threading
+import time
+import uuid
+import zlib
+from dataclasses import dataclass
+from datetime import datetime
+from typing import NamedTuple
+
+import numpy as np
+from PySide6.QtCore import QLockFile, QObject, QPointF, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QCursor, QGuiApplication
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QMenu, QSlider, QWidget, QWidgetAction
+
+from . import look, native, paths, procs
+from .audio import Player, Voice
+from .bridge.common import write_instructions
+from .clouds import djb2_seed
+from .orb import Card, Orb
+from .speech import CHIMES, Speaker, alert, fallback_text, make_chime
+from .store import AppState, Config, Session, SessionFolder, read_json, write_json
+from .stt import Dictation, Transcriber
+
+log = logging.getLogger("orbs")
+
+FRAME_MS = 22  # about 45 frames per second
+POLL_MS = 700
+PASTE_KEY = "⌘V" if sys.platform == "darwin" else "Ctrl+V"
+
+WAITING_LINES = {
+    "butler": {
+        "permission prompt": "I'm afraid I need your approval to continue, sir.",
+        "input needed": "I need your answer before I can continue, sir.",
+        "": "I'm waiting for you, sir.",
+    },
+    "standard": {
+        "permission prompt": "I need your approval to continue.",
+        "input needed": "I need your answer before I can go on.",
+        "": "I'm waiting for you.",
+    },
+}
+
+
+CORAL_TEXT = QColor("#e0584b")
+GRAY_TEXT = QColor("#6e7781")
+CANCEL_DISTANCE = 60  # drag this far from the press point to cancel a dictation
+DELIVERY_TIMEOUT_S = 8.0
+
+
+class Item(NamedTuple):
+    key: str  # what "heard" is recorded against: the reply's turn id
+    text: str
+    render_key: str  # the audio for this exact text and voice
+
+
+@dataclass
+class Listening:
+    """The one dictation in progress."""
+
+    sid: str
+    run: int
+    worker: Dictation | None = None
+    phase: str = "starting"  # starting -> listening -> transcribing
+    partial: str = ""
+    cancel_armed: bool = False
+
+
+@dataclass
+class Note:
+    text: str
+    color: QColor
+    until: float
+
+
+class Manager(QObject):
+    speech_ready = Signal(str, str, object, str)
+    heard_started = Signal(int)
+    heard_partial = Signal(int, str)
+    heard_final = Signal(int, str, float)
+    heard_error = Signal(int, str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.config = Config()
+        self.state = AppState()
+        self.folder = SessionFolder()
+        self.player = Player()
+        self.speaker = Speaker(lambda *args: self.speech_ready.emit(*args))
+        self.speech_ready.connect(self._on_speech, Qt.ConnectionType.QueuedConnection)
+        queued = Qt.ConnectionType.QueuedConnection
+        self.heard_started.connect(self._on_heard_started, queued)
+        self.heard_partial.connect(self._on_heard_partial, queued)
+        self.heard_final.connect(self._on_heard_final, queued)
+        self.heard_error.connect(self._on_heard_error, queued)
+        self.transcriber = Transcriber()
+        self.dictation: Listening | None = None
+        self._runs = 0
+        self._button_was_down = False
+        self.render_failed: dict[str, str] = {}
+        self.quiet: set[str] = set()
+        self.auto_queue: list[tuple[str, str]] = []  # (session, answer) waiting to be auto-spoken
+        self.auto_playing: set[str] = set()
+        self.card_hold: dict[str, float] = {}  # session -> show the card until
+        self._hover_prev: set[str] = set()
+        self.notes: dict[str, Note] = {}
+        self.deliveries: dict[str, tuple[str, str, float]] = {}
+        self.card = Card(self)
+        self.orbs: dict[str, Orb] = {}
+        self.dying: list[Orb] = []
+        self.audio: dict[str, dict[str, np.ndarray]] = {}
+        self.in_flight: dict[str, str] = {}
+        self.want_play: dict[str, Item] = {}
+        self.voices: dict[str, Voice] = {}
+        self.playing_text: dict[str, str] = {}
+        self.announced: dict[str, str] = {}
+        self.menu_open: str | None = None
+        self.first_poll = True
+        self.chime = make_chime(self.chime_name)
+        self.alert = alert()
+        self._last = time.monotonic()
+
+        self._timer(FRAME_MS, self._tick)
+        self._timer(POLL_MS, self._poll)
+        self._timer(2000, self._heartbeat)
+        self._timer(3000, self._keep_on_top)
+        self._timer(4000, self.state.save)
+        self._heartbeat()
+        self._poll()
+        QTimer.singleShot(3000, self._preload_stt)
+        screens = QGuiApplication.instance()
+        if screens is not None:  # a screen plugged in or out: bring every orb back
+            for signal in (screens.screenAdded, screens.screenRemoved, screens.primaryScreenChanged):
+                signal.connect(lambda *_: QTimer.singleShot(800, self._rehome))
+        log.info("orbs started, profile %s", self.config.profile_name)
+
+    def _preload_stt(self) -> None:
+        """Load Parakeet in the background so the first dictation is quick."""
+        if Transcriber.available():
+            threading.Thread(target=self._safe_load, name="orb-stt-load", daemon=True).start()
+
+    def _safe_load(self) -> None:
+        try:
+            self.transcriber.load()
+        except Exception:
+            log.exception("loading Parakeet")
+
+    def _timer(self, ms: int, fn) -> QTimer:
+        timer = QTimer(self)
+        timer.timeout.connect(fn)
+        timer.start(ms)
+        return timer
+
+    @property
+    def private(self) -> bool:
+        return bool(self.config.data.get("private"))
+
+    @property
+    def chime_name(self) -> str:
+        """breath, bell, drop or off (an older true/false setting reads as breath/off)."""
+        value = self.config.data.get("chime", "breath")
+        if value is True:
+            return "breath"
+        if value is False:
+            return "off"
+        return value if value in CHIMES or value == "off" else "breath"
+
+    # ---------------------------------------------------------------- loop
+    def _tick(self) -> None:
+        now = time.monotonic()
+        dt = min(0.1, now - self._last)
+        self._last = now
+        for voice in self.player.collect_finished():
+            self._voice_ended(voice)
+        self._check_click_away()
+        for orb in list(self.orbs.values()):
+            orb.tick(dt, now)
+        for orb in list(self.dying):
+            orb.tick(dt, now)
+            if orb.fade < 0.02:
+                self.dying.remove(orb)
+        self._update_card(now)
+        self.card.tick(dt)
+
+    def _heartbeat(self) -> None:
+        try:
+            paths.ALIVE.write_text(str(int(time.time() * 1000)), encoding="utf-8")
+        except OSError:
+            log.exception("heartbeat")
+
+    def _keep_on_top(self) -> None:
+        for widget in [*self.orbs.values(), self.card]:
+            if widget.isVisible():
+                native.keep_on_top(widget)
+
+    # ---------------------------------------------------------------- sessions
+    def _poll(self) -> None:
+        changed, gone = self.folder.poll()
+        joined = {p.stem for p in paths.JOINED.glob("*.json")}
+        stale = {sid for sid, session in self.folder.sessions.items() if session.is_stale}
+        for sid in stale:  # its agent has ended: the bridge can't tidy up any more
+            if self.folder.sessions[sid].pid:
+                (paths.SESSIONS / f"{sid}.json").unlink(missing_ok=True)
+        for sid in list(self.orbs):
+            session = self.folder.sessions.get(sid)
+            if sid in gone or session is None or sid not in joined or sid in stale:
+                self._remove(sid)
+        for session in changed:
+            if session.id in joined and session.id not in stale:
+                self._upsert(session)
+        for sid, session in self.folder.sessions.items():
+            if sid in joined and sid not in self.orbs and sid not in stale:
+                self._upsert(session)
+        for orb in self.orbs.values():  # a screen went away: bring the orb back
+            if not orb.dragging and QGuiApplication.screenAt(orb.center_global().toPoint()) is None:
+                self._place(orb, self._free_slot(exclude=orb))
+        self._check_deliveries()
+        self.first_poll = False
+
+    def _upsert(self, session: Session) -> None:
+        if session.id not in self.orbs:
+            self._create_orb(session)
+        self._refresh(session.id)
+
+    def _create_orb(self, session: Session) -> Orb:
+        sid = session.id
+        saved = self.state.get(sid)
+        color_name = self._pick_color(sid, saved.get("color"))
+        size = saved.get("size") if saved.get("size") in look.SIZES else look.DEFAULT_SIZE
+        orb = Orb(self, sid, color_name, size)
+        orb.opacity = orb.opacity_now = min(1.0, max(0.2, float(saved.get("opacity", 1.0))))
+        pos = saved.get("pos")
+        center = QPointF(*pos) if isinstance(pos, list) and len(pos) == 2 else None
+        if center is None or QGuiApplication.screenAt(center.toPoint()) is None:
+            center = self._free_slot()
+        self.orbs[sid] = orb
+        orb.move_center(self._clamp(center, orb.diameter))
+        orb.show()
+        self.state.set(sid, color=color_name, size=size, seen=time.time())
+        log.info("orb for %s (%s, %s)", session.display_title, color_name, size)
+        return orb
+
+    def _remove(self, sid: str) -> None:
+        orb = self.orbs.pop(sid, None)
+        if orb is None:
+            return
+        voice = self.voices.pop(sid, None)
+        if voice:
+            self.player.fade_out(voice, 0.3)
+        self.want_play.pop(sid, None)
+        if self.dictation and self.dictation.sid == sid:
+            self.cancel_dictation()
+        orb.close_softly()
+        self.dying.append(orb)
+        log.info("orb removed for %s", sid)
+
+    def _pick_color(self, sid: str, saved: str | None) -> str:
+        """The saved colour; else one from a hash of the session id; else a free one."""
+        used = {orb.color_name for orb in self.orbs.values()}
+        if saved in look.PALETTES and saved not in used:
+            return saved
+        _seed, h = djb2_seed(sid)
+        hashed = look.COLORS[h % len(look.COLORS)]
+        if hashed not in used:
+            return hashed
+        for name in look.COLORS:
+            if name not in used:
+                return name
+        return saved if saved in look.PALETTES else hashed
+
+    def _waiting_line(self, session: Session) -> str:
+        """What the orb says while the session waits on me: the question and its
+        choices, the plan to approve, or what it needs permission for."""
+        butler = self.config.profile_name == "butler"
+        sir = ", sir" if butler else ""
+        what = session.waiting or ""
+        if what == "question" and session.waiting_question:
+            options = session.waiting_options
+            choices = ""
+            if len(options) > 1:
+                choices = " The choices are " + ", ".join(options[:-1]) + ", or " + options[-1] + "."
+            lead = "If I may, sir, a question." if butler else "A question for you."
+            return f"{lead} {session.waiting_question}{choices}"
+        if what == "plan":
+            return f"The plan is ready{sir}. Shall I go ahead?"
+        if what == "permission prompt":
+            action = session.waiting_detail or "continue"
+            return (f"I'm afraid I need your approval to {action}, sir." if butler
+                    else f"I need your approval to {action}.")
+        lines = WAITING_LINES.get(self.config.profile_name, WAITING_LINES["standard"])
+        return lines.get(what, lines[""])
+
+    def item_for(self, session: Session) -> Item | None:
+        if session.waiting:  # mid-turn too: a question is the thing to hear
+            key = f"wait:{session.waiting_since}"
+            text = self._waiting_line(session)
+        elif session.reply_id:
+            key = session.reply_id
+            if session.spoken_id == session.reply_id and session.spoken_text.strip():
+                text = session.spoken_text.strip()
+            else:
+                text = fallback_text(session.reply_text)
+        else:
+            return None
+        return self._item(key, text) if text.strip() else None
+
+    def _item(self, key: str, text: str) -> Item:
+        digest = zlib.crc32(f"{text}|{self.config.profile_name}".encode())
+        return Item(key, text, f"{key}|{digest:x}")
+
+    def _refresh(self, sid: str) -> None:
+        session = self.folder.sessions.get(sid)
+        orb = self.orbs.get(sid)
+        if session is None or orb is None:
+            return
+        if session.spoken_id and session.spoken_text.strip():
+            self._ensure_audio(sid, self._item(session.spoken_id, session.spoken_text.strip()))
+        item = self.item_for(session)
+        heard = self.state.get(sid).get("heard")
+        if self.dictation and self.dictation.sid == sid:
+            mode = "transcribing" if self.dictation.phase == "transcribing" else "listening"
+        elif sid in self.voices:
+            mode = "playing"
+        elif session.working and not session.waiting:  # waiting on me is not working
+            mode = "working"
+        elif item and item.key != heard:
+            playable = item.render_key in self.audio.get(sid, {}) or self.render_failed.get(sid) == item.render_key
+            if playable:
+                mode = "ready"
+            else:  # still being voiced: the spinner turns, no chime until it can be heard
+                mode = "working"
+                self._ensure_audio(sid, item)
+                if self.first_poll:
+                    self.quiet.add(item.key)  # an old answer at start-up: no chime when it's ready
+        else:
+            mode = "idle"
+        if mode == "ready" and item and self.announced.get(sid) != item.key:
+            self.announced[sid] = item.key
+            if self.first_poll or item.key in self.quiet:
+                orb.quiet_ready()
+            else:
+                orb.arrive()
+                self._chime()
+                if self.state.get(sid).get("autospeak"):
+                    self._auto_play(sid, item.key)
+        orb.mode = mode
+
+    # ---------------------------------------------------------------- speech
+    def _ensure_audio(self, sid: str, item: Item) -> None:
+        if item.render_key in self.audio.get(sid, {}) or self.in_flight.get(sid) == item.render_key:
+            return
+        self.in_flight[sid] = item.render_key
+        self.speaker.render(sid, item.render_key, item.text, self.config.profile)
+
+    def _on_speech(self, sid: str, render_key: str, samples, engine: str) -> None:
+        if self.in_flight.get(sid) == render_key:
+            del self.in_flight[sid]
+        wanted = self.want_play.get(sid)
+        if samples is None:
+            log.warning("no audio for %s", sid)
+            self.render_failed[sid] = render_key  # don't hide the answer: show it as ready
+            if wanted and wanted.render_key == render_key:
+                self.want_play.pop(sid, None)
+                if sid in self.orbs:
+                    self.orbs[sid].rendering = False
+                self.player.play(self.alert, 0.8, tag="alert")
+            self._refresh(sid)
+            return
+        cache = self.audio.setdefault(sid, {})
+        cache[render_key] = samples
+        while len(cache) > 3:
+            cache.pop(next(iter(cache)))
+        log.info("audio ready for %s: %.1f s (%s)", sid, len(samples) / 24000, engine)
+        if wanted and wanted.render_key == render_key:
+            self.want_play.pop(sid, None)
+            self._start_voice(sid, wanted, samples)
+        else:
+            self._refresh(sid)  # now it can be heard: ready, with the chime
+
+    def _chime(self) -> None:
+        if self.dictation is None and self.chime_name != "off":  # no chime while the mic is on
+            self.player.play(self.chime, 0.8, tag="chime")
+
+    def _start_voice(self, sid: str, item: Item, samples: np.ndarray) -> None:
+        orb = self.orbs.get(sid)
+        if orb is None:
+            return
+        for other, voice in list(self.voices.items()):  # one voice at a time
+            if other != sid:
+                self.player.fade_out(voice, 0.4)
+        orb.rendering = False
+        self.voices[sid] = self.player.play(samples, 1.0, tag=sid)
+        self.playing_text[sid] = item.text
+        self.state.set(sid, heard=item.key, lastSpoken=item.text, seen=time.time())
+        self.state.save()
+        self._refresh(sid)
+
+    def _voice_ended(self, voice: Voice) -> None:
+        sid = voice.tag
+        if self.voices.get(sid) is voice:
+            del self.voices[sid]
+            self.playing_text.pop(sid, None)
+            if sid in self.auto_playing:  # an auto-spoken answer: keep its card a while
+                self.auto_playing.discard(sid)
+                linger = int(self.state.get(sid).get("linger", 0))
+                if linger > 0:
+                    self.card_hold[sid] = time.monotonic() + linger
+            self._refresh(sid)
+        self._resume_auto()
+
+    def _resume_auto(self) -> None:
+        """The next queued auto-spoken answer, once nothing plays and the mic is off."""
+        if not self.voices and self.dictation is None and self.auto_queue:
+            next_sid, next_key = self.auto_queue.pop(0)
+            QTimer.singleShot(400, lambda: self._auto_start(next_sid, next_key))
+
+    def _auto_play(self, sid: str, key: str) -> None:
+        """Auto speak: play a new answer on its own, after the chime, one at a time."""
+        if self.voices or self.dictation is not None:
+            if (sid, key) not in self.auto_queue:
+                self.auto_queue.append((sid, key))
+            return
+        QTimer.singleShot(900, lambda: self._auto_start(sid, key))
+
+    def _auto_start(self, sid: str, key: str) -> None:
+        session = self.folder.sessions.get(sid)
+        orb = self.orbs.get(sid)
+        if session is None or orb is None or self.dictation is not None:
+            return
+        item = self.item_for(session)
+        if item is None or item.key != key or self.state.get(sid).get("heard") == key:
+            return  # already heard, or a newer answer came
+        if self.voices:
+            self._auto_play(sid, key)
+            return
+        self.auto_playing.add(sid)
+        orb.pending_play = True
+        self._begin(sid, item)
+
+    # ---------------------------------------------------------------- dictation
+    def begin_dictation(self, orb: Orb) -> None:
+        """Hold for 0.3 s: the orb turns coral and the microphone opens."""
+        if self.dictation is not None:
+            return
+        if not Transcriber.available():
+            orb.holding = False
+            self._note(orb.sid, "The speech model is missing", GRAY_TEXT, 4)
+            self.player.play(self.alert, 0.8, tag="alert")
+            return
+        for voice in list(self.voices.values()):  # starting stops playback
+            self.player.fade_out(voice, 0.3)
+        orb.pending_play = False
+        self.want_play.pop(orb.sid, None)
+        self._runs += 1
+        run = self._runs
+        self.dictation = Listening(orb.sid, run)
+        self.dictation.worker = Dictation(
+            self.transcriber,
+            on_started=lambda: self.heard_started.emit(run),
+            on_partial=lambda text: self.heard_partial.emit(run, text),
+            on_final=lambda text, seconds: self.heard_final.emit(run, text, seconds),
+            on_error=lambda message: self.heard_error.emit(run, message),
+        )
+        self.notes.pop(orb.sid, None)
+        self._refresh(orb.sid)
+        log.info("dictation started for %s", orb.sid)
+
+    def dictation_dragged(self, orb: Orb, distance: float) -> None:
+        if self.dictation and self.dictation.sid == orb.sid:
+            self.dictation.cancel_armed = distance > CANCEL_DISTANCE
+
+    def dictation_released(self, orb: Orb) -> None:
+        """End of the hold: cancel if dragged away, else keep listening."""
+        if self.dictation and self.dictation.sid == orb.sid and self.dictation.cancel_armed:
+            self.cancel_dictation()
+
+    def send_dictation(self) -> None:
+        d = self.dictation
+        if d is None or d.phase == "transcribing" or d.worker is None:
+            return
+        d.phase = "transcribing"
+        orb = self.orbs.get(d.sid)
+        if orb:
+            orb.rendering = True
+        d.worker.finish()
+        self._refresh(d.sid)
+
+    def cancel_dictation(self) -> None:
+        d, self.dictation = self.dictation, None
+        if d is None:
+            return
+        if d.worker:
+            d.worker.cancel()
+        orb = self.orbs.get(d.sid)
+        if orb:
+            orb.rendering = False
+            orb.holding = False
+        log.info("dictation cancelled for %s", d.sid)
+        self._note(d.sid, "Cancelled", GRAY_TEXT, 1.5)
+        self._refresh(d.sid)
+        self._resume_auto()
+
+    def _check_click_away(self) -> None:
+        """While listening, a new left click anywhere but on the orb cancels."""
+        down = native.left_button_down()
+        if down is None:  # unknown on this system: right-click or drag away cancels
+            return
+        pressed_now = down and not self._button_was_down
+        self._button_was_down = down
+        d = self.dictation
+        if not pressed_now or d is None or d.phase not in ("starting", "listening"):
+            return
+        orb = self.orbs.get(d.sid)
+        if orb is not None and not orb.holding and not orb.contains(QPointF(QCursor.pos())):
+            log.info("click away from the orb")
+            self.cancel_dictation()
+
+    def _current(self, run: int) -> Listening | None:
+        return self.dictation if self.dictation and self.dictation.run == run else None
+
+    def _on_heard_started(self, run: int) -> None:
+        d = self._current(run)
+        if d and d.phase == "starting":
+            d.phase = "listening"
+
+    def _on_heard_partial(self, run: int, text: str) -> None:
+        d = self._current(run)
+        if d:
+            d.partial = text
+
+    def _on_heard_final(self, run: int, text: str, seconds: float) -> None:
+        d = self._current(run)
+        if d is None:
+            return
+        self.dictation = None
+        orb = self.orbs.get(d.sid)
+        if orb:
+            orb.rendering = False
+        self._log_transcript(d.sid, text, seconds)
+        self._deliver(d.sid, text)
+        self._refresh(d.sid)
+        self._resume_auto()
+
+    def _on_heard_error(self, run: int, message: str) -> None:
+        d = self._current(run)
+        if d is None:
+            return
+        self.dictation = None
+        orb = self.orbs.get(d.sid)
+        if orb:
+            orb.rendering = False
+            orb.holding = False
+        log.warning("dictation failed: %s", message)
+        self._note(d.sid, message, GRAY_TEXT, 5)
+        self.player.play(self.alert, 0.8, tag="alert")
+        self._refresh(d.sid)
+
+    def _log_transcript(self, sid: str, text: str, seconds: float) -> None:
+        line = f"{datetime.now().isoformat(timespec='seconds')}\t{sid}\t{seconds:.1f}s\t{text}\n"
+        try:
+            with open(paths.LOGS / "transcripts.log", "a", encoding="utf-8") as fh:
+                fh.write(line)
+        except OSError:
+            log.exception("transcript log")
+
+    def _deliver(self, sid: str, text: str) -> None:
+        """Hands the text to the session's bridge, which submits it as my
+        prompt; a bridge that can't goes through the clipboard."""
+        if not text.strip():
+            self._note(sid, "Nothing heard", GRAY_TEXT, 3)
+            return
+        session = self.folder.sessions.get(sid)
+        if session is None or session.dictation != "inbox":
+            QGuiApplication.clipboard().setText(text)
+            self._open_session(session)
+            self._note(sid, f"Copied · paste it with {PASTE_KEY}", GRAY_TEXT, 6)
+            log.info("dictation for %s copied to the clipboard", sid)
+            return
+        delivery_id = uuid.uuid4().hex
+        write_json(paths.INBOX / f"{sid}.json", {"id": delivery_id, "text": text, "at": int(time.time() * 1000)})
+        self.deliveries[sid] = (delivery_id, text, time.monotonic() + DELIVERY_TIMEOUT_S)
+        self._note(sid, "Sending…", GRAY_TEXT, DELIVERY_TIMEOUT_S + 1)
+
+    def _check_deliveries(self) -> None:
+        for failed in paths.INBOX.glob("*.failed.json"):
+            data = read_json(failed) or {}
+            failed.unlink(missing_ok=True)
+            sid = failed.name[: -len(".failed.json")]
+            self.deliveries.pop(sid, None)
+            self._delivery_failed(sid, str(data.get("text", "")), str(data.get("error", "")))
+        for sid, (delivery_id, text, deadline) in list(self.deliveries.items()):
+            pending = paths.INBOX / f"{sid}.json"
+            if not pending.exists():
+                del self.deliveries[sid]
+                self._note(sid, "Sent", GRAY_TEXT, 1.5)
+                log.info("dictation delivered to %s", sid)
+            elif time.monotonic() > deadline:
+                del self.deliveries[sid]
+                pending.unlink(missing_ok=True)
+                self._delivery_failed(sid, text, "the session did not pick it up")
+
+    def _delivery_failed(self, sid: str, text: str, why: str) -> None:
+        """Never lose a word: the text goes to the clipboard, with an alert."""
+        if text:
+            QGuiApplication.clipboard().setText(text)
+        log.warning("dictation not delivered to %s: %s", sid, why)
+        self.player.play(self.alert, 0.8, tag="alert")
+        self._note(sid, "Couldn't send · copied to the clipboard", CORAL_TEXT, 6)
+
+    def _note(self, sid: str, text: str, color: QColor, seconds: float) -> None:
+        self.notes[sid] = Note(text, color, time.monotonic() + seconds)
+
+    # ---------------------------------------------------------------- input
+    def orb_clicked(self, orb: Orb) -> None:
+        sid = orb.sid
+        if sid in self.voices:  # second click: stop, with a short fade
+            self.player.fade_out(self.voices[sid], 0.5)
+            return
+        if orb.pending_play or sid in self.want_play:
+            orb.pending_play = False
+            orb.rendering = False
+            self.want_play.pop(sid, None)
+            return
+        session = self.folder.sessions.get(sid)
+        if session is None or (session.working and not session.waiting):
+            return
+        item = self.item_for(session)
+        if item is None:
+            last = self.state.get(sid).get("lastSpoken")
+            item = self._item("replay", last) if last else None
+        if item is None:
+            return
+        orb.pending_play = True
+        QTimer.singleShot(350, lambda: self._begin(sid, item))
+
+    def _begin(self, sid: str, item: Item) -> None:
+        orb = self.orbs.get(sid)
+        if orb is None or not orb.pending_play:
+            return
+        orb.pending_play = False
+        samples = self.audio.get(sid, {}).get(item.render_key)
+        if samples is not None:
+            self._start_voice(sid, item, samples)
+        else:
+            self.want_play[sid] = item
+            orb.rendering = True
+            self._ensure_audio(sid, item)
+
+    def orb_moved(self, orb: Orb) -> None:
+        center = self._clamp(orb.center_global(), orb.diameter)
+        orb.move_center(center)
+        self.state.set(orb.sid, pos=[round(center.x()), round(center.y())])
+        self.state.save()
+
+    def show_menu(self, orb: Orb, pos) -> None:
+        sid = orb.sid
+        session = self.folder.sessions.get(sid)
+        menu = QMenu()
+        header = QAction(session.display_title if session else "Agent session", menu)
+        header.setEnabled(False)
+        menu.addAction(header)
+        menu.addSeparator()
+
+        saved = self.state.get(sid)
+        size_index = look.SIZES.index(int(orb.diameter)) if int(orb.diameter) in look.SIZES else 1
+        self._slider_row(menu, "Size", 0, len(look.SIZES) - 1, size_index, 1,
+                         lambda v: self._resize(orb, look.SIZES[v]), lambda v: f"{look.SIZES[v]} pt", ticks=True)
+        transparency = round((1 - orb.opacity) * 100)
+        self._slider_row(menu, "Transparency", 0, 80, transparency, 5,
+                         lambda v: self.set_opacity(orb, 1 - v / 100), lambda v: f"{v}%")
+        self._slider_row(menu, "Keep card", 0, 30, int(saved.get("linger", 0)), 1,
+                         lambda v: self.set_linger(orb, v), lambda v: "off" if v == 0 else f"{v} s")
+        auto_act = menu.addAction("Auto speak")
+        auto_act.setCheckable(True)
+        auto_act.setChecked(bool(saved.get("autospeak")))
+        menu.addSeparator()
+
+        colour_act = menu.addAction("Change colour")
+        open_act = menu.addAction("Open session")
+        remove_act = menu.addAction("Remove orb")
+        reset_act = menu.addAction("Reset all positions")
+        cancel_act = menu.addAction("Cancel dictation")
+        cancel_act.setEnabled(self.dictation is not None)
+        menu.addSeparator()
+        chime_menu = menu.addMenu("Chime")
+        chime_acts = {}
+        for name in [*CHIMES, "off"]:
+            act = chime_menu.addAction(name.capitalize())
+            act.setCheckable(True)
+            act.setChecked(name == self.chime_name)
+            chime_acts[act] = name
+        voice_menu = menu.addMenu("Voice")
+        voice_acts = {}
+        for name in self.config.data["profiles"]:
+            act = voice_menu.addAction(name.capitalize())
+            act.setCheckable(True)
+            act.setChecked(name == self.config.profile_name)
+            voice_acts[act] = name
+        private_act = menu.addAction("Hide from screen sharing")
+        private_act.setCheckable(True)
+        private_act.setChecked(self.private)
+        private_act.setVisible(native.CAN_HIDE_FROM_CAPTURE)
+        quit_act = menu.addAction("Quit orbs")
+
+        self.menu_open = sid
+        try:
+            chosen = menu.exec(pos)
+        finally:
+            self.menu_open = None
+        if chosen is auto_act:
+            self.state.set(sid, autospeak=auto_act.isChecked())
+            self.state.save()
+            log.info("auto speak for %s: %s", sid, auto_act.isChecked())
+        elif chosen is colour_act:
+            self.change_colour(orb)
+        elif chosen is open_act:
+            self._open_session(session)
+        elif chosen is remove_act:
+            for folder in (paths.JOINED, paths.SESSIONS):
+                (folder / f"{sid}.json").unlink(missing_ok=True)
+            self._remove(sid)
+        elif chosen is reset_act:
+            self._reset_positions()
+        elif chosen is cancel_act:
+            self.cancel_dictation()
+        elif chosen in chime_acts:
+            self.set_chime(chime_acts[chosen])
+        elif chosen in voice_acts:
+            self.config.set("profile", voice_acts[chosen])
+            self.audio.clear()
+            log.info("voice profile: %s", voice_acts[chosen])
+        elif chosen is private_act:
+            self.config.set("private", private_act.isChecked())
+            for widget in [*self.orbs.values(), self.card]:
+                widget.apply_private(self.private)
+        elif chosen is quit_act:
+            QApplication.quit()
+
+    @staticmethod
+    def _slider_row(menu: QMenu, label: str, low: int, high: int, value: int, step: int,
+                    on_change, describe, ticks: bool = False) -> None:
+        """A labelled slider inside the menu; it acts at once as it moves."""
+        holder = QWidget()
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(12, 4, 12, 4)
+        name = QLabel(label)
+        name.setFixedWidth(78)
+        row.addWidget(name)
+        slider = QSlider(Qt.Orientation.Horizontal)
+        slider.setRange(low, high)
+        slider.setSingleStep(step)
+        slider.setPageStep(step)
+        if ticks:
+            slider.setTickPosition(QSlider.TickPosition.TicksBelow)
+        slider.setValue(value)
+        slider.setFixedWidth(140)
+        shown = QLabel(describe(value))
+        shown.setFixedWidth(44)
+
+        def moved(v: int) -> None:
+            if step > 1 and v % step:
+                slider.setValue(round(v / step) * step)
+                return
+            shown.setText(describe(v))
+            on_change(v)
+
+        slider.valueChanged.connect(moved)
+        row.addWidget(slider)
+        row.addWidget(shown)
+        action = QWidgetAction(menu)
+        action.setDefaultWidget(holder)
+        menu.addAction(action)
+
+    def set_opacity(self, orb: Orb, opacity: float) -> None:
+        orb.opacity = min(1.0, max(0.2, opacity))
+        self.state.set(orb.sid, opacity=round(orb.opacity, 2))
+        self.state.save()
+
+    def set_linger(self, orb: Orb, seconds: int) -> None:
+        """How long the card stays after the mouse leaves, or after an auto-spoken answer."""
+        self.state.set(orb.sid, linger=int(seconds))
+        self.state.save()
+
+    def set_chime(self, name: str) -> None:
+        """Choose the arrival chime; a preview plays at once."""
+        self.config.set("chime", name)
+        if name != "off":
+            self.chime = make_chime(name)
+            self.player.play(self.chime, 0.8, tag="chime")
+        log.info("chime: %s", name)
+
+    def change_colour(self, orb: Orb) -> str:
+        """Another colour at random, among those no other visible orb has."""
+        used = {o.color_name for o in self.orbs.values()}
+        choices = [name for name in look.COLORS if name not in used] or [
+            name for name in look.COLORS if name != orb.color_name
+        ]
+        name = random.choice(choices)
+        orb.set_color(name)
+        self.state.set(orb.sid, color=name)
+        self.state.save()
+        log.info("colour of %s: %s", orb.sid, name)
+        return name
+
+    def _resize(self, orb: Orb, size: int) -> None:
+        orb.set_diameter(size)
+        self.state.set(orb.sid, size=size)
+        self.state.save()
+
+    def _open_session(self, session: Session | None) -> None:
+        """Brings forward the window that shows the session: its agent's own,
+        or the nearest ancestor's (the terminal), or the app it names."""
+        if session is None:
+            return
+        if not native.bring_forward(procs.lineage(session.pid), session.app):
+            log.warning("could not bring the window of %s forward", session.id)
+
+    # ---------------------------------------------------------------- placement
+    def _free_slot(self, exclude: Orb | None = None, taken: list[QPointF] | None = None) -> QPointF:
+        """Main screen, dock height: three from the bottom-left corner, then
+        three from the bottom-right, then the next row up."""
+        screen = QGuiApplication.primaryScreen()
+        geo, full = screen.availableGeometry(), screen.geometry()
+        bottom = geo.bottom()
+        if geo.height() >= full.height():  # taskbar hidden: leave it room to slide up
+            bottom -= 52
+        step, edge = max(look.SIZES) + 12, max(look.SIZES) * 0.8 + 6  # the largest size never overlaps
+        if taken is None:
+            taken = [o.center_global() for o in self.orbs.values() if o is not exclude]
+        for row in range(10):
+            y = bottom - 74 - row * step
+            xs = [geo.left() + edge + i * step for i in range(3)] + [geo.right() - edge - i * step for i in range(3)]
+            for x in xs:
+                if all(math.hypot(x - c.x(), y - c.y()) > step * 0.6 for c in taken):
+                    return QPointF(x, y)
+        return QPointF(geo.center())
+
+    def _clamp(self, center: QPointF, diameter: float) -> QPointF:
+        screen = QGuiApplication.screenAt(center.toPoint()) or QGuiApplication.primaryScreen()
+        geo = screen.geometry()
+        r = diameter / 2 + 4
+        x = min(max(center.x(), geo.left() + r), geo.right() - r)
+        y = min(max(center.y(), geo.top() + r), geo.bottom() - r)
+        return QPointF(x, y)
+
+    def _place(self, orb: Orb, center: QPointF) -> None:
+        center = self._clamp(center, orb.diameter)
+        orb.move_center(center)
+        self.state.set(orb.sid, pos=[round(center.x()), round(center.y())])
+
+    def _rehome(self) -> None:
+        """After a screen change: sizes redone for the new scale, every orb on a
+        screen that exists (its own place if still visible), back on top."""
+        log.info("screens changed: %s", [s.name() for s in QGuiApplication.screens()])
+        taken: list[QPointF] = []
+        for orb in self.orbs.values():
+            center = orb.center_global()
+            orb._resize_for(orb.diameter)
+            if QGuiApplication.screenAt(center.toPoint()) is None:
+                center = self._free_slot(exclude=orb, taken=taken)
+            center = self._clamp(center, orb.diameter)
+            orb.move_center(center)
+            taken.append(center)
+            self.state.set(orb.sid, pos=[round(center.x()), round(center.y())])
+            if orb.isVisible():
+                native.keep_on_top(orb)
+        self.card.hide_soft()
+        self.state.save()
+
+    def _reset_positions(self) -> None:
+        self.state.drop_positions()
+        taken: list[QPointF] = []
+        for orb in self.orbs.values():
+            center = self._free_slot(taken=taken)
+            orb.move_center(center)
+            taken.append(center)
+        self.state.save(force=True)
+
+    # ---------------------------------------------------------------- card
+    def _card_title(self, session: Session) -> str:
+        title = session.display_title
+        if session.folder and session.folder.lower() not in title.lower():
+            title = f"{title} · {session.folder}"
+        return title
+
+    def _card_body(self, orb: Orb, session: Session, now: float, held: bool) -> str:
+        if orb.sid in self.voices:
+            return self.playing_text.get(orb.sid, "")
+        if session.waiting:  # what it waits on me for
+            if session.waiting == "question" and session.waiting_question:
+                options = "\n".join(f"• {o}" for o in session.waiting_options)
+                return session.waiting_question + (f"\n{options}" if options else "")
+            if session.waiting == "plan":
+                return "The plan is ready for your approval."
+            if session.waiting_detail:
+                return f"Approval needed to {session.waiting_detail}."
+            return "The agent is waiting for you."
+        if session.working:
+            return session.last_prompt
+        if orb.mode == "idle" and (held or now - orb.hover_since >= 1.5):
+            return self.state.get(orb.sid).get("lastSpoken", "")
+        return ""
+
+    @staticmethod
+    def _card_status(session: Session) -> str:
+        return "Waiting for you" if session.waiting else ""
+
+    def _track_hover(self, now: float) -> None:
+        """When the mouse leaves an orb, its card stays for its "Keep card" time."""
+        current = {o.sid for o in self.orbs.values() if o.hovered and not o.dragging and not o.closing}
+        for sid in self._hover_prev - current:
+            linger = int(self.state.get(sid).get("linger", 0))
+            if linger > 0:
+                self.card_hold[sid] = now + linger
+        self._hover_prev = current
+        for sid, until in list(self.card_hold.items()):
+            if now > until or sid not in self.orbs:
+                del self.card_hold[sid]
+
+    def _update_card(self, now: float) -> None:
+        self._track_hover(now)
+        if self.menu_open:
+            self.card.hide_soft()
+            return
+        d = self.dictation  # dictating: always shown, coral status and live words
+        if d and d.sid in self.orbs and d.sid in self.folder.sessions:
+            status = {
+                "starting": "Starting microphone…",
+                "listening": "Listening · Click to send",
+                "transcribing": "Transcribing…",
+            }[d.phase]
+            if d.cancel_armed:
+                status = "Release to cancel"
+            self.card.show_for(
+                self.orbs[d.sid], self._card_title(self.folder.sessions[d.sid]),
+                status=status, status_grey=d.cancel_armed, live=d.partial, follow_hover=False,
+            )
+            return
+        for sid, note in list(self.notes.items()):  # a short notice: sent, failed, nothing heard
+            if now > note.until:
+                del self.notes[sid]
+            elif sid in self.orbs and sid in self.folder.sessions:
+                self.card.show_for(
+                    self.orbs[sid], self._card_title(self.folder.sessions[sid]),
+                    status=note.text, status_grey=note.color != CORAL_TEXT, follow_hover=False,
+                )
+                return
+        hovered = [o for o in self.orbs.values() if o.hovered and not o.dragging and not o.closing]
+        if hovered:
+            orb = hovered[-1]
+            session = self.folder.sessions.get(orb.sid)
+            if session is not None:
+                self.card.show_for(orb, self._card_title(session), status=self._card_status(session),
+                                   body=self._card_body(orb, session, now, False))
+                return
+        # without the mouse: an answer being auto-spoken, then the card kept for a while
+        shown = [sid for sid in self.auto_playing if sid in self.voices and int(self.state.get(sid).get("linger", 0)) > 0]
+        shown += sorted(self.card_hold, key=lambda s: self.card_hold[s], reverse=True)
+        for sid in shown:
+            orb, session = self.orbs.get(sid), self.folder.sessions.get(sid)
+            if orb is not None and session is not None and not orb.closing:
+                body = self._card_body(orb, session, now, True)
+                self.card.show_for(orb, self._card_title(session), status=self._card_status(session),
+                                   body=body, follow_hover=False)
+                return
+        self.card.hide_soft()
+
+
+def _setup_logging() -> None:
+    handler = logging.handlers.RotatingFileHandler(
+        paths.LOGS / "orbs.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8"
+    )
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    root.addHandler(handler)
+    logging.getLogger("phonemizer").setLevel(logging.ERROR)  # a harmless warning per sentence
+    if sys.stderr is not None:
+        root.addHandler(logging.StreamHandler())
+    sys.excepthook = lambda *exc: logging.getLogger("orbs").error("uncaught", exc_info=exc)
+
+
+def main() -> int:
+    paths.ensure()
+    _setup_logging()
+    try:
+        write_instructions()  # for the bridges not written in Python
+    except OSError:
+        log.exception("instructions.json")
+    native.prepare_env()
+    QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+    app = QApplication(sys.argv)
+    native.prepare(app)
+    app.setQuitOnLastWindowClosed(False)
+    app.setApplicationName("Agent Orbs")
+    lock = QLockFile(str(paths.LOCK))
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(200):
+        log.info("already running")
+        return 0
+    manager = Manager()
+    code = app.exec()
+    manager.state.save(force=True)
+    lock.unlock()
+    return code

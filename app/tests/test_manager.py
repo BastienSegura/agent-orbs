@@ -1,0 +1,320 @@
+"""The click flow with audio and speech stubbed: nothing reaches the speakers."""
+
+import json
+import time
+
+import numpy as np
+import pytest
+from PySide6.QtWidgets import QApplication
+
+from agent_orbs import app as orbs_app
+from agent_orbs import paths
+
+
+class FakeVoice:
+    def __init__(self, tag):
+        self.tag = tag
+        self.done = False
+
+
+class FakePlayer:
+    def __init__(self):
+        self.played = []
+        self.faded = []
+        self._finished = []
+
+    def play(self, samples, gain=1.0, tag=""):
+        voice = FakeVoice(tag)
+        self.played.append(tag)
+        return voice
+
+    def fade_out(self, voice, seconds=0.5):
+        voice.done = True
+        self.faded.append(voice.tag)
+        self._finished.append(voice)
+
+    def collect_finished(self):
+        done, self._finished = self._finished, []
+        return done
+
+
+class FakeSpeaker:
+    def __init__(self, on_done):
+        self.on_done = on_done
+        self.jobs = []
+
+    def render(self, sid, key, text, profile):
+        self.jobs.append((sid, key, text))
+        self.on_done(sid, key, np.zeros(2400, dtype=np.float32), "fake")
+
+
+@pytest.fixture()
+def manager(monkeypatch):
+    QApplication.instance() or QApplication([])
+    paths.ensure()
+    for folder in (paths.SESSIONS, paths.JOINED):
+        for f in folder.glob("*.json"):
+            f.unlink()
+    paths.APP_STATE.unlink(missing_ok=True)
+    monkeypatch.setattr(orbs_app, "Player", FakePlayer)
+    monkeypatch.setattr(orbs_app, "Speaker", FakeSpeaker)
+    m = orbs_app.Manager()
+    yield m
+    for orb in list(m.orbs.values()):
+        orb.close()
+
+
+def write_session(sid, **fields):
+    now = int(time.time() * 1000)
+    (paths.JOINED / f"{sid}.json").write_text(json.dumps({"id": sid}), encoding="utf-8")
+    data = {"id": sid, "heartbeat": now, "title": "Test", "folder": "life", "dictation": "inbox", **fields}
+    path = paths.SESSIONS / f"{sid}.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    # make sure the poll sees a new mtime even within the same clock tick
+    stamp = time.time() + len(json.dumps(data)) * 1e-6
+    import os
+
+    os.utime(path, (stamp, stamp))
+
+
+def flush():
+    QApplication.processEvents()
+
+
+def test_working_then_ready_chimes_and_click_plays(manager):
+    write_session("s1", working=True, lastPrompt="Do the thing")
+    manager._poll()
+    orb = manager.orbs["s1"]
+    assert orb.mode == "working"
+    manager.orb_clicked(orb)  # a working orb ignores clicks
+    assert not orb.pending_play
+
+    write_session("s1", working=False, replyId="t1", replyText="Done. Long written reply.",
+                  spoken={"turnId": "t1", "text": "Done, sir."})
+    manager._poll()
+    flush()
+    assert orb.mode == "ready"
+    assert "chime" in manager.player.played  # arrival: chime
+    assert any(text == "Done, sir." for _, _, text in manager.speaker.jobs)  # rendered silently, early
+
+    manager.orb_clicked(orb)
+    assert orb.pending_play
+    manager._begin("s1", manager.item_for(manager.folder.sessions["s1"]))
+    flush()
+    assert orb.mode == "playing"
+    assert manager.state.get("s1")["heard"] == "t1"
+    assert manager.state.get("s1")["lastSpoken"] == "Done, sir."
+
+    manager.orb_clicked(orb)  # second click: fade out and stop
+    manager._tick()
+    assert "s1" in manager.player.faded
+    assert orb.mode == "idle"
+
+
+def test_no_spoken_version_reads_the_cleaned_reply(manager):
+    write_session("s2", working=False, replyId="t9", replyText="## Result\n\nAll **three** checks passed.")
+    manager._poll()
+    item = manager.item_for(manager.folder.sessions["s2"])
+    assert item.text == "Result. All three checks passed."
+
+
+def test_first_poll_does_not_chime(manager):
+    write_session("s3", working=False, replyId="t2", spoken={"turnId": "t2", "text": "Ready."})
+    manager.first_poll = True
+    manager._poll()
+    flush()  # the audio arrives after the first poll
+    assert manager.orbs["s3"].mode == "ready"
+    assert "chime" not in manager.player.played
+
+
+def test_colors_are_unique_and_kept(manager):
+    for sid in ("a", "b", "c"):
+        write_session(sid, working=False)
+    manager._poll()
+    colors = [manager.orbs[s].color_name for s in ("a", "b", "c")]
+    assert len(set(colors)) == 3
+    assert manager.state.get("b")["color"] == colors[1]
+
+
+def test_change_colour_picks_another_free_one(manager):
+    for sid in ("a", "b"):
+        write_session(sid, working=False)
+    manager._poll()
+    other = manager.orbs["b"].color_name
+    before = manager.orbs["a"].color_name
+    for _ in range(20):
+        name = manager.change_colour(manager.orbs["a"])
+        assert name not in (before, other)
+        assert manager.state.get("a")["color"] == name
+        before = name
+
+
+def test_chime_choice_previews_and_off_is_silent(manager):
+    assert manager.chime_name in ("breath", "bell", "drop", "off")
+    manager.set_chime("drop")
+    assert manager.config.data["chime"] == "drop" and manager.player.played[-1] == "chime"
+    manager.set_chime("off")
+    played = len(manager.player.played)
+    manager._chime()
+    assert len(manager.player.played) == played  # nothing plays
+    manager.config.data["chime"] = True  # an older setting
+    assert manager.chime_name == "breath"
+    manager.set_chime("breath")  # leave the shared test settings as found
+
+
+def test_waiting_session_asks_once(manager):
+    write_session("w", working=False, waiting={"what": "permission prompt", "since": 5})
+    manager._poll()
+    item = manager.item_for(manager.folder.sessions["w"])
+    assert item.key == "wait:5" and "approval" in item.text
+    flush()
+    assert manager.orbs["w"].mode == "ready"
+
+
+def test_removed_join_removes_the_orb(manager):
+    write_session("r", working=False)
+    manager._poll()
+    assert "r" in manager.orbs
+    (paths.JOINED / "r.json").unlink()
+    manager._poll()
+    assert "r" not in manager.orbs
+
+
+class SlowSpeaker(FakeSpeaker):
+    """Holds the audio back until `finish` is called."""
+
+    def render(self, sid, key, text, profile):
+        self.jobs.append((sid, key, text))
+
+    def finish(self):
+        for sid, key, _text in self.jobs:
+            self.on_done(sid, key, np.zeros(2400, dtype=np.float32), "fake")
+
+
+def test_no_chime_until_the_answer_can_be_heard(monkeypatch):
+    QApplication.instance() or QApplication([])
+    paths.ensure()
+    for folder in (paths.SESSIONS, paths.JOINED):
+        for f in folder.glob("*.json"):
+            f.unlink()
+    monkeypatch.setattr(orbs_app, "Player", FakePlayer)
+    monkeypatch.setattr(orbs_app, "Speaker", SlowSpeaker)
+    m = orbs_app.Manager()
+    m.config.data["chime"] = "breath"
+    try:
+        write_session("slow", working=False, replyId="t7", spoken={"turnId": "t7", "text": "Ready, sir."})
+        m._poll()
+        flush()
+        assert m.orbs["slow"].mode == "working"  # spinner while the voice renders
+        assert "chime" not in m.player.played
+        m.speaker.finish()
+        flush()
+        assert m.orbs["slow"].mode == "ready" and "chime" in m.player.played
+    finally:
+        for orb in list(m.orbs.values()):
+            orb.close()
+
+
+def test_auto_speak_plays_a_new_answer_and_keeps_the_card(manager):
+    manager.config.data["chime"] = "breath"
+    write_session("auto", working=False)
+    manager._poll()
+    manager.state.set("auto", autospeak=True, linger=10)
+    write_session("auto", working=False, replyId="t3", spoken={"turnId": "t3", "text": "Done, sir."})
+    manager._poll()
+    flush()
+    assert manager.orbs["auto"].mode == "ready" and "chime" in manager.player.played
+    manager._auto_start("auto", "t3")  # what the timer does after the chime
+    assert "auto" in manager.voices and "auto" in manager.auto_playing
+    assert manager.state.get("auto")["heard"] == "t3"
+    manager.player.fade_out(manager.voices["auto"])
+    manager._tick()
+    assert "auto" not in manager.voices
+    assert manager.card_hold["auto"] > time.monotonic() + 8  # the card stays about 10 s
+
+
+def test_auto_speak_waits_for_the_one_playing(manager):
+    for sid in ("p1", "p2"):
+        write_session(sid, working=False, replyId=f"r-{sid}", spoken={"turnId": f"r-{sid}", "text": "Hello."})
+    manager._poll()
+    flush()
+    manager._auto_start("p1", "r-p1")
+    manager._auto_play("p2", "r-p2")  # p1 is speaking: p2 waits its turn
+    assert manager.auto_queue == [("p2", "r-p2")] and "p2" not in manager.voices
+
+
+def test_card_stays_after_the_mouse_leaves(manager):
+    write_session("hold", working=False)
+    manager._poll()
+    manager.set_linger(manager.orbs["hold"], 12)
+    manager._hover_prev = {"hold"}  # it was hovered; now it isn't
+    manager._track_hover(time.monotonic())
+    assert 11 < manager.card_hold["hold"] - time.monotonic() <= 12
+    manager.set_linger(manager.orbs["hold"], 0)
+    manager.card_hold.clear()
+    manager._hover_prev = {"hold"}
+    manager._track_hover(time.monotonic())
+    assert "hold" not in manager.card_hold  # off: it goes as before
+
+
+def test_transparency_is_kept_per_orb(manager):
+    write_session("glass", working=False)
+    manager._poll()
+    orb = manager.orbs["glass"]
+    manager.set_opacity(orb, 0.4)
+    assert orb.opacity == 0.4 and manager.state.get("glass")["opacity"] == 0.4
+    manager.set_opacity(orb, 0.05)
+    assert orb.opacity == 0.2  # never fully invisible
+
+
+def test_rehome_keeps_orbs_on_a_screen(manager):
+    from PySide6.QtCore import QPointF
+
+    write_session("far", working=False)
+    manager._poll()
+    orb = manager.orbs["far"]
+    orb.move_center(QPointF(50000, 50000))  # where an unplugged screen was
+    manager._rehome()
+    from PySide6.QtGui import QGuiApplication
+
+    assert QGuiApplication.screenAt(orb.center_global().toPoint()) is not None
+
+
+def test_a_question_mid_turn_is_ready_to_hear(manager):
+    write_session("ask", working=True, lastPrompt="Do it",
+                  waiting={"what": "question", "since": 42, "question": "Which colour do you prefer?",
+                           "options": ["Teal", "Gold", "Red"]})
+    manager._poll()
+    flush()
+    session = manager.folder.sessions["ask"]
+    item = manager.item_for(session)
+    assert item.key == "wait:42"
+    assert "Which colour do you prefer?" in item.text and "Teal, Gold, or Red" in item.text
+    assert manager.orbs["ask"].mode == "ready"  # no more spinner while it waits on me
+    body = manager._card_body(manager.orbs["ask"], session, time.monotonic(), True)
+    assert body.startswith("Which colour do you prefer?") and "• Gold" in body
+    assert manager._card_status(session) == "Waiting for you"
+
+
+def test_a_permission_says_what_it_is_for(manager):
+    write_session("perm", working=True, waiting={"what": "permission prompt", "since": 7,
+                                                 "detail": "run a command: restart the orb app"})
+    manager._poll()
+    text = manager.item_for(manager.folder.sessions["perm"]).text
+    assert "approval to run a command: restart the orb app" in text
+
+
+def test_a_press_in_the_margin_is_ignored(manager):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtTest import QTest
+
+    write_session("m1", working=False)
+    manager._poll()
+    orb = manager.orbs["m1"]
+    orb.move_center(QPointF(400, 400))
+    QTest.mousePress(orb, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(2, 2))
+    assert not orb.pressed
+    middle = QPoint(orb.width() // 2, orb.height() // 2)
+    QTest.mousePress(orb, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, middle)
+    assert orb.pressed
+    QTest.mouseRelease(orb, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, middle)

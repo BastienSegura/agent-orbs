@@ -1,0 +1,482 @@
+import type { EngineInterface, Register } from 'claude-code'
+
+// Agent orbs: the Claude Code mod bridge (docs/protocol.md). A session joins
+// with `$orb` (optionally `$orb <1-4 word name>` or `$orb "name"`) and leaves
+// with `$orb off`. While joined, this mod keeps sessions/<id>.json in the orb
+// data folder up to date, adds the orb instructions to the prompt, gives the
+// model the orb_say tool for its spoken version, and submits dictated text
+// from inbox/<id>.json as the user's prompt.
+
+type Engine = EngineInterface
+type Spoken = { turnId: string; text: string }
+// What the session waits on: a question (with its choices), a plan to
+// approve, or a permission for the tool it was about to use.
+type Waiting = { what: string; since: number; question?: string; options?: string[]; detail?: string }
+type ToolSeen = { tool: string; detail: string }
+
+const TOOL = 'orb_say'
+const TOOL_LISTED = 'mcp__agent-orbs__orb_say'
+const HEARTBEAT_MS = 15_000
+const APP_ALIVE_MS = 8_000
+// Prompts the user wrote: the terminal, Remote Control, and the desktop app (an SDK host).
+const USER_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
+const REMINDER = `(Orb on: end this turn with one \`${TOOL}\` call holding the spoken version, in the style given earlier.)`
+
+// The orb app writes the full instructions, with each voice profile's
+// speaking style, to instructions.json; this is the fallback until it has run.
+const COMMON = `# Agent orb (spoken answers)
+
+The user follows this session through a floating orb on their screen. When they click it, it reads aloud a short spoken version of your answer.
+
+At the end of every turn, as your last step before the final written reply, call the \`${TOOL}\` tool once with that spoken version:
+- 1 to 3 short sentences of plain spoken English, written for the ear.
+- No markdown, lists, file paths, code, URLs, commit hashes or other IDs: name things in words instead ("the orb notes", "the last commit").
+- Lead with the outcome. When the user must decide something, end with one short question.
+- On your first call, and when the topic changes, also pass \`title\`: 2 to 5 words naming what this session is about.
+The written reply stays complete and unchanged. Never play audio yourself: the orb plays only when the user clicks it.`
+
+
+// The session's state. Module variables start over at a reload; the
+// session file on disk is rewritten from them at the next event.
+const S = {
+  root: '',
+  sep: '/',
+  sid: '',
+  cwd: '',
+  app: '', // the app that shows the session: Claude in the desktop app
+  agentPid: undefined as { pid: number; started: number } | undefined,
+  joined: false,
+  name: '',
+  modelTitle: '',
+  profile: 'butler',
+  working: false,
+  turnId: undefined as string | undefined,
+  lastPrompt: '',
+  replyId: undefined as string | undefined,
+  replyText: '',
+  spoken: undefined as Spoken | undefined,
+  waiting: undefined as Waiting | undefined,
+  disposeTool: undefined as (() => Promise<void>) | undefined,
+  lastLaunch: 0,
+  asking: undefined as Waiting | undefined, // a question or plan dialog is open
+  lastTool: undefined as ToolSeen | undefined, // the tool a permission prompt would be about
+  instructed: false, // the full orb instructions are in the conversation
+  spokenFresh: false, // orb_say ran since the last turn started
+  delivering: false, // a dictated prompt is being picked up
+  ready: undefined as Promise<void> | undefined,
+}
+
+async function instructions($: Engine): Promise<{ full: string; reminder: string }> {
+  const known = await readJson($, file('instructions.json'))
+  const profiles = (known?.profiles ?? {}) as Record<string, unknown>
+  const full = profiles[S.profile] ?? profiles.butler
+  const reminder = typeof known?.reminder === 'string' ? known.reminder : REMINDER
+  return { full: typeof full === 'string' ? full : COMMON, reminder }
+}
+
+function file(...parts: string[]): string {
+  return [S.root, ...parts].join(S.sep)
+}
+
+function folderName(path: string): string {
+  return path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? ''
+}
+
+function toolDetail(tool: string, args: Record<string, unknown>): string {
+  const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
+  if (tool === 'Bash' || tool === 'PowerShell') {
+    const what = text(args.description)
+    return what ? `run a command: ${what.charAt(0).toLowerCase()}${what.slice(1)}` : 'run a command'
+  }
+  if (tool === 'Edit' || tool === 'Write' || tool === 'NotebookEdit') {
+    const name = folderName(text(args.file_path) || text(args.notebook_path))
+    return name ? `edit ${name}` : 'edit a file'
+  }
+  if (tool === 'WebFetch') {
+    const host = text(args.url).replace(/^[a-z]+:\/\//i, '').split('/')[0] ?? ''
+    return host ? `open a page on ${host}` : 'open a web page'
+  }
+  if (tool === 'WebSearch') return 'search the web'
+  const parts = tool.split('__')
+  return `use ${(parts[parts.length - 1] ?? tool).replace(/_/g, ' ')}`
+}
+
+function describeAsk(tool: string, args: Record<string, unknown>, since: number): Waiting {
+  if (tool === 'ExitPlanMode') return { what: 'plan', since, question: 'Shall I go ahead with the plan?' }
+  const questions = Array.isArray(args.questions) ? (args.questions as Array<Record<string, unknown>>) : []
+  const first = questions[0] ?? {}
+  const options = Array.isArray(first.options)
+    ? (first.options as Array<Record<string, unknown>>).map(o => String(o.label ?? '')).filter(Boolean)
+    : []
+  let question = typeof first.question === 'string' ? first.question.trim() : ''
+  if (questions.length > 1) question += ` (and ${questions.length - 1} more)`
+  return { what: 'question', since, question, options }
+}
+
+function parseOrb(raw: string): { leave: boolean; join: boolean; name: string } | undefined {
+  const text = raw.replace(/\bdollar\s+orb\b/gi, '$orb') // dictated
+  if (!/(^|\s)\$orb\b/i.test(text)) return undefined
+  if (/(^|\s)\$orb\s+off\b/i.test(text)) return { leave: true, join: false, name: '' }
+  const quoted = text.match(/\$orb\s+["“']([^"”'\n]{1,40})["”']/i)?.[1]
+  if (quoted) return { leave: false, join: true, name: quoted.trim() }
+  const rest = text.trim().match(/^\$orb(?:\s+(.+?))?[.!]?$/is)?.[1]?.trim() ?? ''
+  const words = rest ? rest.split(/\s+/) : []
+  const isName = words.length > 0 && words.length <= 4 && !rest.includes('\n') && rest.length <= 40
+  return { leave: false, join: true, name: isName ? rest : '' }
+}
+
+// The orb data folder, by the app's rule: AGENT_ORBS_HOME, else per
+// operating system.
+async function dataRoot($: Engine): Promise<{ root: string; sep: string }> {
+  const { platform } = await $.session.info()
+  const sep = platform === 'windows' ? '\\' : '/'
+  const override = await $.env.get('AGENT_ORBS_HOME')
+  if (override) return { root: override.replace(/[\\/]+$/, ''), sep }
+  if (platform === 'windows') return { root: `${(await $.env.get('LOCALAPPDATA')) ?? ''}\\AgentOrbs`, sep }
+  const home = (await $.env.get('HOME')) ?? ''
+  if (platform === 'macos') return { root: `${home}/Library/Application Support/AgentOrbs`, sep }
+  const data = (await $.env.get('XDG_DATA_HOME')) || `${home}/.local/share`
+  return { root: `${data}/agent-orbs`, sep }
+}
+
+async function init($: Engine): Promise<void> {
+  if (!S.ready) {
+    S.ready = (async () => {
+      const { root, sep } = await dataRoot($)
+      S.root = root
+      S.sep = sep
+      S.sid = await $.session.id()
+      S.cwd = await $.session.cwd()
+    })()
+  }
+  await S.ready
+}
+
+async function readJson($: Engine, path: string): Promise<Record<string, unknown> | undefined> {
+  try {
+    const text = await $.fs.read(path)
+    return typeof text === 'string' ? JSON.parse(text) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function loadProfile($: Engine): Promise<void> {
+  const config = await readJson($, file('config.json'))
+  S.profile = typeof config?.profile === 'string' ? config.profile : 'butler'
+}
+
+async function save($: Engine): Promise<void> {
+  if (!S.joined) return
+  const now = await $.clock.now()
+  const state = {
+    id: S.sid,
+    agent: 'claude-code',
+    title: S.name || S.modelTitle,
+    folder: folderName(S.cwd),
+    cwd: S.cwd,
+    app: S.app,
+    pid: S.agentPid?.pid ?? null,
+    pidStarted: S.agentPid?.started ?? null,
+    dictation: 'inbox',
+    working: S.working,
+    waiting: S.waiting ?? null,
+    lastPrompt: S.lastPrompt.slice(0, 600),
+    replyId: S.replyId ?? null,
+    replyText: S.replyText.slice(0, 12_000),
+    spoken: S.spoken ?? null,
+    heartbeat: now,
+  }
+  try {
+    await $.fs.write(file('sessions', `${S.sid}.json`), JSON.stringify(state, null, 1))
+  } catch (err) {
+    $.ui.log(`agent-orbs: could not write the session file (${String(err)})`)
+  }
+}
+
+// launch.json (written by setup) holds the command that starts the app.
+async function launchCommand($: Engine, extra: string[] = []): Promise<string[] | undefined> {
+  const launch = await readJson($, file('launch.json'))
+  const argv = Array.isArray(launch?.launch) ? (launch.launch as unknown[]).map(String) : []
+  return argv.length ? [...argv, ...extra] : undefined
+}
+
+// Which process runs this session: the app sees when it ends, and brings
+// its window forward on "Open session".
+async function findAgent($: Engine): Promise<void> {
+  if (S.agentPid) return
+  const out = file('agents', `${S.sid}.json`)
+  const argv = await launchCommand($, ['--agent-file', out])
+  if (!argv) return
+  try {
+    await $.process.run(argv, { timeoutMs: 15_000 })
+    const found = (await readJson($, out)) as { pid?: number; started?: number } | undefined
+    if (typeof found?.pid === 'number' && typeof found?.started === 'number') {
+      S.agentPid = { pid: found.pid, started: found.started }
+    }
+  } catch {
+    // the app then goes by the heartbeat alone
+  }
+}
+
+async function ensureApp($: Engine): Promise<void> {
+  const now = await $.clock.now()
+  let alive = 0
+  try {
+    const text = await $.fs.read(file('app-alive'))
+    alive = Number(typeof text === 'string' ? text.trim() : 0) || 0
+  } catch {
+    alive = 0
+  }
+  if (now - alive < APP_ALIVE_MS || now - S.lastLaunch < 20_000) return
+  S.lastLaunch = now
+  const argv = await launchCommand($)
+  if (!argv) {
+    $.ui.log('agent-orbs: launch.json is missing; run the setup (uv run python -m agent_orbs.setup)')
+    return
+  }
+  try {
+    await $.process.run(argv, { timeoutMs: 15_000 }) // returns at once: the app runs on, detached
+  } catch (err) {
+    $.ui.log(`agent-orbs: could not start the orb app (${String(err)})`)
+  }
+}
+
+async function registerTool($: Engine): Promise<void> {
+  if (S.disposeTool) return
+  const reg = await $.tool.register({
+    name: TOOL,
+    description:
+      'Hands the floating orb a short spoken version of your final answer (1-3 plain sentences, written for the ear). The orb plays it only when the user clicks. Call it once per turn, as your last step before the written reply.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'The spoken version: plain words, no markdown, paths, code, URLs or IDs.' },
+        title: { type: 'string', description: "2-5 words naming the session's topic; on the first call or when the topic changes." },
+      },
+      required: ['text'],
+      additionalProperties: false,
+    },
+    isDeferred: false,
+    isReadOnly: true,
+    isConcurrencySafe: true,
+    title: 'Orb',
+  })
+  S.disposeTool = reg.dispose
+}
+
+async function join($: Engine, wanted: string): Promise<void> {
+  S.joined = true
+  S.instructed = false
+  if (wanted) S.name = wanted
+  const at = await $.clock.now()
+  await $.fs.write(file('joined', `${S.sid}.json`), JSON.stringify({ id: S.sid, name: S.name, cwd: S.cwd, at }))
+  await registerTool($)
+  await loadProfile($)
+  await findAgent($)
+  await save($)
+  await ensureApp($)
+}
+
+async function leave($: Engine): Promise<void> {
+  S.joined = false
+  for (const path of [file('joined', `${S.sid}.json`), file('sessions', `${S.sid}.json`)]) {
+    try {
+      await $.fs.remove(path)
+    } catch {
+      // already gone
+    }
+  }
+  const dispose = S.disposeTool
+  S.disposeTool = undefined
+  if (dispose) await dispose()
+}
+
+async function heartbeat($: Engine): Promise<void> {
+  if (!S.joined) return
+  if (!(await $.fs.exists(file('joined', `${S.sid}.json`)))) {
+    await leave($) // the orb was removed from its menu
+    return
+  }
+  await save($)
+  await ensureApp($)
+}
+
+async function resume($: Engine): Promise<void> {
+  const record = await readJson($, file('joined', `${S.sid}.json`))
+  if (!record) return
+  S.joined = true
+  S.instructed = false
+  S.name = typeof record.name === 'string' ? record.name : ''
+  await registerTool($)
+  await loadProfile($)
+  await findAgent($)
+  await save($)
+  await ensureApp($)
+}
+
+async function reportFailed($: Engine, text: string, error: string): Promise<void> {
+  try {
+    await $.fs.write(file('inbox', `${S.sid}.failed.json`), JSON.stringify({ text, error }))
+  } catch {
+    $.ui.log(`agent-orbs: a dictated prompt could not be submitted (${error})`)
+  }
+}
+
+// Dictated text from the orb app: picked up (the app then counts it as
+// delivered) and submitted as the user's own prompt, queued if a turn runs.
+async function pollInbox($: Engine): Promise<void> {
+  if (!S.joined || S.delivering) return
+  const path = file('inbox', `${S.sid}.json`)
+  if (!(await $.fs.exists(path))) return
+  S.delivering = true
+  try {
+    const data = await readJson($, path)
+    const text = typeof data?.text === 'string' ? data.text.trim() : ''
+    await $.fs.remove(path)
+    if (!text) return
+    S.lastPrompt = text
+    $.prompt
+      .submit({ text, asUser: true })
+      .then(result => ('drop' in result && result.drop ? reportFailed($, text, String(result.drop)) : undefined))
+      .catch(err => reportFailed($, text, String(err)))
+  } finally {
+    S.delivering = false
+  }
+}
+
+async function removeSessionFile($: Engine): Promise<void> {
+  try {
+    await $.fs.remove(file('sessions', `${S.sid}.json`))
+  } catch {
+    // already gone
+  }
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    await init($)
+    S.app = e.surface === 'terminal' ? '' : 'Claude'
+    await resume($)
+    $.clock.every(HEARTBEAT_MS, () => void heartbeat($))
+    $.clock.every(1000, () => void pollInbox($))
+    return next(e)
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    await init($)
+    const text = typeof e.text === 'string' ? e.text : ''
+    const byUser = USER_ORIGINS.has(e.origin.kind) && !e.isMeta && !e.command
+    const orb = byUser ? parseOrb(text) : undefined
+    if (orb?.leave) await leave($)
+    else if (orb?.join) await join($, orb.name)
+    else if (S.joined && !(await $.fs.exists(file('joined', `${S.sid}.json`)))) await leave($)
+    else if (!S.joined) await resume($) // reloaded since the session joined: pick the orb back up
+    if (!S.joined) return next(e)
+    if (byUser) S.lastPrompt = text.trim()
+    await loadProfile($)
+    // The orb instructions travel with the prompt: the system prompt's
+    // compose hook can be passed over by a plugin that runs first.
+    const { full, reminder } = await instructions($)
+    const note = S.instructed ? reminder : full
+    S.instructed = true
+    return next({ ...e, context: [...(e.context ?? []), note] })
+  })
+
+  on('session.compact', async ($, e, next) => {
+    const compacted = await next(e)
+    if (e.agentId === undefined) S.instructed = false // the full text goes again
+    return compacted
+  })
+
+  on('turn.start', async ($, e, next) => {
+    const started = await next(e)
+    if (e.agentId === undefined && S.joined) {
+      S.working = true
+      S.waiting = undefined
+      S.turnId = started.turnId
+      S.spokenFresh = false
+      await save($)
+    }
+    return started
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const done = await next(e)
+    if (e.agentId === undefined && S.joined) {
+      S.working = false
+      S.waiting = undefined
+      if (e.reason !== 'aborted') {
+        S.replyId = e.turnId
+        S.replyText = e.answer ?? ''
+      }
+      // A reload mid-turn forgets the turn's id: the spoken version given
+      // since the turn began belongs to the turn that ends now.
+      if (S.spokenFresh && S.spoken) S.spoken = { ...S.spoken, turnId: e.turnId }
+      S.spokenFresh = false
+      await save($)
+    }
+    return done
+  })
+
+  on('session.state', async ($, e, next) => {
+    if (S.joined) {
+      const before = S.waiting
+      if (S.asking) {
+        S.waiting = S.asking // a question dialog says more than the state does
+      } else if (e.status === 'waiting') {
+        const what = e.waitingFor ?? ''
+        const detail = what === 'permission prompt' ? S.lastTool?.detail : undefined
+        S.waiting = before ?? { what, since: await $.clock.now(), detail }
+      } else {
+        S.waiting = undefined
+      }
+      if (before !== S.waiting) await save($)
+    }
+    return next(e)
+  })
+
+  // Questions and plans the session puts to the user, while their dialog is
+  // open; and every tool about to run, for what a permission prompt is about.
+  on('tool.call', async ($, e, next) => {
+    if (!S.joined || e.agentId !== undefined) return next(e)
+    const tool = String(e.tool)
+    const args = e as unknown as Record<string, unknown>
+    S.lastTool = { tool, detail: toolDetail(tool, args) }
+    if (tool !== 'AskUserQuestion' && tool !== 'ExitPlanMode') return next(e)
+    S.asking = describeAsk(tool, args, await $.clock.now())
+    S.waiting = S.asking
+    await save($)
+    try {
+      return await next(e)
+    } finally {
+      S.asking = undefined
+      S.waiting = undefined
+      await save($)
+    }
+  })
+
+  on('tool.run', { tool: TOOL_LISTED }, async ($, e) => {
+    const args = e as unknown as Record<string, unknown>
+    if (args.agentId !== undefined) {
+      return { result: 'Only the main conversation speaks through the orb; nothing was sent.' }
+    }
+    const text = typeof args.text === 'string' ? args.text.trim() : ''
+    if (!text) return { result: 'Nothing was sent: the spoken text was empty.' }
+    if (typeof args.title === 'string' && args.title.trim()) S.modelTitle = args.title.trim().slice(0, 60)
+    // Just reloaded (the engine reloads a mod before its own tool runs):
+    // read the joined file now rather than wait for session.start.
+    await init($)
+    if (!S.joined) await resume($)
+    if (!S.joined) return { result: 'This session has no orb right now; nothing was sent.' }
+    S.spoken = { turnId: S.turnId ?? 'pending', text: text.slice(0, 1200) }
+    S.spokenFresh = true
+    await save($)
+    return { result: 'Handed to the orb. It plays only when the user clicks it; nothing has been heard yet.' }
+  })
+
+  on('session.end', async ($, e, next) => {
+    if (S.joined && S.sid) await removeSessionFile($)
+    return next(e)
+  })
+}

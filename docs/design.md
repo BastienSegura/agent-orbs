@@ -1,0 +1,90 @@
+# Agent orbs — design
+
+How the orbs behave. [look.md](look.md) says how they are drawn; [voice.md](voice.md) how they speak.
+
+## Goal
+
+One floating orb per agent session you follow: its status at a glance, a short spoken answer when you click it, and your spoken prompts when you hold it. Calm: no pop-ups, and the orbs never steal focus.
+
+## Priorities
+
+- A short spoken summary, written for the ear.
+- Nothing plays by itself (unless you turn Auto speak on for an orb).
+- Hold, talk freely, click to send.
+- A stable colour and place per session.
+- Never steal focus, never lose a word.
+
+## Joining and leaving
+
+- `$orb` in a prompt gives that session an orb; `$orb Some name` (the whole prompt) or `$orb "Some name"` (anywhere) names it. Without a name, the agent gives the session a short title. Saying "dollar orb" while dictating works too.
+- `$orb off`, or **Remove orb** in the orb's menu, takes it away. The orb also goes when the session ends, and comes back when the session is resumed.
+- A bridge connects each agent (see the README); it stays dormant in sessions without an orb.
+
+## States
+
+| State | Look |
+| --- | --- |
+| Idle | A slow breath. |
+| Working | A thin arc circles the orb, at its own speed, with a quick extra lap every 14-30 s. Also while the spoken answer renders and while dictation is transcribed. |
+| Ready | The answer can be heard: a double shiver, two ripple rings, a glow surge and a chime, then ripples every 3-7 s until heard. |
+| Playing | A livelier wobble, a brighter glow. |
+| Listening | Coral, larger, a strong glow. |
+
+- An answer turns "ready" only once its audio exists; until then the orb keeps its spinner, so the chime always means "you can listen now".
+- **Waiting on you** (a question, a plan to approve, a permission prompt) counts as ready even in the middle of a turn: the orb chimes and speaks the question with its choices, the plan, or what needs approval, and its card says "Waiting for you". You answer in the agent.
+- Heard answers stop pulsing. After a restart, answers already heard don't pulse again.
+
+## Placement and sizes
+
+- New orbs appear on the main screen near the bottom: three from the bottom-left corner, then three from the bottom-right, then the next row up.
+- Drag an orb anywhere; it stays on screen and its place is kept. When a screen is plugged in or out, every orb is resized for the new scale and brought back onto a visible screen.
+- Sizes: 56, 72, 92 or 116 pt per orb. Colours: 12 palettes, chosen from the session id, unique among the visible orbs, kept across restarts.
+
+## Hover and the card
+
+- The orb swells by 7.5% and a white card fades in above it (below it at the top of the screen): the session title, plus
+  - while working: your last prompt;
+  - while playing: the spoken text;
+  - after 1.5 s on a heard orb: the last spoken text;
+  - while dictating: the status in coral and the live words;
+  - while waiting on you: the question and its choices, or what needs approval.
+
+## Click and right-click
+
+- **Click:** plays the answer after about 0.35 s; a second click stops it with a 0.5 s fade. A working orb ignores clicks (clicking an orb whose answer is still rendering queues the playback).
+- **Right-click menu:** size, transparency, keep card, auto speak, change colour, open session (brings the session's window forward: its terminal or app), remove orb, reset all positions, cancel dictation, chime, voice profile, hide from screen sharing, quit.
+
+## Per-orb settings
+
+- **Transparency** 0-80%: the orb turns solid again under the mouse and while it listens.
+- **Keep card** 0-30 s: after the mouse leaves, the card stays that long. With Auto speak, the card also shows an answer while it plays by itself, and for that long after, without hovering.
+- **Auto speak:** a new answer plays by itself after its chime, one orb at a time, never while the microphone is on.
+- **Change colour:** another free colour at random, faded in.
+
+## Dictation
+
+- Hold an orb for 0.3 s: it turns coral, "Starting microphone…", then "Listening · Click to send".
+- Release and talk for as long as you need; the words appear live on the card.
+- One click: "Transcribing…", then the text goes to that session as your prompt (queued if a turn is running).
+- Starting dictation stops playback. While the microphone is on there is no chime and other orbs ignore clicks.
+- **Cancel:** click anywhere off the orb, drag about 60 pt away before releasing ("Release to cancel", in grey), or right-click the orb.
+- Speech-to-text is local (Parakeet, English and French among others) and every transcript is logged on your machine. If the session can't take the text, it goes to the clipboard with an alert sound.
+
+## Spoken answers
+
+- As the last step of each turn, the agent hands the orb a spoken version: 1-3 sentences of plain speech, with no Markdown, paths, code, URLs or IDs. The written reply stays complete.
+- The orb renders the audio in the background as soon as that text exists, often before the turn ends. Nothing plays until you click, unless Auto speak is on.
+- Without a spoken version, the orb reads the cleaned written reply, cut at a sentence near 780 characters, followed by "The rest is in the written reply."
+
+## Voice profiles
+
+A profile pairs a voice with a speaking style that is added to the agent's instructions. One applies to all sessions; change it from the menu.
+
+- **Butler** (default): a calm, very polite British butler. The fact or outcome first, in one short sentence; a status in a few words; a closing in one to three short sentences; composed, never chatty ("Certainly.", "Done.", "I'm afraid the pipeline failed.", "If I may, …"); a risk flagged once ("One caution: auto merge is on."); a decision as one short closing question ("Shall I post it?"); "sir" at most once per line.
+- **Standard:** a friendly colleague, plain and direct, up to five short sentences.
+
+## Notifications and privacy
+
+- A chime (Breath, Bell, Drop or off) and the orb's pulse; no system notifications.
+- Speech in both directions runs locally; nothing is sent to a cloud voice service.
+- Orbs show in screen sharing by default; **Hide from screen sharing** hides them.

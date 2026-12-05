@@ -1,0 +1,150 @@
+# Agent orb look — reference spec
+
+How the orbs are drawn, precisely enough to rebuild them. Companion to [design.md](design.md). φ is the time in seconds, R the orb radius, pt = points (logical pixels).
+
+## The idea
+
+Each orb is a small sphere of living sky. Inside, soft sunlit clouds drift and curl slowly over a gradient from a deep, saturated colour through a pale tint to near white. It's brightest at the upper left and slightly domed, so it reads as a ball, not a disc. The edge is not a perfect circle: it wobbles gently, like a drop of water floating in zero gravity, and the whole orb breathes. A soft halo of its own colour surrounds it, with a faint tinted shadow below. No border, no icon, no text. Each orb keeps its own rhythm, so a row of them never moves in step. Calm, clean and alive, never flashy.
+
+## What makes it look good
+
+1. **Low-resolution texture, smoothly enlarged.** The cloud image is only 72 × 72 pixels, recomputed every frame and drawn with high-quality interpolation into an orb of 56 to 92 pt. The enlargement removes every hard detail and gives the soft, out-of-focus look; a sharp, full-resolution texture looks cheaper.
+2. **Domain-warped noise.** The clouds are noise read through a second noise that bends the coordinates, so the shapes curl and fold like real cumulus instead of round blobs.
+3. **Sunlight, not random brightness.** Cloud density is biased toward the upper left, and that light direction sways very slowly. With a four-step colour ramp (deep, mid, light, near-white cloud) this gives depth: a lit side and a rich, saturated shadow side.
+4. **A fake dome.** The texture is sampled tighter at the centre than at the rim, so it seems to curve around a ball.
+5. **An organic outline.** The edge is the sum of three slow waves with unrelated speeds, so the shape never repeats in an obvious way. The wobble is at most about 5% of the radius at rest.
+6. **Everything in the orb's own hue.** The glow is the orb's mid colour; the shadow is its deep colour darkened, never plain black or white.
+7. **A seed per orb.** Every motion (clouds, outline, breath, glow, spinner) is offset by a constant drawn from the session id, so two orbs are never in sync.
+8. **Nothing else.** No border, rim, highlight dot, letters or icon.
+
+## Window and sizes
+
+- One borderless, transparent, non-activating window per orb, no system shadow, above normal windows and over full-screen apps, out of window switching (on Windows: the current virtual desktop, not over exclusive full-screen games; on macOS: every Space). Visible in screen sharing by default; private mode hides it.
+- Diameter 56, 72, 92 or 116 pt, per orb, from the right-click menu. The window is a square of diameter + 2 × max(28, 0.48 × diameter) (112, 141, 180 and 227 pt), so the glow and ripples have room. Only clicks inside radius + 5 pt act on the orb.
+- Animation at 45 frames per second.
+
+## Colours
+
+Twelve palettes of four stops. A new orb takes its colour from a hash of its session id, or a free colour if another visible orb already has it; the choice is saved, so an orb keeps its colour after a restart.
+
+| Palette | Deep | Mid | Light | Cloud |
+| --- | --- | --- | --- | --- |
+| Blue | #0D7DFF | #47B8FF | #BDEDFF | #FAFCFA |
+| Teal | #0DA88A | #40D9B2 | #BDF7E6 | #F7FFFA |
+| Orange | #F07529 | #FFB057 | #FFE6BD | #FFFCF5 |
+| Indigo | #5C54F0 | #948CFF | #D6D6FF | #FAFAFF |
+| Pink | #E6457A | #FF85AD | #FFD1E3 | #FFFAFC |
+| Cyan | #0A94C7 | #38CFEB | #B8F5FC | #F7FFFF |
+| Gold | #DBA305 | #FFD438 | #FFF2AD | #FFFCED |
+| Lime | #61AD0F | #99DE42 | #DEFAAD | #FAFFF0 |
+| Purple | #9E38D6 | #CC7AFF | #EDD1FF | #FCF7FF |
+| Emerald | #1A9E38 | #4CD166 | #C2F5C7 | #F5FFF5 |
+| Magenta | #CC29B2 | #F06BDD | #FCCCF5 | #FFF7FC |
+| Red | #D6241F | #FA6152 | #FFC7BD | #FFF7F5 |
+
+While listening, each stop is mixed 78% toward a coral palette (#EB3D6B, #FF758F, #FFCCD6, #FFF7FA); the glow becomes #FF708A and the shadow is based on #E03861.
+
+## Layers, back to front
+
+The whole orb is drawn inside one transform: shifted by the ready vibration, then scaled around its centre by breath × hover.
+
+1. **Glow:** a radial gradient in the mid colour from 0.62 R to the glow radius, stops at 46% (full glow alpha), 78% (26% of it) and 100% (transparent). Glow alpha capped at 0.88.
+2. **Ripples** (ready state only), below.
+3. **Base:** the droplet outline filled with the mid colour, with a soft drop shadow 2.5 pt down, blur 9, in the deep colour mixed 65% toward black at 24% opacity.
+4. **Clouds:** the 72 × 72 texture drawn into a square 8% of R larger than the orb, clipped to the droplet outline.
+5. **Spinner** (working, transcribing or audio rendering), below.
+
+## Droplet outline and breath
+
+An 80-segment closed polygon:
+
+```
+r(θ) = R · (1 + w · 0.5 · ( sin(2θ + 0.42φ + seed)
+                          + 0.60 sin(3θ − 0.30φ + 1.7 seed)
+                          + 0.28 cos(4θ + 0.22φ − 0.9 seed) ))
+w     = wobble · swell(φ)
+scale = breath(φ) · (1 + 0.075 · hover)
+```
+
+## Per-state motion
+
+p = 0.5 + 0.5 sin(1.1φ + seed), or 1.5φ while playing. s is the ready surge (below). Every sine also gets + seed.
+
+| State | Cloud drift | Warp | Wobble | Swell | Breath | Glow alpha | Glow radius |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Idle | 0.24 | 1.25 | 0.048 | 0.70 + 0.30 sin(0.85φ) | 1 + 0.028 sin(0.70φ) | 0.30 + 0.12p | 1.46 R |
+| Working, transcribing | 0.30 | 1.32 | 0.052 | 0.72 + 0.28 sin(1.05φ) | 1 + 0.030 sin(0.85φ) | 0.34 + 0.14p | 1.48 R |
+| Ready | 0.26 | 1.28 | 0.050 | 0.72 + 0.28 sin(0.95φ) | 1 + 0.028 sin(0.80φ) + 0.042s | 0.28 + 0.10p + 0.42s | (1.44 + 0.30s) R |
+| Playing | 0.38 | 1.42 | 0.068 | 0.76 + 0.24 sin(1.45φ) | 1 + 0.042 sin(1.30φ) | 0.48 + 0.20p | 1.60 R |
+| Listening | 0.34 | 1.38 | 0.060 | 0.74 + 0.26 sin(1.80φ) | 1.06 + 0.040 sin(1.70φ) | 0.56 + 0.22p | 1.66 R |
+
+Playing and listening are livelier, brighter and larger; idle is the slowest and calmest.
+
+## Cloud texture
+
+Computed on the CPU for each orb every frame, on a 72 × 72 grid, x and y from −1 to 1, y pointing up. Most orbs (19 in 20, rolled once per session) use the detailed style:
+
+```
+t     = φ · drift[state]
+D     = (0.85 t + seed, −0.55 t + 0.7 seed)                 # slow diagonal drift
+z     = sqrt(max(0, 1 − min(x² + y², 0.99)))
+s     = (x, y) · (1.25 − 0.35 z)                            # dome: tighter at the centre
+w     = ( fbm4(1.15 s + D) − 0.5,
+          fbm4(1.15 s + (−0.8 D.y + 5.2, 0.6 D.x + 1.9)) − 0.5 )
+n     = fbm4(1.45 s + warp[state] · w + (0.45 D.x, −0.35 D.y))
+a     = 0.25 t + seed
+L     = (−0.42 cos(0.35 a) + 0.12 sin(0.35 a), 0.72)        # light from the upper left, slowly swaying
+sun   = clamp(0.50 + 0.48 · dot((x, y), L))
+v     = smoothstep(0.12, 0.88, clamp(0.64 sun + 0.72 n − 0.16))
+v     = clamp(v + (hash(px, py) − 0.5) · 0.018)             # fixed, very light grain
+color = v < 0.34 ? mix(deep, mid, v / 0.34)
+      : v < 0.68 ? mix(mid, light, (v − 0.34) / 0.34)
+      :            mix(light, cloud, (v − 0.68) / 0.32)
+```
+
+The broad style (1 orb in 20) has larger, softer cloud masses:
+
+```
+w   = fbm3 at 0.65 s (same offsets)
+n   = fbm3(0.78 s + warp · w + (0.40 D.x, −0.30 D.y))
+L   = (−0.38 + 0.14 sin(0.4 a), 0.78)
+sun = clamp(0.48 + 0.52 · dot((x, y), L))
+v   = smoothstep(0.16, 0.86, clamp(0.72 sun + 0.58 n − 0.14))
+```
+
+Noise building blocks:
+
+```
+hash(ix, iy)   n = ix·374761393 + iy·668265263 (32-bit wrap); n = (n ^ n>>13)·1274126177;
+               n ^= n>>16; return (n & 0xFFFFFF) / 0xFFFFFF
+valueNoise(p)  hash at the four lattice corners, quintic fade 6u⁵ − 15u⁴ + 10u³, bilinear mix
+fbm4(p)        4 octaves, amplitude 0.52 then halved; each octave p → (1.68x − 1.12y + 11.3, 1.12x + 1.68y + 7.1)
+fbm3(p)        3 octaves, amplitude 0.62 then × 0.38; each octave p → (1.62x − 1.05y + 9.3, 1.05x + 1.62y + 5.7)
+seed           djb2 hash of the session id, mod 997, × 0.13
+```
+
+The octave step is a rotation of about 34 degrees with a scale of about 2, which avoids grid-aligned artefacts.
+
+## Working spinner
+
+- A thin arc just outside the orb: radius R + 3 pt, 2.2 pt wide, round caps, mid colour at 88% opacity, with a glow (blur 4, 50%). It spans about 100 degrees and turns clockwise.
+- Each orb has its own speed (0.48 to 0.88 radians per second, one lap every 7 to 13 s) and its own starting angle, both from the session id.
+- Every 14 to 30 s (the first time after 12 to 26 s), a 1.35-second flourish: a raised-cosine speed boost, (2π / 1.35)(1 − cos 2πu), adds exactly one extra lap, while the arc stretches to about 190 degrees and back (sin πu).
+- The spinner shows while the agent works, while dictated speech is transcribed and while the spoken answer renders.
+
+## Ready: an answer is waiting
+
+- **On arrival, a double shiver lasting 1.3 s:** two beats of 0.56 s, the second starting at 0.70 s. Offset x = 5.5 sin(36t) e^(−5.2t) pt and y = 2.4 cos(27t) e^(−5.2t) pt.
+- **A 2.1-second burst at the same moment.** Envelope s = sin(π · progress)^0.85: breath grows by 4.2% × s, glow alpha by 0.42 × s and glow radius by 0.30 R × s.
+- **Two ripple rings during the burst, in the mid colour:** ring A runs from 0 to 82% of the burst and grows by up to 18 pt × (R / 28), peak opacity 0.76; ring B runs from 20% to 100% and grows by up to 15 pt × (R / 28), peak opacity 0.48. Both grow with an ease-out (1 − (1 − l)^2.2), fade in over the first 14% of their run, then out as (1 − l)^1.35. The line thins from 1.9 to 1.2 pt, with a glow (blur 5).
+- Then a pause of 3.2 to 6.8 s (random) and the burst again, until the answer is heard. The chime plays only on arrival.
+
+## Hover and card
+
+- **Hover zone and swell:** hover is detected geometrically every frame within R + 4 pt of the centre. The hover level eases toward its target at a rate of 16 per second (about 0.2 s), and the orb swells by 7.5%.
+- **The card box:** a white rounded card (99% white at 97% opacity) with a 1 pt hairline border in black at 9% and a soft shadow (blur 18, 5 pt down, black at 18%). Corners 11 pt, or 14 when the card is expanded. It sits 14 pt above the orb and at least 12 pt from screen edges, and moves below the orb when there's no room above. It fades with the hover level and rises 5 pt as it appears.
+- **Title:** system font, 12.5 pt semibold, near black, truncated at the end. The card is 72 to 300 pt wide (at least 140 with a status line).
+- **Expanded card:** 336 pt wide. Size changes animate over 0.24 s with a cubic ease-out, and the body text fades in after 15% of the resize.
+- **Status line:** a 6.5 pt dot plus 11.5 pt medium text in coral #E03861, or grey #737885 when the drag would cancel the dictation.
+- **Live transcript box:** a rounded box (8 pt corners) filled with coral at 8%, with a 2.5 pt coral bar at 75% opacity on its left. Text 12.5 pt medium with 2.8 pt of line spacing. At most 320 pt tall, always showing the newest words.
+- **Spoken text:** under a hairline divider (black at 8%), 12.5 pt regular with 3.2 pt of line spacing. At most 240 pt tall; the last visible line is truncated.

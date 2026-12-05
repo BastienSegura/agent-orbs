@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+bridges/claude-code-mod/.claude-plugin/types/
+*.log

@@ -1,0 +1,103 @@
+# Agent orbs
+
+**An ambient voice companion for AI coding agents.** A small floating orb for each agent session you follow: its status at a glance, a short spoken answer when you click it, your spoken prompt when you hold it. Calm, local, and it never steals focus.
+
+![Five orbs: idle, working, ready, playing and listening](docs/orbs.png)
+
+Works with **Claude Code**, **Codex** and **OpenCode**, on **Windows, macOS and Linux**. Speech runs on your machine: nothing goes to a cloud voice service.
+
+## What it does
+
+- **Status at a glance:** a slow breath when idle, a spinning arc while the agent works, ripples and a soft chime when an answer is ready.
+- **Click to listen:** the agent writes a short spoken version of each answer (1-3 plain sentences); the orb renders it in the background and plays it when you click. Your written reply stays complete.
+- **Hold to talk:** hold the orb, speak as long as you like, click to send. The words appear live, and your text goes to that session as your prompt. Local speech-to-text (Parakeet), English, French and more.
+- **Questions don't get lost:** when the agent asks you something, needs a plan approved or wants a permission, the orb chimes and reads the question and its choices.
+- **Per-orb settings:** size, colour, transparency, auto speak, and how long the card stays after the mouse leaves.
+- **A butler or a colleague:** voice profiles pair a voice with a speaking style the agent follows. The default is a composed British butler ("Done, sir. The three prompts are open. Shall I draft the comment?").
+- **Stays out of the way:** borderless, always on top, never takes keyboard focus, hidden from screen sharing on request.
+
+More: [design](docs/design.md) · [look](docs/look.md) · [voice](docs/voice.md) · [protocol](docs/protocol.md).
+
+## How it works
+
+Three parts, talking through small files in a shared data folder:
+
+1. **The orb app** ([`app/`](app/), Python and Qt): the orbs, their card and menu, playback and dictation.
+2. **The voice:** Kokoro (82M) on the processor; optionally **George**, cloned with Ming 3.0 on an NVIDIA GPU from one reference clip so he sounds the same every time; Parakeet for dictation. When a game holds the GPU, the butler switches to a light voice so answers stay quick.
+3. **A bridge per agent:** it reports what the session is doing, gives the agent an `orb_say` tool for the spoken version, and adds the speaking style to its instructions. The [protocol](docs/protocol.md) is a handful of JSON files, so a bridge for another agent is small.
+
+| Agent | Bridge | Your dictated prompt |
+| --- | --- | --- |
+| Claude Code | hooks and an MCP server | goes to the clipboard: paste it |
+| Codex | hooks and an MCP server | goes to the clipboard: paste it |
+| OpenCode (V2 plugins) | a plugin | is sent to the session |
+| Claude Code with the mod engine | a mod ([`bridges/claude-code-mod/`](bridges/claude-code-mod/)) | is sent to the session |
+
+Claude Code and Codex take no prompt from outside the terminal, so for them the orb copies your words and brings the session's window forward.
+
+## Requirements
+
+- [uv](https://docs.astral.sh/uv/) and Git
+- About 1.2 GB of disk for the speech models
+- **Linux:** an X11 session, or Wayland with XWayland; PortAudio and the Qt XCB libraries (Debian/Ubuntu: `sudo apt install libportaudio2 libxcb-cursor0`). Optional: `espeak-ng` (a last-resort voice), `xdotool` (Open session).
+- **macOS:** allow the microphone the first time you dictate.
+- Optional, for George: an NVIDIA GPU with 8 GB and about 6 GB more of downloads (Windows or Linux)
+
+## Install
+
+```sh
+git clone https://github.com/BastienSegura/agent-orbs.git
+cd agent-orbs/app
+uv run python -m agent_orbs.setup
+```
+
+Add `--with-ming` to also install George. Setup creates the app's environment, downloads the models (checking each file's SHA-256) and writes the launcher the bridges use.
+
+Then connect your agent, once (each is undone with `--remove`):
+
+```sh
+uv run python -m agent_orbs.connect claude-code   # hooks in ~/.claude/settings.json + the orb_say MCP server
+uv run python -m agent_orbs.connect codex         # hooks and the MCP server in ~/.codex/config.toml
+uv run python -m agent_orbs.connect opencode      # the plugin in ~/.config/opencode/plugins/
+```
+
+Restart the agent. Codex asks you to review and trust the new hooks.
+
+<details>
+<summary>Claude Code with the mod engine</summary>
+
+Claude Code builds that load mods can use [`bridges/claude-code-mod/`](bridges/claude-code-mod/) instead of the hooks; it also sends your dictated prompt to the session. Use one or the other, not both. Load it in every session (it stays dormant until `$orb`) by adding the folder's full path to `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of `~/.claude/settings.json`, or only on request with [`attach.py`](bridges/claude-code-mod/attach.py), which links it into one session's mods folder.
+</details>
+
+## Use
+
+- Type **`$orb`** in a session (or `$orb Some name`). The orb appears with the answer, and the app starts by itself.
+- **Click** to hear the latest answer; click again to stop.
+- **Hold** for 0.3 s to talk; release, speak, click to send. Click anywhere else, drag away, or right-click to cancel.
+- **Right-click** for size, transparency, keep card, auto speak, colour, chime, voice and more.
+- **`$orb off`** or **Remove orb** takes it away.
+
+Just for fun: `uv run python -m agent_orbs.maxing` fills your screen with fake orbs (click one to end).
+
+## Limits
+
+- You answer the agent's questions and permission prompts in the agent, not through the orb.
+- Windows: orbs stay on the current virtual desktop and don't show over exclusive full-screen games.
+- macOS: orbs follow you across Spaces; screen-sharing privacy uses the system's own window sharing setting.
+- Linux: no hiding from screen sharing, and the clear margin around an orb catches clicks.
+- George is slow while a game uses the GPU, hence the automatic light voice.
+- Windows is where the orbs see the most use; macOS and Linux support is newer, and reports are welcome.
+
+## Development
+
+```sh
+cd app
+uv run pytest
+node ../bridges/opencode/test.mjs
+```
+
+The mod is checked with `claude plugin validate bridges/claude-code-mod` and a TypeScript check against the engine's declarations (laid in its `.claude-plugin/types/` when it loads).
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The models are downloaded from their authors under their own licences: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

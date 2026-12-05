@@ -1,0 +1,80 @@
+# Agent orbs: the protocol
+
+The orb app and the agents never talk directly. A **bridge**, a small piece that runs with each agent, writes a few JSON files into a shared folder; the app watches the folder. Any agent can get orbs with a bridge that follows this page.
+
+## The data folder
+
+| System | Folder |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\AgentOrbs` |
+| macOS | `~/Library/Application Support/AgentOrbs` |
+| Linux | `$XDG_DATA_HOME/agent-orbs` (default `~/.local/share/agent-orbs`) |
+
+`AGENT_ORBS_HOME`, if set, replaces it everywhere. Write each file whole: to a temporary name, then rename it over the old one.
+
+## Files
+
+| File | Written by | Purpose |
+| --- | --- | --- |
+| `joined/<id>.json` | bridge | The session wants an orb. `{"id", "name", "cwd", "at"}`. Removed by `$orb off`, or by the app ("Remove orb"). |
+| `sessions/<id>.json` | bridge | The session's state, below. |
+| `inbox/<id>.json` | app | Dictated text for the session: `{"id", "text", "at"}`. |
+| `inbox/<id>.failed.json` | bridge | The text could not be submitted: `{"text", "error"}`. |
+| `config.json` | app | Voice profile (`profile`), chime, privacy. Bridges read `profile`. |
+| `instructions.json` | app, setup | The orb instructions per profile: `{"profiles": {"butler": "...", ...}, "reminder": "...", "tool": "orb_say"}`. |
+| `launch.json` | setup | Commands: `app`, `launch` (starts the app if needed and returns at once; with `--agent-file <path>` it writes the caller's agent process there as `{"pid", "started"}` instead), `hook`, `mcp`. |
+| `app-alive` | app | Epoch milliseconds, renewed every few seconds. |
+
+`<id>` is the agent's session id; use only characters that are safe in a file name.
+
+## The session file
+
+```json
+{
+  "id": "ses_123",
+  "agent": "opencode",
+  "title": "Release notes",
+  "folder": "agent-orbs",
+  "cwd": "/home/me/agent-orbs",
+  "working": false,
+  "waiting": null,
+  "lastPrompt": "Draft the release notes",
+  "replyId": "msg_42",
+  "replyText": "The release notes are drafted ...",
+  "spoken": {"turnId": "msg_42", "text": "Done, sir. The notes are drafted."},
+  "dictation": "inbox",
+  "pid": 41230,
+  "pidStarted": 1796473599.37,
+  "app": "",
+  "heartbeat": 1796473601234
+}
+```
+
+- **`working`**: a turn is running. The orb spins.
+- **`waiting`**: the session waits on the user, even mid-turn: `{"what": "question" | "plan" | "permission prompt" | "input needed", "since": ms, "question": "...", "options": ["..."], "detail": "run git"}`. The orb chimes and reads it. `null` otherwise.
+- **`replyId`, `replyText`**: the last finished turn and its written reply. A new `replyId` is a new answer.
+- **`spoken`**: the short spoken version the agent gave through `orb_say`, with the turn it belongs to. When `spoken.turnId` equals `replyId`, the orb speaks it; otherwise it reads a cleaned, shortened `replyText`.
+- **`dictation`**: `"inbox"` if the bridge submits dictated text as the user's prompt; anything else, and the app puts the text on the clipboard and brings the session's window forward.
+- **`pid`, `pidStarted`** (optional): the agent's process and its start time (epoch seconds). The session ends when that process does; "Open session" brings forward its window, or its nearest ancestor's (the terminal).
+- **`app`** (optional): the name of an app to bring forward when no window is found from `pid` (`"Claude"`).
+- **`heartbeat`** (optional): epoch ms. If present, the session ends after 150 s without a new one. A bridge that can't keep a heartbeat leaves it at 0 and gives `pid`.
+- **`title`**: the user's name for the orb (`$orb Some name`), else the agent's (`orb_say`'s `title`), else empty (the card then shows `folder`).
+
+## What a bridge does
+
+1. **Join and leave.** When the user's prompt contains `$orb` (or "dollar orb", dictated), write `joined/<id>.json` and start the app with `launch.json`'s `launch` command. `$orb Some name` (the whole prompt) or `$orb "Some name"` (anywhere) names the orb. `$orb off` removes `joined/` and `sessions/` files. When `joined/<id>.json` disappears (removed from the orb's menu), stop.
+2. **Report.** Keep `sessions/<id>.json` current: `working` when a turn starts and ends, `waiting` when a question, plan or permission is put to the user, the reply when a turn ends. When the agent quits, remove `sessions/<id>.json` but keep `joined/<id>.json`, so a resumed session gets its orb back.
+3. **Instruct.** While joined, add `instructions.json`'s text for the current profile to the agent's context, so the model ends each turn with one `orb_say` call.
+4. **Offer `orb_say`.** A tool with `text` (required) and `title`; it sets `spoken = {"turnId": <current turn>, "text": text}`.
+5. **Deliver dictation** (optional). Poll `inbox/<id>.json`; delete it, then submit its text as the user's prompt (queued if a turn runs). On failure write `inbox/<id>.failed.json`. Set `"dictation": "inbox"`.
+
+## The bridges in this repository
+
+| Agent | Bridge | Dictation |
+| --- | --- | --- |
+| Claude Code | hooks + MCP server: `app/agent_orbs/bridge/hook.py`, `mcp.py` | clipboard |
+| Claude Code (mod engine) | mod: `bridges/claude-code-mod/` | submitted as your prompt |
+| Codex | hooks + MCP server: `app/agent_orbs/bridge/hook.py`, `mcp.py` | clipboard |
+| OpenCode | plugin: `bridges/opencode/agent-orbs.ts` | submitted as your prompt |
+
+The hook bridge runs as `python -m agent_orbs.bridge.hook <agent>` with the event's JSON on stdin (the format Claude Code and Codex share: `hook_event_name`, `session_id`, `cwd`, `prompt`, `tool_name`, `tool_input`, `last_assistant_message`, `transcript_path`). It answers `UserPromptSubmit` with the instructions as `hookSpecificOutput.additionalContext`. Its MCP server (`python -m agent_orbs.bridge.mcp`) finds the session from the `session` argument the instructions give the model, or from the agent process that started it.
