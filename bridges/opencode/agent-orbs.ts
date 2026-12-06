@@ -19,7 +19,7 @@ const APP_ALIVE_MS = 8_000
 
 const FALLBACK = `# Agent orb (spoken answers)
 
-The user follows this session through a floating orb. At the end of every turn, as your last step before the final written reply, call the \`${TOOL}\` tool once with a spoken version of your answer: 1 to 3 short sentences of plain spoken English, with no markdown, paths, code, URLs or IDs. Lead with the outcome. On your first call, also pass \`title\`: 2 to 5 words naming the session's topic.`
+The user follows this session through a floating orb. At the end of every turn, as your last step before the final written reply, call the \`${TOOL}\` tool once with a spoken version of your answer: 1 to 3 short sentences of plain spoken English, with no markdown, paths, code, URLs or IDs. Lead with the outcome. On your first call, also pass \`title\`: 1 to 3 words naming the session's project or general area, not the task of the moment.`
 
 type Waiting = { what: string; since: number; question?: string; options?: string[]; detail?: string }
 type Orb = {

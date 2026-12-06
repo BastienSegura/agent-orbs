@@ -339,3 +339,17 @@ def test_a_press_wakes_the_sound_output_unless_the_orb_works(manager):
         orb.hold_timer.stop()
         orb.pressed = False
         assert manager.player.warmed == warmed  # a working orb ignores clicks: no need
+
+
+def test_a_name_the_user_gives_wins_over_the_session_title(manager):
+    write_session("n1", title="Fixing the third bug in the map frame")
+    manager._poll()
+    assert manager._title("n1") == "Fixing the third bug in the map frame"
+    manager.rename("n1", "  WoW   add-ons ")
+    assert manager._title("n1") == "WoW add-ons"
+    assert manager.state.get("n1")["name"] == "WoW add-ons"
+    write_session("n1", title="Another task")  # the agent retitles: the user's name stays
+    manager._poll()
+    assert manager._title("n1") == "WoW add-ons"
+    manager.rename("n1", "")
+    assert manager._title("n1") == "Another task"

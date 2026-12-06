@@ -24,7 +24,7 @@ At the end of every turn, as your last step before the final written reply, call
 - 1 to 3 short sentences of plain spoken English, written for the ear.
 - No markdown, lists, file paths, code, URLs, commit hashes or other IDs: name things in words instead ("the orb notes", "the last commit").
 - Lead with the outcome. When the user must decide something, end with one short question.
-- On your first call, and when the topic changes, also pass `title`: 2 to 5 words naming what this session is about.
+- On your first call, also pass `title`: 1 to 3 words naming the project or general area this session works on (like "WoW add-ons" or "Agent orbs"), not the task of the moment. Pass it again only if the session moves to another project.
 The written reply stays complete and unchanged. Never play audio yourself: the orb plays only when the user clicks it."""
 
 STYLES = {

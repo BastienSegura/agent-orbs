@@ -18,7 +18,9 @@ from typing import NamedTuple
 import numpy as np
 from PySide6.QtCore import QLockFile, QObject, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QCursor, QGuiApplication
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QMenu, QSlider, QWidget, QWidgetAction
+from PySide6.QtWidgets import (
+    QApplication, QHBoxLayout, QInputDialog, QLabel, QMenu, QSlider, QWidget, QWidgetAction,
+)
 
 from . import look, native, paths, procs
 from .audio import Player, Voice
@@ -275,7 +277,7 @@ class Manager(QObject):
         orb.move_center(self._clamp(center, orb.diameter))
         orb.show()
         self.state.set(sid, color=color_name, size=size, seen=time.time())
-        log.info("orb for %s (%s, %s)", session.display_title, color_name, size)
+        log.info("orb for %s (%s, %s)", self._title(sid), color_name, size)
         return orb
 
     def _remove(self, sid: str) -> None:
@@ -596,8 +598,8 @@ class Manager(QObject):
     def _pad_rows(self, order: list[str]) -> list[Row]:
         rows = []
         for sid in order:
-            orb, session = self.orbs[sid], self.folder.sessions.get(sid)
-            rows.append(Row(sid, session.display_title if session else "Agent session", orb.mode, orb.stops))
+            orb = self.orbs[sid]
+            rows.append(Row(sid, self._title(sid), orb.mode, orb.stops))
         return rows
 
     def _pad_open(self, now: float) -> None:
@@ -824,7 +826,7 @@ class Manager(QObject):
         sid = orb.sid
         session = self.folder.sessions.get(sid)
         menu = QMenu()
-        header = QAction(session.display_title if session else "Agent session", menu)
+        header = QAction(self._title(sid), menu)
         header.setEnabled(False)
         menu.addAction(header)
         menu.addSeparator()
@@ -843,6 +845,7 @@ class Manager(QObject):
         auto_act.setChecked(bool(saved.get("autospeak")))
         menu.addSeparator()
 
+        rename_act = menu.addAction("Rename…")
         colour_act = menu.addAction("Change colour")
         open_act = menu.addAction("Open session")
         remove_act = menu.addAction("Remove orb")
@@ -879,6 +882,10 @@ class Manager(QObject):
             self.state.set(sid, autospeak=auto_act.isChecked())
             self.state.save()
             log.info("auto speak for %s: %s", sid, auto_act.isChecked())
+        elif chosen is rename_act:
+            name = self._ask_name(orb)
+            if name is not None:
+                self.rename(orb.sid, name)
         elif chosen is colour_act:
             self.change_colour(orb)
         elif chosen is open_act:
@@ -956,6 +963,29 @@ class Manager(QObject):
             self.chime = make_chime(name)
             self.player.play(self.chime, 0.8, tag="chime")
         log.info("chime: %s", name)
+
+    def _title(self, sid: str) -> str:
+        """The name the user gave the orb, else the session's own title."""
+        name = self.state.get(sid).get("name")
+        if isinstance(name, str) and name.strip():
+            return name.strip()
+        session = self.folder.sessions.get(sid)
+        return session.display_title if session else "Agent session"
+
+    def rename(self, sid: str, name: str) -> None:
+        """The user's name for an orb wins over the title its agent gives; empty gives it back."""
+        name = " ".join(name.split())[:40]
+        self.state.set(sid, name=name)
+        self.state.save()
+        log.info("name of %s: %s", sid, name or "(the session's own)")
+
+    def _ask_name(self, orb: Orb) -> str | None:
+        dialog = QInputDialog()
+        dialog.setWindowTitle("Rename orb")
+        dialog.setLabelText("Name (leave it empty for the session's own title):")
+        dialog.setTextValue(self._title(orb.sid))
+        dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
+        return dialog.textValue() if dialog.exec() else None
 
     def change_colour(self, orb: Orb) -> str:
         """Another colour at random, among those no other visible orb has."""
@@ -1046,7 +1076,7 @@ class Manager(QObject):
 
     # ---------------------------------------------------------------- card
     def _card_title(self, session: Session) -> str:
-        title = session.display_title
+        title = self._title(session.id)
         if session.folder and session.folder.lower() not in title.lower():
             title = f"{title} · {session.folder}"
         return title

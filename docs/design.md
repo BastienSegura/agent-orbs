@@ -16,7 +16,7 @@ One floating orb per agent session you follow: its status at a glance, a short s
 
 ## Joining and leaving
 
-- `$orb` in a prompt gives that session an orb; `$orb Some name` (the whole prompt) or `$orb "Some name"` (anywhere) names it. Without a name, the agent gives the session a short title. Saying "dollar orb" while dictating works too.
+- `$orb` in a prompt gives that session an orb; `$orb Some name` (the whole prompt) or `$orb "Some name"` (anywhere) names it. Without a name, the agent gives the session a short title: its project or general area. **Rename…** in the orb's right-click menu sets your own name, which wins over the agent's (empty gives the agent's back). Saying "dollar orb" while dictating works too.
 - `$orb off`, or **Remove orb** in the orb's menu, takes it away. The orb also goes when the session ends, and comes back when the session is resumed.
 - A bridge connects each agent (see the README); it stays dormant in sessions without an orb.
 
