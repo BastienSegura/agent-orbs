@@ -15,6 +15,8 @@ Inside it:
 - inbox/<id>.json      dictated text for a session: written by the app,
                        picked up (deleted) and submitted by the bridge;
                        inbox/<id>.failed.json if the bridge could not submit it
+- notes/<id>/<t>.json  what I said while the session worked: written by the
+                       app, taken by the bridge into my next prompt
 - app-state.json       written by the app: colour, size, place, heard reply
 - config.json          voice profile, shared by the app and the bridges
 - app-alive            the app's heartbeat (epoch ms), read by the bridges
@@ -52,6 +54,7 @@ ROOT = data_root()
 SESSIONS = ROOT / "sessions"
 JOINED = ROOT / "joined"
 INBOX = ROOT / "inbox"
+NOTES = ROOT / "notes"
 MODELS = ROOT / "models"
 LOGS = ROOT / "logs"
 APP_STATE = ROOT / "app-state.json"
@@ -69,5 +72,5 @@ MING_WORKER = REPO / "voice" / "ming_worker.py"
 
 
 def ensure() -> None:
-    for folder in (ROOT, SESSIONS, JOINED, INBOX, MODELS, LOGS, VOICES):
+    for folder in (ROOT, SESSIONS, JOINED, INBOX, NOTES, MODELS, LOGS, VOICES):
         folder.mkdir(parents=True, exist_ok=True)

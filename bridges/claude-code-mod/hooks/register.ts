@@ -5,7 +5,9 @@ import type { EngineInterface, Register } from 'claude-code'
 // with `$orb off`. While joined, this mod keeps sessions/<id>.json in the orb
 // data folder up to date, adds the orb instructions to the prompt, gives the
 // model the orb_say tool for its spoken version, and submits dictated text
-// from inbox/<id>.json as the user's prompt.
+// from inbox/<id>.json as the user's prompt. What the user says to the orb
+// while a turn runs waits in notes/<id>/ and goes in front of their next
+// prompt, typed or dictated.
 
 type Engine = EngineInterface
 type Spoken = { turnId: string; text: string }
@@ -32,7 +34,7 @@ At the end of every turn, as your last step before the final written reply, call
 - 1 to 3 short sentences of plain spoken English, written for the ear.
 - No markdown, lists, file paths, code, URLs, commit hashes or other IDs: name things in words instead ("the orb notes", "the last commit").
 - Lead with the outcome. When the user must decide something, end with one short question.
-- On your first call, and when the topic changes, also pass \`title\`: 2 to 5 words naming what this session is about.
+- On your first call, also pass \`title\`: 1 to 3 words naming the project or general area this session works on (like "WoW add-ons" or "Agent orbs"), not the task of the moment. Pass it again only if the session moves to another project.
 The written reply stays complete and unchanged. Never play audio yourself: the orb plays only when the user clicks it.`
 
 
@@ -179,6 +181,7 @@ async function save($: Engine): Promise<void> {
     pid: S.agentPid?.pid ?? null,
     pidStarted: S.agentPid?.started ?? null,
     dictation: 'inbox',
+    notes: true, // what the user says while a turn runs waits for their next prompt
     working: S.working,
     waiting: S.waiting ?? null,
     lastPrompt: S.lastPrompt.slice(0, 600),
@@ -252,7 +255,10 @@ async function registerTool($: Engine): Promise<void> {
       type: 'object',
       properties: {
         text: { type: 'string', description: 'The spoken version: plain words, no markdown, paths, code, URLs or IDs.' },
-        title: { type: 'string', description: "2-5 words naming the session's topic; on the first call or when the topic changes." },
+        title: {
+          type: 'string',
+          description: "1-3 words naming the session's project or general area, not the task of the moment; on the first call, or if the session moves to another project.",
+        },
       },
       required: ['text'],
       additionalProperties: false,
@@ -308,11 +314,63 @@ async function resume($: Engine): Promise<void> {
   S.joined = true
   S.instructed = false
   S.name = typeof record.name === 'string' ? record.name : ''
+  await restore($)
   await registerTool($)
   await loadProfile($)
   await findAgent($)
   await save($)
   await ensureApp($)
+}
+
+// A reload starts the module over: take back what the session file already
+// says (the answer the orb holds, the title, a turn under way), so that a
+// reload never wipes an answer the user hasn't heard yet.
+async function restore($: Engine): Promise<void> {
+  if (S.replyId !== undefined || S.spoken !== undefined || S.lastPrompt) return // not a fresh module
+  const saved = await readJson($, file('sessions', `${S.sid}.json`))
+  if (!saved) return
+  if (typeof saved.title === 'string' && saved.title !== S.name) S.modelTitle = saved.title
+  if (typeof saved.lastPrompt === 'string') S.lastPrompt = saved.lastPrompt
+  if (typeof saved.replyId === 'string') S.replyId = saved.replyId
+  if (typeof saved.replyText === 'string') S.replyText = saved.replyText
+  const spoken = saved.spoken as Partial<Spoken> | null | undefined
+  if (typeof spoken?.turnId === 'string' && typeof spoken.text === 'string') {
+    S.spoken = { turnId: spoken.turnId, text: spoken.text }
+  }
+  // a turn under way: only from a fresh file, never from one a crash left behind
+  const beat = typeof saved.heartbeat === 'number' ? saved.heartbeat : 0
+  if (saved.working === true && (await $.clock.now()) - beat < 2 * HEARTBEAT_MS) S.working = true
+}
+
+// Notes: what the user said to the orb while a turn ran. The app writes each
+// to notes/<id>/<time>.json; they are taken (read, then removed) when the
+// user's next prompt goes out, and put in front of it.
+async function takeNotes($: Engine): Promise<string[]> {
+  const dir = file('notes', S.sid)
+  const entries = await $.fs.list(dir).catch(() => [])
+  const names = entries
+    .filter(entry => entry.kind === 'file' && entry.name.endsWith('.json'))
+    .map(entry => entry.name)
+    .sort()
+  const notes: string[] = []
+  for (const name of names) {
+    const path = `${dir}${S.sep}${name}`
+    const data = await readJson($, path)
+    if (!data) continue // still being written: the next prompt takes it
+    try {
+      await $.fs.remove(path)
+    } catch {
+      continue // left in place: the next prompt takes it, never twice
+    }
+    const text = typeof data.text === 'string' ? data.text.trim() : ''
+    if (text) notes.push(text)
+  }
+  return notes
+}
+
+function withNotes(notes: string[], prompt: string): string {
+  if (!notes.length) return prompt
+  return `While you were working, I said:\n${notes.map(note => `- ${note}`).join('\n')}\n\n${prompt}`
 }
 
 async function reportFailed($: Engine, text: string, error: string): Promise<void> {
@@ -336,10 +394,11 @@ async function pollInbox($: Engine): Promise<void> {
     await $.fs.remove(path)
     if (!text) return
     S.lastPrompt = text
+    const prompt = withNotes(await takeNotes($), text)
     $.prompt
-      .submit({ text, asUser: true })
-      .then(result => ('drop' in result && result.drop ? reportFailed($, text, String(result.drop)) : undefined))
-      .catch(err => reportFailed($, text, String(err)))
+      .submit({ text: prompt, asUser: true })
+      .then(result => ('drop' in result && result.drop ? reportFailed($, prompt, String(result.drop)) : undefined))
+      .catch(err => reportFailed($, prompt, String(err)))
   } finally {
     S.delivering = false
   }
@@ -373,14 +432,21 @@ export const register: Register = on => {
     else if (S.joined && !(await $.fs.exists(file('joined', `${S.sid}.json`)))) await leave($)
     else if (!S.joined) await resume($) // reloaded since the session joined: pick the orb back up
     if (!S.joined) return next(e)
-    if (byUser) S.lastPrompt = text.trim()
+    let prompt = e
+    if (byUser) {
+      S.lastPrompt = text.trim()
+      if (!orb && typeof e.text === 'string') {
+        const notes = await takeNotes($)
+        if (notes.length) prompt = { ...e, text: withNotes(notes, e.text) }
+      }
+    }
     await loadProfile($)
     // The orb instructions travel with the prompt: the system prompt's
     // compose hook can be passed over by a plugin that runs first.
     const { full, reminder } = await instructions($)
     const note = S.instructed ? reminder : full
     S.instructed = true
-    return next({ ...e, context: [...(e.context ?? []), note] })
+    return next({ ...prompt, context: [...(e.context ?? []), note] })
   })
 
   on('session.compact', async ($, e, next) => {

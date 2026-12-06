@@ -52,7 +52,7 @@ One floating orb per agent session you follow: its status at a glance, a short s
 ## Click and right-click
 
 - **Click:** plays the answer after about 0.35 s; a second click stops it with a 0.5 s fade. A working orb ignores clicks (clicking an orb whose answer is still rendering queues the playback).
-- **Right-click menu:** size, transparency, keep card, auto speak, change colour, open session (brings the session's window forward: its terminal or app), remove orb, reset all positions, cancel dictation, chime, voice profile, hide from screen sharing, quit.
+- **Right-click menu:** size, transparency, keep card, auto speak, rename, change colour, open session (brings the session's window forward: its terminal or app), remove orb, reset all positions, clear notes (when there are some), cancel dictation, chime, voice profile, hide from screen sharing, quit.
 
 ## Per-orb settings
 
@@ -65,7 +65,8 @@ One floating orb per agent session you follow: its status at a glance, a short s
 
 - Hold an orb for 0.3 s: it turns coral, "Starting microphone…", then "Listening · Click to send".
 - Release and talk for as long as you need; the words appear live on the card.
-- One click: "Transcribing…", then the text goes to that session as your prompt (queued if a turn is running).
+- One click: "Transcribing…", then the text goes to that session as your prompt.
+- **While the session works, what you say becomes a note** ("Listening · Click to keep as a note", then "Kept for your next prompt"): nothing is sent, and the card shows "1 note for your next prompt". Your next prompt, typed or dictated, goes out with the notes in front of it ("While you were working, I said: …"). **Clear notes** in the right-click menu drops them. A bridge without notes queues the text as its own prompt instead.
 - Starting dictation stops playback. While the microphone is on there is no chime and other orbs ignore clicks.
 - **Cancel:** click anywhere off the orb, drag about 60 pt away before releasing ("Release to cancel", in grey), or right-click the orb.
 - Speech-to-text is local (Parakeet, English and French among others) and every transcript is logged on your machine. If the session can't take the text, it goes to the clipboard with an alert sound.

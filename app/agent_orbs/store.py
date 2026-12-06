@@ -69,6 +69,7 @@ class Session:
     pid: int = 0  # the agent's process, when the bridge knows it
     pid_started: float | None = None
     dictation: str = "clipboard"  # inbox: the bridge submits dictated text
+    keeps_notes: bool = False  # the bridge puts notes in front of the next prompt
     raw: dict = field(default_factory=dict)
 
     @classmethod
@@ -96,6 +97,7 @@ class Session:
             pid=int(data.get("pid") or 0),
             pid_started=float(data["pidStarted"]) if data.get("pidStarted") else None,
             dictation="inbox" if data.get("dictation") == "inbox" else "clipboard",
+            keeps_notes=data.get("notes") is True,
             raw=data,
         )
 

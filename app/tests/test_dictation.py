@@ -1,5 +1,6 @@
 """Hold-to-talk with a fake microphone and transcriber."""
 
+import json
 import time
 
 import numpy as np
@@ -210,3 +211,32 @@ def test_xbox_button_press_sends_and_hold_cancels(manager):
     manager._on_pad("hold", 0, 4.0)
     assert manager.dictation is None and FakeDictation.last.cancelled
     assert x.motors[before][1] > 0  # the long buzz starts
+
+
+def test_what_i_say_to_a_working_session_waits_as_a_note(manager):
+    manager.clear_notes("d1")
+    write_session("d1", working=True, notes=True)
+    manager._poll()
+    session = manager.folder.sessions["d1"]
+    manager._deliver("d1", "Also check the map frame.")
+    assert not (paths.INBOX / "d1.json").exists()
+    notes = list((paths.NOTES / "d1").glob("*.json"))
+    assert len(notes) == 1 and json.loads(notes[0].read_text(encoding="utf-8"))["text"] == "Also check the map frame."
+    assert manager._card_status(session) == "1 note for your next prompt"
+    manager._deliver("d1", "And the bags.")
+    assert manager.note_count("d1") == 2
+    manager.clear_notes("d1")
+    assert manager.note_count("d1") == 0
+
+
+def test_an_idle_session_or_an_old_bridge_gets_the_prompt_at_once(manager):
+    manager.clear_notes("d1")
+    write_session("d1", working=False, notes=True)
+    manager._poll()
+    manager._deliver("d1", "Go ahead.")
+    assert json.loads((paths.INBOX / "d1.json").read_text(encoding="utf-8"))["text"] == "Go ahead."
+    (paths.INBOX / "d1.json").unlink()
+    write_session("d1", working=True)  # a bridge without notes: as before
+    manager._poll()
+    manager._deliver("d1", "Stop there.")
+    assert (paths.INBOX / "d1.json").exists() and manager.note_count("d1") == 0

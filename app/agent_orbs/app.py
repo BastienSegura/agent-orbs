@@ -753,10 +753,35 @@ class Manager(QObject):
             self._note(sid, f"Copied · paste it with {PASTE_KEY}", GRAY_TEXT, 6)
             log.info("dictation for %s copied to the clipboard", sid)
             return
+        if self._takes_note(session):
+            self._keep_note(sid, text)
+            return
         delivery_id = uuid.uuid4().hex
         write_json(paths.INBOX / f"{sid}.json", {"id": delivery_id, "text": text, "at": int(time.time() * 1000)})
         self.deliveries[sid] = (delivery_id, text, time.monotonic() + DELIVERY_TIMEOUT_S)
         self._note(sid, "Sending…", GRAY_TEXT, DELIVERY_TIMEOUT_S + 1)
+
+    @staticmethod
+    def _takes_note(session: Session) -> bool:
+        """While a turn runs, what I say waits for my next prompt (if the bridge can)."""
+        return session.dictation == "inbox" and session.keeps_notes and session.working
+
+    def _keep_note(self, sid: str, text: str) -> None:
+        folder = paths.NOTES / sid
+        folder.mkdir(parents=True, exist_ok=True)
+        now = int(time.time() * 1000)
+        write_json(folder / f"{now}-{uuid.uuid4().hex[:6]}.json", {"text": text, "at": now})
+        self._note(sid, "Kept for your next prompt", GRAY_TEXT, 3)
+        log.info("note kept for %s", sid)
+
+    def note_count(self, sid: str) -> int:
+        folder = paths.NOTES / sid
+        return len(list(folder.glob("*.json"))) if folder.is_dir() else 0
+
+    def clear_notes(self, sid: str) -> None:
+        for note in (paths.NOTES / sid).glob("*.json"):
+            note.unlink(missing_ok=True)
+        log.info("notes cleared for %s", sid)
 
     def _check_deliveries(self) -> None:
         for failed in paths.INBOX.glob("*.failed.json"):
@@ -870,6 +895,9 @@ class Manager(QObject):
         open_act = menu.addAction("Open session")
         remove_act = menu.addAction("Remove orb")
         reset_act = menu.addAction("Reset all positions")
+        notes = self.note_count(sid)
+        notes_act = menu.addAction(f"Clear notes ({notes})")
+        notes_act.setVisible(notes > 0)
         cancel_act = menu.addAction("Cancel dictation")
         cancel_act.setEnabled(self.dictation is not None)
         menu.addSeparator()
@@ -913,7 +941,10 @@ class Manager(QObject):
         elif chosen is remove_act:
             for folder in (paths.JOINED, paths.SESSIONS):
                 (folder / f"{sid}.json").unlink(missing_ok=True)
+            self.clear_notes(sid)
             self._remove(sid)
+        elif chosen is notes_act:
+            self.clear_notes(sid)
         elif chosen is reset_act:
             self._reset_positions()
         elif chosen is cancel_act:
@@ -1119,9 +1150,12 @@ class Manager(QObject):
             return self.state.get(orb.sid).get("lastSpoken", "")
         return ""
 
-    @staticmethod
-    def _card_status(session: Session) -> str:
-        return "Waiting for you" if session.waiting else ""
+    def _card_status(self, session: Session) -> str:
+        parts = ["Waiting for you"] if session.waiting else []
+        count = self.note_count(session.id)
+        if count:
+            parts.append(f"{count} note{'s' if count > 1 else ''} for your next prompt")
+        return " · ".join(parts)
 
     def _track_hover(self, now: float) -> None:
         """When the mouse leaves an orb, its card stays for its "Keep card" time."""
@@ -1142,10 +1176,12 @@ class Manager(QObject):
             return
         d = self.dictation  # dictating: always shown, coral status and live words
         if d and d.sid in self.orbs and d.sid in self.folder.sessions:
+            session = self.folder.sessions[d.sid]
+            action = "keep as a note" if self._takes_note(session) else "send"
             status = {
                 "starting": "Starting microphone…",
-                "listening": "Listening · Click or Xbox button to send" if self.pad.connected
-                else "Listening · Click to send",
+                "listening": f"Listening · Click or Xbox button to {action}" if self.pad.connected
+                else f"Listening · Click to {action}",
                 "transcribing": "Transcribing…",
             }[d.phase]
             if d.cancel_armed:

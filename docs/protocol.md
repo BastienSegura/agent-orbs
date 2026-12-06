@@ -20,6 +20,7 @@ The orb app and the agents never talk directly. A **bridge**, a small piece that
 | `sessions/<id>.json` | bridge | The session's state, below. |
 | `inbox/<id>.json` | app | Dictated text for the session: `{"id", "text", "at"}`. |
 | `inbox/<id>.failed.json` | bridge | The text could not be submitted: `{"text", "error"}`. |
+| `notes/<id>/<time>.json` | app | What the user said while a turn ran: `{"text", "at"}`, one file per note, named so that they sort in order. Only for a bridge that sets `"notes": true`. |
 | `config.json` | app | Voice profile (`profile`), chime, privacy, sound wake-up time, controller. Bridges read `profile`. |
 | `instructions.json` | app, setup | The orb instructions per profile: `{"profiles": {"butler": "...", ...}, "reminder": "...", "tool": "orb_say"}`. |
 | `launch.json` | setup | Commands: `app`, `launch` (starts the app if needed and returns at once; with `--agent-file <path>` it writes the caller's agent process there as `{"pid", "started"}` instead), `hook`, `mcp`. |
@@ -43,6 +44,7 @@ The orb app and the agents never talk directly. A **bridge**, a small piece that
   "replyText": "The release notes are drafted ...",
   "spoken": {"turnId": "msg_42", "text": "Done, sir. The notes are drafted."},
   "dictation": "inbox",
+  "notes": true,
   "pid": 41230,
   "pidStarted": 1796473599.37,
   "app": "",
@@ -55,6 +57,7 @@ The orb app and the agents never talk directly. A **bridge**, a small piece that
 - **`replyId`, `replyText`**: the last finished turn and its written reply. A new `replyId` is a new answer.
 - **`spoken`**: the short spoken version the agent gave through `orb_say`, with the turn it belongs to. When `spoken.turnId` equals `replyId`, the orb speaks it; otherwise it reads a cleaned, shortened `replyText`.
 - **`dictation`**: `"inbox"` if the bridge submits dictated text as the user's prompt; anything else, and the app puts the text on the clipboard and brings the session's window forward.
+- **`notes`** (optional): `true` if the bridge puts notes in front of the user's next prompt (step 6 below). Then the app keeps what the user says during a turn as a note instead of sending it.
 - **`pid`, `pidStarted`** (optional): the agent's process and its start time (epoch seconds). The session ends when that process does; "Open session" brings forward its window, or its nearest ancestor's (the terminal).
 - **`app`** (optional): the name of an app to bring forward when no window is found from `pid` (`"Claude"`).
 - **`heartbeat`** (optional): epoch ms. If present, the session ends after 150 s without a new one. A bridge that can't keep a heartbeat leaves it at 0 and gives `pid`.
@@ -67,6 +70,7 @@ The orb app and the agents never talk directly. A **bridge**, a small piece that
 3. **Instruct.** While joined, add `instructions.json`'s text for the current profile to the agent's context, so the model ends each turn with one `orb_say` call.
 4. **Offer `orb_say`.** A tool with `text` (required) and `title`; it sets `spoken = {"turnId": <current turn>, "text": text}`.
 5. **Deliver dictation** (optional). Poll `inbox/<id>.json`; delete it, then submit its text as the user's prompt (queued if a turn runs). On failure write `inbox/<id>.failed.json`. Set `"dictation": "inbox"`.
+6. **Carry notes** (optional, with 5). When the user's next prompt goes out, typed or dictated, take every `notes/<id>/*.json` in name order (read, then delete; skip one that can't be read yet) and put them in front of it: `While you were working, I said:` with one `- ` line per note, a blank line, then the prompt. Set `"notes": true`.
 
 ## The bridges in this repository
 
