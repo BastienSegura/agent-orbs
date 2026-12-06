@@ -68,8 +68,22 @@ One floating orb per agent session you follow: its status at a glance, a short s
 - One click: "Transcribing…", then the text goes to that session as your prompt (queued if a turn is running).
 - Starting dictation stops playback. While the microphone is on there is no chime and other orbs ignore clicks.
 - **Cancel:** click anywhere off the orb, drag about 60 pt away before releasing ("Release to cancel", in grey), or right-click the orb.
-- **Xbox controller (Windows):** while you dictate, a short press of the Xbox button sends, like the click, and holding it for half a second cancels; the controller buzzes twice when it sends and once, longer, when it cancels. Games never see this button, so it works while you play. Turn off Windows' own use of it in Settings, Gaming, Game Bar (the option that lets the controller open Game Bar), or both react. `"controller": false` in `config.json` turns it off.
 - Speech-to-text is local (Parakeet, English and French among others) and every transcript is logged on your machine. If the session can't take the text, it goes to the clipboard with an alert sound.
+
+## Xbox controller (Windows)
+
+The Xbox button alone drives the orbs, so you can listen and talk while you play: games never see that button. A press counts on release; a hold fires after half a second (well before the six-second hold that turns a wireless controller off); a double press is two presses within 0.4 s.
+
+| When | Press | Double press | Hold |
+| --- | --- | --- | --- |
+| Nothing open | Opens the menu | Plays the orb the menu selects | Opens the menu |
+| Menu open | Selects the next orb | Plays the selected orb | Talks to the selected orb |
+| An answer plays | Stops it | | Answers that orb (talks to it) |
+| You dictate | Sends, like the click | | Cancels |
+
+- **The menu:** every orb in a column at the right edge of the screen, in their left-to-right order on screen, each with its title and state ("new answer", "working", …). A faint panel and white text with a soft shadow keep the game visible. It opens on the orb with a new answer (else the one you last used), never takes focus, and closes after 5 s without a press, or as soon as you listen or talk.
+- **Without looking:** the controller buzzes once when it starts listening, twice when it sends, and once, longer, when it cancels. A dictation started from the controller isn't cancelled by mouse clicks (you may be clicking in a game).
+- **Set up:** turn off Windows' own use of the button in Settings, Gaming, Game Bar (the option that lets the controller open Game Bar), or both react. A game must run in borderless or windowed full screen for the menu to show over it. `"controller": false` in `config.json` turns all of this off.
 
 ## Spoken answers
 

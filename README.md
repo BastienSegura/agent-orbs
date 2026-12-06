@@ -74,7 +74,7 @@ Claude Code builds that load mods can use [`bridges/claude-code-mod/`](bridges/c
 - Type **`$orb`** in a session (or `$orb Some name`). The orb appears with the answer, and the app starts by itself.
 - **Click** to hear the latest answer; click again to stop.
 - **Hold** for 0.3 s to talk; release, speak, click to send. Click anywhere else, drag away, or right-click to cancel.
-- **Xbox controller** (Windows): while you talk, press the Xbox button to send or hold it to cancel, even in a game. Turn off the Game Bar's use of that button in Windows settings first.
+- **Xbox controller** (Windows), even in a game: press the Xbox button for a menu of your orbs, press again to move, double press to listen, hold to talk, then press to send. See [design](docs/design.md#xbox-controller-windows). Turn off the Game Bar's use of that button in Windows settings first.
 - **Right-click** for size, transparency, keep card, auto speak, colour, chime, voice and more.
 - **`$orb off`** or **Remove orb** takes it away.
 

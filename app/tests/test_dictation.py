@@ -187,8 +187,9 @@ def test_xbox_button_press_sends_and_hold_cancels(manager):
     x = FakeXInput()
     manager.pad = Pad(backend=x)
     manager.pad.poll(0.0)
-    manager._on_pad("press", 0, 1.0)  # no dictation: nothing happens yet
-    assert x.motors == []
+    manager._on_pad("press", 0, 1.0)  # no dictation: the menu opens (tests/test_padmenu.py)
+    assert manager.pad_menu.is_open and x.motors == []
+    manager._pad_close()
 
     orb = manager.orbs["d1"]
     manager.begin_dictation(orb)

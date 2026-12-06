@@ -25,7 +25,8 @@ from .audio import Player, Voice
 from .bridge.common import write_instructions
 from .clouds import djb2_seed
 from .orb import Card, Orb
-from .pad import Pad
+from .pad import Pad, Taps
+from .padmenu import PadMenu, Row
 from .speech import CHIMES, Speaker, alert, fallback_text, make_chime
 from .store import AppState, Config, Session, SessionFolder, read_json, write_json
 from .stt import Dictation, Transcriber
@@ -34,6 +35,7 @@ log = logging.getLogger("orbs")
 
 FRAME_MS = 22  # about 45 frames per second
 POLL_MS = 700
+MENU_IDLE_S = 5.0  # the controller menu closes after this long without a press
 PASTE_KEY = "⌘V" if sys.platform == "darwin" else "Ctrl+V"
 
 WAITING_LINES = {
@@ -72,6 +74,7 @@ class Listening:
     phase: str = "starting"  # starting -> listening -> transcribing
     partial: str = ""
     cancel_armed: bool = False
+    by_pad: bool = False  # started from the controller: a mouse click in a game doesn't cancel it
 
 
 @dataclass
@@ -115,6 +118,12 @@ class Manager(QObject):
         self.notes: dict[str, Note] = {}
         self.deliveries: dict[str, tuple[str, str, float]] = {}
         self.card = Card(self)
+        self.pad_menu = PadMenu(self)
+        self.taps = Taps()
+        self.pad_sel: str | None = None  # the orb chosen in the controller menu
+        self.pad_until = 0.0  # the menu closes then
+        self._pad_skip = False  # the press that opened the menu doesn't also move on
+        self.pad_last: str | None = None  # the orb last chosen with the controller
         self.orbs: dict[str, Orb] = {}
         self.dying: list[Orb] = []
         self.audio: dict[str, dict[str, np.ndarray]] = {}
@@ -185,6 +194,7 @@ class Manager(QObject):
             self._voice_ended(voice)
         for kind, slot in self.pad.poll(now):
             self._on_pad(kind, slot, now)
+        self._pad_menu_tick(now)
         self._check_click_away()
         for orb in list(self.orbs.values()):
             orb.tick(dt, now)
@@ -194,6 +204,7 @@ class Manager(QObject):
                 self.dying.remove(orb)
         self._update_card(now)
         self.card.tick(dt)
+        self.pad_menu.tick(dt)
 
     def _heartbeat(self) -> None:
         try:
@@ -202,7 +213,7 @@ class Manager(QObject):
             log.exception("heartbeat")
 
     def _keep_on_top(self) -> None:
-        for widget in [*self.orbs.values(), self.card]:
+        for widget in [*self.orbs.values(), self.card, self.pad_menu]:
             if widget.isVisible():
                 native.keep_on_top(widget)
 
@@ -513,20 +524,116 @@ class Manager(QObject):
         self._refresh(d.sid)
         self._resume_auto()
 
+    # ---------------------------------------------------------------- controller
     def _on_pad(self, kind: str, slot: int, now: float) -> None:
-        """The controller's Xbox button. While I dictate: a press sends, like
-        the click, and a hold cancels; the controller rumbles to confirm."""
+        """The controller's Xbox button, a press or a hold (docs/design.md):
+        - while I dictate: a press sends, a hold cancels;
+        - in the menu: a press picks the next orb, a double press plays it,
+          a hold talks to it;
+        - while an answer plays: a press stops it, a hold answers it;
+        - otherwise: the menu opens (a double press plays the orb it selects).
+        The controller rumbles to confirm what can't be seen."""
         d = self.dictation
-        if d is None:
+        if d is not None:
+            if kind == "press" and d.phase != "transcribing" and d.worker is not None:
+                log.info("controller: send")
+                self.send_dictation()
+                self.pad.rumble(slot, "sent", now)
+            elif kind == "hold":
+                log.info("controller: cancel")
+                self.cancel_dictation()
+                self.pad.rumble(slot, "cancelled", now)
             return
-        if kind == "press" and d.phase != "transcribing" and d.worker is not None:
-            log.info("controller: send")
-            self.send_dictation()
-            self.pad.rumble(slot, "sent", now)
-        elif kind == "hold":
-            log.info("controller: cancel")
-            self.cancel_dictation()
-            self.pad.rumble(slot, "cancelled", now)
+        if self.pad_menu.is_open:
+            self.pad_until = now + MENU_IDLE_S
+            if kind == "hold":
+                if self.pad_sel:
+                    self._pad_talk(self.pad_sel, slot, now)
+            elif self.taps.press(now) == "double":
+                self._pad_skip = False
+                self._pad_listen()
+            return
+        if self.voices:
+            sid = next(iter(self.voices))
+            if kind == "press":
+                self.player.fade_out(self.voices[sid], 0.5)
+            else:
+                self._pad_talk(sid, slot, now)
+            return
+        self._pad_open(now)
+        if kind == "press" and self.pad_menu.is_open:
+            self.taps.press(now)
+            self._pad_skip = True
+
+    def _pad_order(self) -> list[str]:
+        """The orbs as they sit on screen, left to right: a stable order to learn."""
+
+        def where(sid: str) -> tuple[float, float]:
+            center = self.orbs[sid].center_global()
+            return center.x(), center.y()
+
+        return sorted(self.orbs, key=where)
+
+    def _pad_rows(self, order: list[str]) -> list[Row]:
+        rows = []
+        for sid in order:
+            orb, session = self.orbs[sid], self.folder.sessions.get(sid)
+            rows.append(Row(sid, session.display_title if session else "Agent session", orb.mode, orb.stops))
+        return rows
+
+    def _pad_open(self, now: float) -> None:
+        order = self._pad_order()
+        if not order:
+            return
+        ready = [sid for sid in order if self.orbs[sid].mode == "ready"]
+        self.pad_sel = ready[0] if ready else self.pad_last if self.pad_last in order else order[0]
+        self.pad_until = now + MENU_IDLE_S
+        self.taps.reset()
+        self._pad_skip = False
+        self.pad_menu.open(self._pad_rows(order), self.pad_sel)
+        log.info("controller: menu")
+
+    def _pad_close(self) -> None:
+        self.pad_menu.close_soft()
+        self.taps.reset()
+        self._pad_skip = False
+
+    def _pad_menu_tick(self, now: float) -> None:
+        if not self.pad_menu.is_open:
+            return
+        order = self._pad_order()
+        if not order or now > self.pad_until:
+            self._pad_close()
+            return
+        if self.pad_sel not in order:
+            self.pad_sel = order[0]
+        if self.taps.due(now) == "single":
+            if self._pad_skip:
+                self._pad_skip = False
+            else:
+                self.pad_sel = order[(order.index(self.pad_sel) + 1) % len(order)]
+        self.pad_menu.set_rows(self._pad_rows(order), self.pad_sel)
+
+    def _pad_listen(self) -> None:
+        sid = self.pad_sel
+        self._pad_close()
+        orb = self.orbs.get(sid) if sid else None
+        if orb is not None:
+            self.pad_last = sid
+            log.info("controller: listen to %s", sid)
+            self._play_or_stop(orb, delay_ms=0)
+
+    def _pad_talk(self, sid: str, slot: int, now: float) -> None:
+        self._pad_close()
+        orb = self.orbs.get(sid)
+        if orb is None:
+            return
+        self.pad_last = sid
+        self.begin_dictation(orb)  # it stops any playback
+        if self.dictation is not None and self.dictation.sid == sid:
+            self.dictation.by_pad = True
+            self.pad.rumble(slot, "listening", now)
+            log.info("controller: talk to %s", sid)
 
     def _check_click_away(self) -> None:
         """While listening, a new left click anywhere but on the orb cancels."""
@@ -536,7 +643,7 @@ class Manager(QObject):
         pressed_now = down and not self._button_was_down
         self._button_was_down = down
         d = self.dictation
-        if not pressed_now or d is None or d.phase not in ("starting", "listening"):
+        if not pressed_now or d is None or d.by_pad or d.phase not in ("starting", "listening"):
             return
         orb = self.orbs.get(d.sid)
         if orb is not None and not orb.holding and not orb.contains(QPointF(QCursor.pos())):
@@ -647,6 +754,9 @@ class Manager(QObject):
             self.player.warm()
 
     def orb_clicked(self, orb: Orb) -> None:
+        self._play_or_stop(orb, delay_ms=350)  # the delay tells a click from a hold
+
+    def _play_or_stop(self, orb: Orb, delay_ms: int) -> None:
         sid = orb.sid
         if sid in self.voices:  # second click: stop, with a short fade
             self.player.fade_out(self.voices[sid], 0.5)
@@ -666,7 +776,10 @@ class Manager(QObject):
         if item is None:
             return
         orb.pending_play = True
-        QTimer.singleShot(350, lambda: self._begin(sid, item))
+        if delay_ms:
+            QTimer.singleShot(delay_ms, lambda: self._begin(sid, item))
+        else:
+            self._begin(sid, item)
 
     def _begin(self, sid: str, item: Item) -> None:
         orb = self.orbs.get(sid)
@@ -766,7 +879,7 @@ class Manager(QObject):
             log.info("voice profile: %s", voice_acts[chosen])
         elif chosen is private_act:
             self.config.set("private", private_act.isChecked())
-            for widget in [*self.orbs.values(), self.card]:
+            for widget in [*self.orbs.values(), self.card, self.pad_menu]:
                 widget.apply_private(self.private)
         elif chosen is quit_act:
             QApplication.quit()

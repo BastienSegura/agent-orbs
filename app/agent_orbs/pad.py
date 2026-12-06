@@ -21,10 +21,12 @@ log = logging.getLogger("orbs.pad")
 
 GUIDE = 0x0400  # the Xbox button's bit
 HOLD_S = 0.5  # well short of the ~6 s hold that turns a wireless controller off
+DOUBLE_S = 0.4  # a second press within this (release to release) makes a double press
 RESCAN_S = 2.0  # how often empty slots are checked: reading one is slow
 SLOTS = range(4)
 STRENGTH = (18000, 36000)  # low and high frequency motors, out of 65535
 PATTERNS = {  # (seconds from the start, motors on)
+    "listening": [(0.0, True), (0.15, False)],
     "sent": [(0.0, True), (0.12, False), (0.24, True), (0.36, False)],
     "cancelled": [(0.0, True), (0.45, False)],
 }
@@ -50,6 +52,31 @@ class Gesture:
             return None
         held, self._down_at = self._held, None
         return None if held else "press"
+
+
+class Taps:
+    """Single or double press, from the presses Gesture reports: a press waits
+    DOUBLE_S for a second one before it counts as single (see due)."""
+
+    def __init__(self, window: float = DOUBLE_S) -> None:
+        self.window = window
+        self._first: float | None = None
+
+    def press(self, now: float) -> str | None:
+        if self._first is not None and now - self._first <= self.window:
+            self._first = None
+            return "double"
+        self._first = now
+        return None
+
+    def due(self, now: float) -> str | None:
+        if self._first is not None and now - self._first > self.window:
+            self._first = None
+            return "single"
+        return None
+
+    def reset(self) -> None:
+        self._first = None
 
 
 class _Gamepad(ctypes.Structure):
