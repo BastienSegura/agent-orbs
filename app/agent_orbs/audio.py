@@ -2,6 +2,11 @@
 
 The output stream opens when something plays and closes after a few quiet
 seconds, so the app does not hold the audio device open all day.
+
+A device that was asleep (a wireless headset, speakers in power saving) needs a
+moment after the stream opens before anything is heard. Sound that starts
+sooner waits in silence until then, so the first words aren't lost; pressing an
+orb opens the stream early (warm), which uses the click delay for that wait.
 """
 
 from __future__ import annotations
@@ -37,6 +42,7 @@ class Voice:
         self.pos = 0
         self.gain = gain
         self.fade_step = 0.0  # per-sample gain change while fading out
+        self.wait = 0  # samples of silence before it starts, while the device wakes
         self.tag = tag
         self.done = False
 
@@ -46,20 +52,37 @@ class Voice:
 
 
 class Player:
-    def __init__(self) -> None:
+    def __init__(self, wake: float = 0.65) -> None:
+        self.wake = wake  # seconds the device gets to wake once the stream opens
         self._lock = threading.Lock()
         self._voices: list[Voice] = []
         self._finished: list[Voice] = []
         self._stream = None  # a sounddevice OutputStream while sound plays
+        self._opened_at = 0.0
         self._quiet_since = time.monotonic()
 
     # called from the Qt thread -------------------------------------------
     def play(self, samples: np.ndarray, gain: float = 1.0, tag: str = "") -> Voice:
         voice = Voice(samples, gain, tag)
+        self._ensure_stream()
+        if self._stream is None:  # no audio output: it ends at once
+            voice.done = True
+            with self._lock:
+                self._finished.append(voice)
+            return voice
+        voice.wait = self.wake_samples(time.monotonic())
         with self._lock:
             self._voices.append(voice)
-        self._ensure_stream()
         return voice
+
+    def warm(self) -> None:
+        """Open the output ahead of a likely sound, so the device can wake."""
+        self._ensure_stream()
+        self._quiet_since = time.monotonic()
+
+    def wake_samples(self, now: float) -> int:
+        """Silence a sound starting now waits for, until the device is awake."""
+        return int(max(0.0, self._opened_at + self.wake - now) * RATE)
 
     def fade_out(self, voice: Voice, seconds: float = 0.5) -> None:
         with self._lock:
@@ -89,6 +112,7 @@ class Player:
                 samplerate=RATE, channels=1, dtype="float32", callback=self._callback, latency="low"
             )
             self._stream.start()
+            self._opened_at = self._quiet_since = time.monotonic()
         except Exception:
             log.exception("could not open the audio output")
             self._stream = None
@@ -110,17 +134,19 @@ class Player:
         mix = np.zeros(frames, dtype=np.float32)
         with self._lock:
             for voice in self._voices:
-                chunk = voice.samples[voice.pos : voice.pos + frames]
+                skip = min(voice.wait, frames)  # still waiting for the device to wake
+                voice.wait -= skip
+                chunk = voice.samples[voice.pos : voice.pos + frames - skip]
                 n = len(chunk)
                 if voice.fade_step:
                     ramp = voice.gain - voice.fade_step * np.arange(1, n + 1, dtype=np.float32)
                     np.clip(ramp, 0, None, out=ramp)
-                    mix[:n] += chunk * ramp
-                    voice.gain = float(ramp[-1]) if n else 0.0
+                    mix[skip : skip + n] += chunk * ramp
+                    voice.gain = float(ramp[-1]) if n else 0.0  # stopped while still waiting: ends at once
                     if voice.gain <= 0:
                         voice.done = True
                 else:
-                    mix[:n] += chunk * voice.gain
+                    mix[skip : skip + n] += chunk * voice.gain
                 voice.pos += n
                 if voice.pos >= len(voice.samples):
                     voice.done = True

@@ -24,6 +24,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     "chime": "breath",  # breath, bell, drop or off
     "private": False,
+    "wake": 0.65,  # seconds a sleeping sound device gets before the first sound
 }
 
 
@@ -198,6 +199,14 @@ class Config:
     @property
     def profile(self) -> dict:
         return self.data["profiles"][self.profile_name]
+
+    @property
+    def wake(self) -> float:
+        """Seconds the sound device gets to wake before the first sound (0-2)."""
+        try:
+            return min(2.0, max(0.0, float(self.data.get("wake", 0.65))))
+        except (TypeError, ValueError):
+            return 0.65
 
     def set(self, key: str, value: Any) -> None:
         self.data[key] = value

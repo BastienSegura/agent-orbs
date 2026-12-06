@@ -18,10 +18,14 @@ class FakeVoice:
 
 
 class FakePlayer:
-    def __init__(self):
+    def __init__(self, wake=0.65):
         self.played = []
         self.faded = []
+        self.warmed = 0
         self._finished = []
+
+    def warm(self):
+        self.warmed += 1
 
     def play(self, samples, gain=1.0, tag=""):
         voice = FakeVoice(tag)
@@ -318,3 +322,20 @@ def test_a_press_in_the_margin_is_ignored(manager):
     QTest.mousePress(orb, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, middle)
     assert orb.pressed
     QTest.mouseRelease(orb, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, middle)
+
+
+def test_a_press_wakes_the_sound_output_unless_the_orb_works(manager):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtTest import QTest
+
+    write_session("w1", working=False, replyId="t1", spoken={"turnId": "t1", "text": "Done."})
+    write_session("w2", working=True)
+    manager._poll()
+    for sid, warmed in (("w2", 0), ("w1", 1)):
+        orb = manager.orbs[sid]
+        orb.move_center(QPointF(400, 400))
+        middle = QPoint(orb.width() // 2, orb.height() // 2)
+        QTest.mousePress(orb, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, middle)
+        orb.hold_timer.stop()
+        orb.pressed = False
+        assert manager.player.warmed == warmed  # a working orb ignores clicks: no need

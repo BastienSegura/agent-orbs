@@ -52,9 +52,12 @@ Ming needs an NVIDIA GPU with CUDA (Windows or Linux). Its code pins PyTorch 2.6
     "standard": {"voice": "am_puck", "lang": "en-us", "speed": 1.1}
   },
   "chime": "breath",
-  "private": false
+  "private": false,
+  "wake": 0.65
 }
 ```
+
+`wake` is the time, in seconds, a sound device gets to wake up after the app opens it (the output closes after 4 quiet seconds). Wireless headsets and speakers in power saving lose the start of a sound while they wake, so a sound that starts sooner waits in silence until then. Pressing an orb opens the output at once, so the click delay covers most of that wait. Raise it if the first words are still cut; 0 turns it off.
 
 A voice with a reference clip in the data folder's `voices/<voice>-ref.wav` (and `.txt`) is a cloned Ming voice, and its speed is the playback rate. Any other name is a Kokoro voice (`am_puck`, `bm_george`, …) and its speed the speaking speed. Without Ming or the clip, a cloned voice falls back to Kokoro `am_puck`.
 

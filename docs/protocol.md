@@ -20,7 +20,7 @@ The orb app and the agents never talk directly. A **bridge**, a small piece that
 | `sessions/<id>.json` | bridge | The session's state, below. |
 | `inbox/<id>.json` | app | Dictated text for the session: `{"id", "text", "at"}`. |
 | `inbox/<id>.failed.json` | bridge | The text could not be submitted: `{"text", "error"}`. |
-| `config.json` | app | Voice profile (`profile`), chime, privacy. Bridges read `profile`. |
+| `config.json` | app | Voice profile (`profile`), chime, privacy, sound wake-up time. Bridges read `profile`. |
 | `instructions.json` | app, setup | The orb instructions per profile: `{"profiles": {"butler": "...", ...}, "reminder": "...", "tool": "orb_say"}`. |
 | `launch.json` | setup | Commands: `app`, `launch` (starts the app if needed and returns at once; with `--agent-file <path>` it writes the caller's agent process there as `{"pid", "started"}` instead), `hook`, `mcp`. |
 | `app-alive` | app | Epoch milliseconds, renewed every few seconds. |

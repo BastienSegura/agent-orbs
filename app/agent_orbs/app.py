@@ -92,7 +92,7 @@ class Manager(QObject):
         self.config = Config()
         self.state = AppState()
         self.folder = SessionFolder()
-        self.player = Player()
+        self.player = Player(wake=self.config.wake)
         self.speaker = Speaker(lambda *args: self.speech_ready.emit(*args))
         self.speech_ready.connect(self._on_speech, Qt.ConnectionType.QueuedConnection)
         queued = Qt.ConnectionType.QueuedConnection
@@ -618,6 +618,13 @@ class Manager(QObject):
         self.notes[sid] = Note(text, color, time.monotonic() + seconds)
 
     # ---------------------------------------------------------------- input
+    def orb_pressed(self, orb: Orb) -> None:
+        """A press may become a click that plays: wake the sound output now, so
+        the click delay is spent waking the device instead of the first words."""
+        session = self.folder.sessions.get(orb.sid)
+        if session is not None and not (session.working and not session.waiting):
+            self.player.warm()
+
     def orb_clicked(self, orb: Orb) -> None:
         sid = orb.sid
         if sid in self.voices:  # second click: stop, with a short fade

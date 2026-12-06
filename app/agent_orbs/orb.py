@@ -425,6 +425,7 @@ class Orb(QWidget):
             self.press_pos = self.pos()
             if not self._dictating_here():
                 self.hold_timer.start()
+                self.manager.orb_pressed(self)
         elif event.button() == Qt.MouseButton.RightButton:
             if self._dictating_here():
                 self.manager.cancel_dictation()
