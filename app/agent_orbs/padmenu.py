@@ -38,6 +38,7 @@ class Row(NamedTuple):
 
 
 class PadMenu(QWidget):
+    FLASH_S = 2.0  # a flashed row (the orb I now talk to) stays this long
     WIDTH = 300.0
     ROW_H = 40.0
     PAD = 10.0
@@ -59,11 +60,13 @@ class PadMenu(QWidget):
         self.level = 0.0  # fade, 0..1
         self.target = 0.0
         self.sel_y = 0.0  # the highlight glides from row to row
+        self.flash_left = 0.0  # > 0: a single row shown a moment, not a menu to drive
         self.setFixedSize(int(self.WIDTH), 10)
 
     @property
     def is_open(self) -> bool:
-        return self.target > 0
+        """A menu the controller drives; a flash doesn't count."""
+        return self.target > 0 and self.flash_left <= 0
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -76,6 +79,7 @@ class PadMenu(QWidget):
 
     # what to show ----------------------------------------------------------
     def open(self, rows: list[Row], selected: str) -> None:
+        self.flash_left = 0.0
         self.set_rows(rows, selected, glide=False)
         self.target = 1.0
         if not self.isVisible():
@@ -83,8 +87,14 @@ class PadMenu(QWidget):
             self.show()
         native.keep_on_top(self)
 
+    def flash(self, rows: list[Row], selected: str, seconds: float = FLASH_S) -> None:
+        """Show these rows a moment, then fade: which orb now hears me."""
+        self.open(rows, selected)
+        self.flash_left = seconds
+
     def close_soft(self) -> None:
         self.target = 0.0
+        self.flash_left = 0.0
 
     def set_rows(self, rows: list[Row], selected: str, glide: bool = True) -> None:
         self.rows = rows
@@ -109,6 +119,11 @@ class PadMenu(QWidget):
     def tick(self, dt: float) -> None:
         if not self.isVisible():
             return
+        if self.flash_left > 0:
+            self.flash_left -= dt
+            if self.flash_left <= 0:
+                self.flash_left = 0.0
+                self.target = 0.0
         self.level = _ease(self.level, self.target, 14, dt)
         if self.target == 0 and self.level < 0.02:
             self.level = 0.0

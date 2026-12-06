@@ -431,7 +431,7 @@ class Manager(QObject):
         orb.rendering = False
         self.voices[sid] = self.player.play(samples, 1.0, tag=sid)
         self.playing_text[sid] = item.text
-        self.state.set(sid, heard=item.key, lastSpoken=item.text, seen=time.time())
+        self.state.set(sid, heard=item.key, lastSpoken=item.text, seen=time.time(), listened=time.time())
         self.state.save()
         self._refresh(sid)
 
@@ -547,7 +547,8 @@ class Manager(QObject):
         - in the menu: a press picks the next orb, a double press plays it,
           a hold talks to it;
         - while an answer plays: a press stops it, a hold answers it;
-        - otherwise: the menu opens (a double press plays the orb it selects).
+        - otherwise: a hold answers the orb I heard last, and a press opens
+          the menu (a double press plays the orb it selects).
         The controller rumbles to confirm what can't be seen."""
         d = self.dictation
         if d is not None:
@@ -574,9 +575,14 @@ class Manager(QObject):
             if kind == "press":
                 self.player.fade_out(self.voices[sid], 0.5)
             else:
-                self._pad_talk(sid, slot, now)
+                self._pad_answer(sid, slot, now)
             return
-        self._pad_open(now)
+        if kind == "hold":
+            sid = self._last_heard()
+            if sid is not None:
+                self._pad_answer(sid, slot, now)
+                return
+        self._pad_open(now)  # nothing heard yet: the hold opens the menu, like a press
         if kind == "press" and self.pad_menu.is_open:
             self.taps.press(now)
             self._pad_skip = True
@@ -656,6 +662,20 @@ class Manager(QObject):
             self.dictation.by_pad = True
             self.pad.rumble(slot, "listening", now)
             log.info("controller: talk to %s", sid)
+
+    def _pad_answer(self, sid: str, slot: int, now: float) -> None:
+        """Talk without the menu: the orb's name shows a moment at the right edge,
+        so I know where my words go before I speak."""
+        self._pad_talk(sid, slot, now)
+        d = self.dictation
+        if d is not None and d.sid == sid and d.by_pad:
+            self.pad_menu.flash(self._pad_rows([sid]), sid)
+
+    def _last_heard(self) -> str | None:
+        """The orb whose answer I heard last: by a click, the controller or auto speak."""
+        heard = [(float(self.state.get(sid).get("listened", 0)), sid) for sid in self.orbs]
+        heard = [entry for entry in heard if entry[0] > 0]
+        return max(heard)[1] if heard else None
 
     def _check_click_away(self) -> None:
         """While listening, a new left click anywhere but on the orb cancels."""

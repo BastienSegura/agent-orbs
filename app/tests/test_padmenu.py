@@ -112,3 +112,36 @@ def test_activity_is_a_prompt_a_reply_or_a_question_not_a_heartbeat(manager):
     write_session("d1", working=True, lastPrompt="Next step")
     manager._poll()
     assert manager.state.get("d1")["active"] > 1.0
+
+
+def test_a_hold_with_nothing_open_answers_the_orb_heard_last(manager):
+    x = setup(manager)
+    manager.state.set("a", listened=50.0)
+    manager.state.set("b", listened=80.0)  # heard last, though "a" was active since
+    manager._on_pad("hold", 0, 10.0)
+    d = manager.dictation
+    assert d is not None and d.sid == "b" and d.by_pad
+    assert x.motors and x.motors[0][1] > 0  # one buzz: listening
+    menu = manager.pad_menu
+    assert menu.isVisible() and not menu.is_open  # a flash, not a menu to drive
+    assert [row.sid for row in menu.rows] == ["b"] and menu.rows[0].mode == "listening"
+    FakeDictation.last.on_started()
+    flush()
+    manager._on_pad("press", 0, 10.5)  # a press still sends
+    assert d.phase == "transcribing"
+    menu.tick(menu.FLASH_S + 0.1)
+    assert menu.target == 0.0  # the name fades
+
+
+def test_a_hold_with_nothing_heard_yet_opens_the_menu(manager):
+    setup(manager)
+    manager._on_pad("hold", 0, 10.0)
+    assert manager.dictation is None and manager.pad_menu.is_open
+
+
+def test_hearing_an_answer_marks_its_orb(manager):
+    setup(manager)
+    manager._on_pad("press", 0, 10.0)
+    manager._on_pad("press", 0, 10.2)  # double: listen to b
+    flush()
+    assert manager._last_heard() == "b"
