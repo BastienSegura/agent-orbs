@@ -35,7 +35,7 @@ log = logging.getLogger("orbs")
 
 FRAME_MS = 22  # about 45 frames per second
 POLL_MS = 700
-MENU_IDLE_S = 5.0  # the controller menu closes after this long without a press
+MENU_IDLE_S = 15.0  # the controller menu closes after this long without a press
 PASTE_KEY = "⌘V" if sys.platform == "darwin" else "Ctrl+V"
 
 WAITING_LINES = {
