@@ -30,6 +30,8 @@ def setup(manager):
     flush()
     for i, sid in enumerate(("d1", "a", "b")):
         manager.orbs[sid].move_center(QPointF(100 + 100 * i, 500))
+    for sid, active in (("d1", 100.0), ("a", 300.0), ("b", 200.0)):  # a was active last
+        manager.state.set(sid, active=active)
     x = FakeXInput()
     manager.pad = Pad(backend=x)
     manager.pad.poll(0.0)
@@ -41,13 +43,17 @@ def test_a_press_opens_the_menu_on_the_new_answer_and_presses_move_on(manager):
     assert manager.orbs["b"].mode == "ready"
     manager._on_pad("press", 0, 10.0)
     assert manager.pad_menu.is_open and manager.pad_sel == "b"
-    assert [row.sid for row in manager.pad_menu.rows] == ["d1", "a", "b"]  # as on screen
+    assert [row.sid for row in manager.pad_menu.rows] == ["a", "b", "d1"]  # most recently active first
     manager._pad_menu_tick(10.0 + DOUBLE_S + 0.1)  # the opening press doesn't move
     assert manager.pad_sel == "b"
+    manager.state.set("d1", active=999.0)  # activity while the menu is open: no reshuffle
     manager._on_pad("press", 0, 11.0)
     manager._pad_menu_tick(11.0 + DOUBLE_S + 0.1)
-    assert manager.pad_sel == "d1"  # wraps around
-    manager._pad_menu_tick(11.0 + MENU_IDLE_S + 0.5)
+    assert manager.pad_sel == "d1" and [row.sid for row in manager.pad_menu.rows] == ["a", "b", "d1"]
+    manager._on_pad("press", 0, 12.0)
+    manager._pad_menu_tick(12.0 + DOUBLE_S + 0.1)
+    assert manager.pad_sel == "a"  # wraps around
+    manager._pad_menu_tick(12.0 + MENU_IDLE_S + 0.5)
     assert not manager.pad_menu.is_open  # closes by itself
 
 
@@ -96,3 +102,13 @@ def test_no_orbs_no_menu(manager):
     manager.orbs.clear()
     manager._on_pad("press", 0, time.monotonic())
     assert not manager.pad_menu.is_open
+
+
+def test_activity_is_a_prompt_a_reply_or_a_question_not_a_heartbeat(manager):
+    manager.state.set("d1", active=1.0)
+    write_session("d1", working=False, heartbeat=123)  # only the heartbeat: no activity
+    manager._poll()
+    assert manager.state.get("d1")["active"] == 1.0
+    write_session("d1", working=True, lastPrompt="Next step")
+    manager._poll()
+    assert manager.state.get("d1")["active"] > 1.0

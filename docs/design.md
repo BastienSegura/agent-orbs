@@ -81,7 +81,7 @@ The Xbox button alone drives the orbs, so you can listen and talk while you play
 | An answer plays | Stops it | | Answers that orb (talks to it) |
 | You dictate | Sends, like the click | | Cancels |
 
-- **The menu:** every orb in a column at the right edge of the screen, in their left-to-right order on screen, each with its title and state ("new answer", "working", …). A faint panel and white text with a soft shadow keep the game visible. It opens on the orb with a new answer (else the one you last used), never takes focus, and closes after 5 s without a press, or as soon as you listen or talk.
+- **The menu:** every orb in a column at the right edge of the screen, the most recently active at the top (a prompt, a reply or a question counts; the order holds still while the menu is open), each with its title and state ("new answer", "working", …). A faint panel and white text with a soft shadow keep the game visible. It opens on the orb with a new answer (else the one you last used), never takes focus, and closes after 5 s without a press, or as soon as you listen or talk.
 - **Without looking:** the controller buzzes once when it starts listening, twice when it sends, and once, longer, when it cancels. A dictation started from the controller isn't cancelled by mouse clicks (you may be clicking in a game).
 - **Set up:** turn off Windows' own use of the button in Settings, Gaming, Game Bar (the option that lets the controller open Game Bar), or both react. A game must run in borderless or windowed full screen for the menu to show over it. `"controller": false` in `config.json` turns all of this off.
 

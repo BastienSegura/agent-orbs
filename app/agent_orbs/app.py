@@ -124,6 +124,7 @@ class Manager(QObject):
         self.pad_until = 0.0  # the menu closes then
         self._pad_skip = False  # the press that opened the menu doesn't also move on
         self.pad_last: str | None = None  # the orb last chosen with the controller
+        self.pad_frozen: list[str] = []  # the open menu's order: it doesn't shuffle under me
         self.orbs: dict[str, Orb] = {}
         self.dying: list[Orb] = []
         self.audio: dict[str, dict[str, np.ndarray]] = {}
@@ -244,7 +245,20 @@ class Manager(QObject):
     def _upsert(self, session: Session) -> None:
         if session.id not in self.orbs:
             self._create_orb(session)
+        self._track_activity(session)
         self._refresh(session.id)
+
+    def _track_activity(self, session: Session) -> None:
+        """When the session last did something (a prompt, a reply, a question),
+        kept across restarts: the controller menu lists the most recent first."""
+        mark = zlib.crc32(f"{session.working}|{session.waiting}|{session.last_prompt}|{session.reply_id}".encode())
+        saved = self.state.get(session.id)
+        if saved.get("activity") == mark:
+            return
+        known = "activity" in saved
+        self.state.set(session.id, activity=mark)
+        if known or not self.first_poll:  # at start-up, an unknown session only gets its mark
+            self.state.set(session.id, active=time.time())
 
     def _create_orb(self, session: Session) -> Orb:
         sid = session.id
@@ -566,13 +580,18 @@ class Manager(QObject):
             self._pad_skip = True
 
     def _pad_order(self) -> list[str]:
-        """The orbs as they sit on screen, left to right: a stable order to learn."""
+        """The most recently active orb first; ties as they sit on screen, left to right."""
 
-        def where(sid: str) -> tuple[float, float]:
+        def key(sid: str) -> tuple[float, float, float]:
             center = self.orbs[sid].center_global()
-            return center.x(), center.y()
+            return -float(self.state.get(sid).get("active", 0)), center.x(), center.y()
 
-        return sorted(self.orbs, key=where)
+        return sorted(self.orbs, key=key)
+
+    def _pad_current(self) -> list[str]:
+        """The open menu keeps its order: orbs gone drop out, new ones join at the end."""
+        kept = [sid for sid in self.pad_frozen if sid in self.orbs]
+        return kept + [sid for sid in self._pad_order() if sid not in kept]
 
     def _pad_rows(self, order: list[str]) -> list[Row]:
         rows = []
@@ -585,7 +604,8 @@ class Manager(QObject):
         order = self._pad_order()
         if not order:
             return
-        ready = [sid for sid in order if self.orbs[sid].mode == "ready"]
+        self.pad_frozen = order
+        ready = [sid for sid in order if self.orbs[sid].mode == "ready"]  # the newest answer first
         self.pad_sel = ready[0] if ready else self.pad_last if self.pad_last in order else order[0]
         self.pad_until = now + MENU_IDLE_S
         self.taps.reset()
@@ -601,7 +621,7 @@ class Manager(QObject):
     def _pad_menu_tick(self, now: float) -> None:
         if not self.pad_menu.is_open:
             return
-        order = self._pad_order()
+        order = self._pad_current()
         if not order or now > self.pad_until:
             self._pad_close()
             return
