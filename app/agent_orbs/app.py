@@ -25,6 +25,7 @@ from .audio import Player, Voice
 from .bridge.common import write_instructions
 from .clouds import djb2_seed
 from .orb import Card, Orb
+from .pad import Pad
 from .speech import CHIMES, Speaker, alert, fallback_text, make_chime
 from .store import AppState, Config, Session, SessionFolder, read_json, write_json
 from .stt import Dictation, Transcriber
@@ -93,6 +94,7 @@ class Manager(QObject):
         self.state = AppState()
         self.folder = SessionFolder()
         self.player = Player(wake=self.config.wake)
+        self.pad = Pad(enabled=bool(self.config.data.get("controller", True)))
         self.speaker = Speaker(lambda *args: self.speech_ready.emit(*args))
         self.speech_ready.connect(self._on_speech, Qt.ConnectionType.QueuedConnection)
         queued = Qt.ConnectionType.QueuedConnection
@@ -136,6 +138,8 @@ class Manager(QObject):
         self._poll()
         QTimer.singleShot(3000, self._preload_stt)
         screens = QGuiApplication.instance()
+        if screens is not None:
+            screens.aboutToQuit.connect(self.pad.stop)  # no motor left running
         if screens is not None:  # a screen plugged in or out: bring every orb back
             for signal in (screens.screenAdded, screens.screenRemoved, screens.primaryScreenChanged):
                 signal.connect(lambda *_: QTimer.singleShot(800, self._rehome))
@@ -179,6 +183,8 @@ class Manager(QObject):
         self._last = now
         for voice in self.player.collect_finished():
             self._voice_ended(voice)
+        for kind, slot in self.pad.poll(now):
+            self._on_pad(kind, slot, now)
         self._check_click_away()
         for orb in list(self.orbs.values()):
             orb.tick(dt, now)
@@ -506,6 +512,21 @@ class Manager(QObject):
         self._note(d.sid, "Cancelled", GRAY_TEXT, 1.5)
         self._refresh(d.sid)
         self._resume_auto()
+
+    def _on_pad(self, kind: str, slot: int, now: float) -> None:
+        """The controller's Xbox button. While I dictate: a press sends, like
+        the click, and a hold cancels; the controller rumbles to confirm."""
+        d = self.dictation
+        if d is None:
+            return
+        if kind == "press" and d.phase != "transcribing" and d.worker is not None:
+            log.info("controller: send")
+            self.send_dictation()
+            self.pad.rumble(slot, "sent", now)
+        elif kind == "hold":
+            log.info("controller: cancel")
+            self.cancel_dictation()
+            self.pad.rumble(slot, "cancelled", now)
 
     def _check_click_away(self) -> None:
         """While listening, a new left click anywhere but on the orb cancels."""
@@ -940,7 +961,8 @@ class Manager(QObject):
         if d and d.sid in self.orbs and d.sid in self.folder.sessions:
             status = {
                 "starting": "Starting microphone…",
-                "listening": "Listening · Click to send",
+                "listening": "Listening · Click or Xbox button to send" if self.pad.connected
+                else "Listening · Click to send",
                 "transcribing": "Transcribing…",
             }[d.phase]
             if d.cancel_armed:

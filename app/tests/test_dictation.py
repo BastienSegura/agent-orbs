@@ -178,3 +178,34 @@ def test_find_pause():
     audio = np.concatenate([loud, np.zeros(rate), loud]).astype(np.float32)
     cut = stt.find_pause(audio, not_before=rate * 6)
     assert cut is not None and rate * 7 <= cut <= rate * 8
+
+
+def test_xbox_button_press_sends_and_hold_cancels(manager):
+    from agent_orbs.pad import Pad
+    from test_pad import FakeXInput
+
+    x = FakeXInput()
+    manager.pad = Pad(backend=x)
+    manager.pad.poll(0.0)
+    manager._on_pad("press", 0, 1.0)  # no dictation: nothing happens yet
+    assert x.motors == []
+
+    orb = manager.orbs["d1"]
+    manager.begin_dictation(orb)
+    FakeDictation.last.on_started()
+    flush()
+    manager._update_card(time.monotonic())
+    manager._on_pad("press", 0, 2.0)
+    assert FakeDictation.last.finished and manager.dictation.phase == "transcribing"
+    assert x.motors and x.motors[0][1] > 0  # it buzzes
+    sent = len(x.motors)
+    manager._on_pad("press", 0, 3.0)  # already transcribing: nothing more
+    assert len(x.motors) == sent
+
+    FakeDictation.last.on_final("Hello.", 1.0)
+    flush()
+    manager.begin_dictation(orb)
+    before = len(x.motors)  # the app's own frames may have finished the first pattern
+    manager._on_pad("hold", 0, 4.0)
+    assert manager.dictation is None and FakeDictation.last.cancelled
+    assert x.motors[before][1] > 0  # the long buzz starts

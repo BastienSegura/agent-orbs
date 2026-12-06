@@ -68,6 +68,7 @@ One floating orb per agent session you follow: its status at a glance, a short s
 - One click: "Transcribing…", then the text goes to that session as your prompt (queued if a turn is running).
 - Starting dictation stops playback. While the microphone is on there is no chime and other orbs ignore clicks.
 - **Cancel:** click anywhere off the orb, drag about 60 pt away before releasing ("Release to cancel", in grey), or right-click the orb.
+- **Xbox controller (Windows):** while you dictate, a short press of the Xbox button sends, like the click, and holding it for half a second cancels; the controller buzzes twice when it sends and once, longer, when it cancels. Games never see this button, so it works while you play. Turn off Windows' own use of it in Settings, Gaming, Game Bar (the option that lets the controller open Game Bar), or both react. `"controller": false` in `config.json` turns it off.
 - Speech-to-text is local (Parakeet, English and French among others) and every transcript is logged on your machine. If the session can't take the text, it goes to the clipboard with an alert sound.
 
 ## Spoken answers
