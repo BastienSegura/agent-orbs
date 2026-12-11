@@ -25,6 +25,7 @@ from PySide6.QtWidgets import QWidget
 
 from . import look, native
 from .clouds import Sky, djb2_seed
+from .spiral import Vortex
 
 if TYPE_CHECKING:
     from .app import Manager
@@ -71,6 +72,9 @@ class Orb(QWidget):
         self.rng = random.Random(h)
         self.broad = (h // 7) % 20 == 0  # one orb in 20 gets broad, softer clouds
         self.sky = Sky(self.seed, self.broad)
+        self.vortex = Vortex(self.seed, h)
+        self.theme = "clouds"  # or spiral (the theme menu)
+        self.spin_t = self.seed  # the spiral's phase: it turns at the state's spin speed
         self.sky_stride = 1  # recompute the clouds every frame (more only for crowds of orbs)
         self._sky_count = 0
         self._sky_image = None
@@ -140,6 +144,11 @@ class Orb(QWidget):
         """Whether a screen point is on the orb (radius + 5 pt, as for clicks)."""
         center = self.center_global()
         return math.hypot(point.x() - center.x(), point.y() - center.y()) <= self.radius_now + 5
+
+    def set_theme(self, theme: str) -> None:
+        if theme != self.theme:
+            self.theme = theme
+            self._sky_image = None
 
     def set_color(self, name: str) -> None:
         """A new palette, faded in over about 0.6 s."""
@@ -231,6 +240,7 @@ class Orb(QWidget):
             self.params[key] = _ease(self.params[key], value, 4, dt)
         p = self.params
         self.cloud_t += p["drift"] * dt
+        self.spin_t += p["spin"] * dt
         self.ph_swell += p["swf"] * dt
         self.ph_breath += p["brf"] * dt
         self.ph_p += (1.5 if self.mode == "playing" else 1.1) * dt
@@ -378,7 +388,11 @@ class Orb(QWidget):
 
         # 4. clouds: the 72 x 72 sky, enlarged into a square 8% larger, clipped
         if self._sky_image is None or self._sky_count % self.sky_stride == 0:
-            self._sky_image = self.sky.render(self.cloud_t, p["warp"], [deep, mid, light, cloud])
+            stops = [deep, mid, light, cloud]
+            if self.theme == "spiral":
+                self._sky_image = self.vortex.render(self.spin_t, self.cloud_t, p["warp"], stops)
+            else:
+                self._sky_image = self.sky.render(self.cloud_t, p["warp"], stops)
         self._sky_count += 1
         image = self._sky_image
         painter.save()

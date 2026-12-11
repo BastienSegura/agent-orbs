@@ -25,6 +25,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "chime": "breath",  # breath, bell, drop or off
     "private": False,
     "wake": 0.65,  # seconds a sleeping sound device gets before the first sound
+    "theme": "clouds",  # clouds, spiral, or random (per orb)
+    "palette": "classic",  # classic or executive
     "controller": True,  # the Xbox button drives the orbs (Windows)
 }
 

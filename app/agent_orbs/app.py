@@ -271,6 +271,7 @@ class Manager(QObject):
         color_name = self._pick_color(sid, saved.get("color"))
         size = saved.get("size") if saved.get("size") in look.SIZES else look.DEFAULT_SIZE
         orb = Orb(self, sid, color_name, size)
+        orb.set_theme(self._theme_for(sid))
         orb.opacity = orb.opacity_now = min(1.0, max(0.2, float(saved.get("opacity", 1.0))))
         pos = saved.get("pos")
         center = QPointF(*pos) if isinstance(pos, list) and len(pos) == 2 else None
@@ -302,16 +303,74 @@ class Manager(QObject):
     def _pick_color(self, sid: str, saved: str | None) -> str:
         """The saved colour; else one from a hash of the session id; else a free one."""
         used = {orb.color_name for orb in self.orbs.values()}
-        if saved in look.PALETTES and saved not in used:
-            return saved
+        names = self._colors()
+        if saved in look.PALETTES:
+            saved = look.counterpart(saved, self.palette_set)  # kept, in the palette now chosen
+            if saved not in used:
+                return saved
         _seed, h = djb2_seed(sid)
-        hashed = look.COLORS[h % len(look.COLORS)]
+        hashed = names[h % len(names)]
         if hashed not in used:
             return hashed
-        for name in look.COLORS:
+        for name in names:
             if name not in used:
                 return name
         return saved if saved in look.PALETTES else hashed
+
+    # looks: palette set and theme ------------------------------------------------
+    @property
+    def palette_set(self) -> str:
+        name = self.config.data.get("palette", "classic")
+        return name if name in look.PALETTE_SETS else "classic"
+
+    @property
+    def theme(self) -> str:
+        name = self.config.data.get("theme", "clouds")
+        return name if name in look.THEMES else "clouds"
+
+    def _colors(self) -> list[str]:
+        return look.colors(self.palette_set)
+
+    def _theme_for(self, sid: str) -> str:
+        if self.theme != "random":
+            return self.theme
+        _seed, h = djb2_seed(sid)
+        return "spiral" if (h >> 11) % 2 else "clouds"
+
+    def set_theme(self, name: str) -> None:
+        """Clouds, spiral, or random per orb (stable: from the session id)."""
+        self.config.set("theme", name)
+        for sid, orb in self.orbs.items():
+            orb.set_theme(self._theme_for(sid))
+        log.info("theme: %s", name)
+
+    def set_palette(self, name: str) -> None:
+        """Every orb moves to its counterpart in the other set, faded in."""
+        self.config.set("palette", name)
+        for sid, orb in self.orbs.items():
+            colour = look.counterpart(orb.color_name, name)
+            if colour != orb.color_name:
+                orb.set_color(colour)
+                self.state.set(sid, color=colour)
+        self.state.save()
+        log.info("palette: %s", name)
+
+    def shuffle_colours(self) -> None:
+        """A new colour for every visible orb at once, all different (as far as
+        twelve go), each other than its own where possible."""
+        names = self._colors()
+        orbs = list(self.orbs.values())
+        for _ in range(20):
+            picks = random.sample(names, len(names))
+            picks = [picks[i % len(picks)] for i in range(len(orbs))]
+            if len(orbs) < 2 or all(pick != orb.color_name for pick, orb in zip(picks, orbs)):
+                break
+        for orb, name in zip(orbs, picks if orbs else []):
+            if name != orb.color_name:
+                orb.set_color(name)
+                self.state.set(orb.sid, color=name)
+        self.state.save()
+        log.info("colours shuffled")
 
     def _waiting_line(self, session: Session) -> str:
         """What the orb says while the session waits on me: the question and its
@@ -951,6 +1010,22 @@ class Manager(QObject):
             act.setCheckable(True)
             act.setChecked(name == self.chime_name)
             chime_acts[act] = name
+        theme_menu = menu.addMenu("Theme")
+        theme_acts = {}
+        for name, label in (("clouds", "Clouds"), ("spiral", "Spiral"), ("random", "Random per orb")):
+            act = theme_menu.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(name == self.theme)
+            theme_acts[act] = name
+        palette_menu = menu.addMenu("Palette")
+        palette_acts = {}
+        for name, label in (("classic", "Classic"), ("executive", "Executive")):
+            act = palette_menu.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(name == self.palette_set)
+            palette_acts[act] = name
+        palette_menu.addSeparator()
+        shuffle_act = palette_menu.addAction("Shuffle colours")
         voice_menu = menu.addMenu("Voice")
         voice_acts = {}
         for name in self.config.data["profiles"]:
@@ -994,6 +1069,12 @@ class Manager(QObject):
             self._reset_positions()
         elif chosen is cancel_act:
             self.cancel_dictation()
+        elif chosen in theme_acts:
+            self.set_theme(theme_acts[chosen])
+        elif chosen in palette_acts:
+            self.set_palette(palette_acts[chosen])
+        elif chosen is shuffle_act:
+            self.shuffle_colours()
         elif chosen in chime_acts:
             self.set_chime(chime_acts[chosen])
         elif chosen in voice_acts:
@@ -1086,8 +1167,9 @@ class Manager(QObject):
     def change_colour(self, orb: Orb) -> str:
         """Another colour at random, among those no other visible orb has."""
         used = {o.color_name for o in self.orbs.values()}
-        choices = [name for name in look.COLORS if name not in used] or [
-            name for name in look.COLORS if name != orb.color_name
+        names = self._colors()
+        choices = [name for name in names if name not in used] or [
+            name for name in names if name != orb.color_name
         ]
         name = random.choice(choices)
         orb.set_color(name)
