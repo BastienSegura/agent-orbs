@@ -15,8 +15,10 @@ Inside it:
 - inbox/<id>.json      dictated text for a session: written by the app,
                        picked up (deleted) and submitted by the bridge;
                        inbox/<id>.failed.json if the bridge could not submit it
-- notes/<id>/<t>.json  what I said while the session worked: written by the
-                       app, taken by the bridge into my next prompt
+- notes/<id>/<t>.json  what goes in front of my next prompt: what I said while
+                       the session worked, and files, images, links or text I
+                       dropped on the orb; written by the app, taken by the bridge
+- attachments/<id>/    images dropped or pasted without a file of their own
 - app-state.json       written by the app: colour, size, place, heard reply
 - config.json          voice profile, shared by the app and the bridges
 - app-alive            the app's heartbeat (epoch ms), read by the bridges
@@ -55,6 +57,7 @@ SESSIONS = ROOT / "sessions"
 JOINED = ROOT / "joined"
 INBOX = ROOT / "inbox"
 NOTES = ROOT / "notes"
+ATTACHMENTS = ROOT / "attachments"
 MODELS = ROOT / "models"
 LOGS = ROOT / "logs"
 APP_STATE = ROOT / "app-state.json"

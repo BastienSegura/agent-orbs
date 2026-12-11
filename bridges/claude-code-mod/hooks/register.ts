@@ -5,12 +5,14 @@ import type { EngineInterface, Register } from 'claude-code'
 // with `$orb off`. While joined, this mod keeps sessions/<id>.json in the orb
 // data folder up to date, adds the orb instructions to the prompt, gives the
 // model the orb_say tool for its spoken version, and submits dictated text
-// from inbox/<id>.json as the user's prompt. What the user says to the orb
-// while a turn runs waits in notes/<id>/ and goes in front of their next
-// prompt, typed or dictated.
+// from inbox/<id>.json as the user's prompt. What waits in notes/<id>/ (what
+// the user said to the orb while a turn ran; files, images, links or text
+// they dropped on it) goes in front of their next prompt, typed or dictated.
 
 type Engine = EngineInterface
 type Spoken = { turnId: string; text: string }
+// One thing waiting for the next prompt: said (while a turn ran), or attached.
+type Note = { kind: 'said' | 'file' | 'link' | 'text'; text: string; path: string; url: string; image: boolean }
 // What the session waits on: a question (with its choices), a plan to
 // approve, or a permission for the tool it was about to use.
 type Waiting = { what: string; since: number; question?: string; options?: string[]; detail?: string }
@@ -342,17 +344,18 @@ async function restore($: Engine): Promise<void> {
   if (saved.working === true && (await $.clock.now()) - beat < 2 * HEARTBEAT_MS) S.working = true
 }
 
-// Notes: what the user said to the orb while a turn ran. The app writes each
-// to notes/<id>/<time>.json; they are taken (read, then removed) when the
-// user's next prompt goes out, and put in front of it.
-async function takeNotes($: Engine): Promise<string[]> {
+// Notes: what the user said to the orb while a turn ran, and what they
+// dropped on it. The app writes each to notes/<id>/<time>.json; they are taken
+// (read, then removed) when the user's next prompt goes out, and put in front
+// of it. A file stays where it is: the prompt carries its path.
+async function takeNotes($: Engine): Promise<Note[]> {
   const dir = file('notes', S.sid)
   const entries = await $.fs.list(dir).catch(() => [])
   const names = entries
     .filter(entry => entry.kind === 'file' && entry.name.endsWith('.json'))
     .map(entry => entry.name)
     .sort()
-  const notes: string[] = []
+  const notes: Note[] = []
   for (const name of names) {
     const path = `${dir}${S.sep}${name}`
     const data = await readJson($, path)
@@ -362,15 +365,27 @@ async function takeNotes($: Engine): Promise<string[]> {
     } catch {
       continue // left in place: the next prompt takes it, never twice
     }
-    const text = typeof data.text === 'string' ? data.text.trim() : ''
-    if (text) notes.push(text)
+    const field = (key: string) => (typeof data[key] === 'string' ? (data[key] as string).trim() : '')
+    const kind = ['file', 'link', 'text'].includes(field('kind')) ? (field('kind') as Note['kind']) : 'said'
+    const note: Note = { kind, text: field('text'), path: field('path'), url: field('url'), image: data.image === true }
+    if ((kind === 'file' && note.path) || (kind === 'link' && note.url) || note.text) notes.push(note)
   }
   return notes
 }
 
-function withNotes(notes: string[], prompt: string): string {
-  if (!notes.length) return prompt
-  return `While you were working, I said:\n${notes.map(note => `- ${note}`).join('\n')}\n\n${prompt}`
+function describe(note: Note): string {
+  if (note.kind === 'file') return note.image ? `- Image: ${note.path} (open the file to see it)` : `- File: ${note.path}`
+  if (note.kind === 'link') return `- Link: ${note.url}`
+  return `- Text:\n${note.text.split('\n').map(line => `  > ${line}`).join('\n')}`
+}
+
+function withNotes(notes: Note[], prompt: string): string {
+  const attached = notes.filter(note => note.kind !== 'said')
+  const said = notes.filter(note => note.kind === 'said')
+  const parts: string[] = []
+  if (attached.length) parts.push(`Attached to this prompt:\n${attached.map(describe).join('\n')}`)
+  if (said.length) parts.push(`While you were working, I said:\n${said.map(note => `- ${note.text}`).join('\n')}`)
+  return parts.length ? `${parts.join('\n\n')}\n\n${prompt}` : prompt
 }
 
 async function reportFailed($: Engine, text: string, error: string): Promise<void> {

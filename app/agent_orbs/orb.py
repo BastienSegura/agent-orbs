@@ -41,6 +41,7 @@ WINDOW_FLAGS = (
 SEGMENTS = 80
 _ANGLES = [2 * math.pi * i / SEGMENTS for i in range(SEGMENTS)]
 BURST_S = 2.1
+DROP_FLASH_S = 0.6
 FLOURISH_S = 1.35
 BLACK = QColor(0, 0, 0)
 
@@ -124,6 +125,10 @@ class Orb(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAcceptDrops(True)
+        self.drop_hover = False  # something being dragged over the orb
+        self.drop_level = 0.0
+        self.drop_flash: float | None = None  # when something was dropped
         self._resize_for(self.diameter)
 
     # geometry ---------------------------------------------------------------
@@ -297,6 +302,9 @@ class Orb(QWidget):
             else:  # a raised-cosine boost: exactly one extra lap
                 speed += (2 * math.pi / FLOURISH_S) * (1 - math.cos(2 * math.pi * u))
         self.spin_angle = (self.spin_angle + speed * dt) % (2 * math.pi)
+        self.drop_level = _ease(self.drop_level, 1.0 if self.drop_hover else 0.0, 14, dt)
+        if self.drop_flash is not None and now - self.drop_flash > DROP_FLASH_S:
+            self.drop_flash = None
         self.update()
 
     # drawing ---------------------------------------------------------------
@@ -414,6 +422,26 @@ class Orb(QWidget):
                 pen.setCapStyle(Qt.PenCapStyle.RoundCap)
                 painter.setPen(pen)
                 painter.drawArc(rect, int(start_deg * 16), int(-span * 16))
+
+        # 6. something dragged over: a white ring; dropped: a flash and a wave
+        if self.drop_level > 0.01:
+            for width, alpha in ((7.0, 0.22), (2.4, 0.92)):
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(QColor(255, 255, 255, int(255 * alpha * self.drop_level)), width))
+                painter.drawEllipse(QPointF(0, 0), R + 6, R + 6)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(255, 255, 255, int(255 * 0.16 * self.drop_level)))
+            painter.drawPath(path)
+        if self.drop_flash is not None:
+            u = (now - self.drop_flash) / DROP_FLASH_S
+            if 0 <= u <= 1:
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(255, 255, 255, int(255 * 0.55 * (1 - u) ** 2)))
+                painter.drawPath(path)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                radius = R + 4 + 16 * (1 - (1 - u) ** 2) * (R / 28)
+                painter.setPen(QPen(QColor(255, 255, 255, int(255 * 0.8 * (1 - u))), 2.0))
+                painter.drawEllipse(QPointF(0, 0), radius, radius)
         painter.end()
 
     # mouse -----------------------------------------------------------------
@@ -445,6 +473,40 @@ class Orb(QWidget):
                 self.manager.cancel_dictation()
             elif not busy_elsewhere:
                 self.manager.show_menu(self, event.globalPosition().toPoint())
+
+    # drag and drop: files, images, links or text, kept for the next prompt --------
+    def _drop_ok(self, event) -> bool:
+        mime = event.mimeData()
+        return self.manager.can_stage(self.sid) and (mime.hasUrls() or mime.hasImage() or mime.hasText())
+
+    def _copy(self, event) -> None:
+        event.setDropAction(Qt.DropAction.CopyAction)  # never a move: the file stays where it is
+        event.accept()
+
+    def dragEnterEvent(self, event) -> None:
+        if self._drop_ok(event):
+            self.drop_hover = True
+            self._copy(event)
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        if self.drop_hover:
+            self._copy(event)
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event) -> None:
+        self.drop_hover = False
+        event.accept()
+
+    def dropEvent(self, event) -> None:
+        self.drop_hover = False
+        if self.manager.stage(self.sid, event.mimeData()):
+            self.drop_flash = time.monotonic()
+            self._copy(event)
+        else:
+            event.ignore()
 
     def mouseDoubleClickEvent(self, event) -> None:
         """A double click opens the reply box (the first click's playback waits

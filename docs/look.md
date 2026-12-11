@@ -42,7 +42,28 @@ Twelve palettes of four stops. A new orb takes its colour from a hash of its ses
 | Magenta | #CC29B2 | #F06BDD | #FCCCF5 | #FFF7FC |
 | Red | #D6241F | #FA6152 | #FFC7BD | #FFF7F5 |
 
+**Executive palettes** (Palette menu → Executive): twelve muted, darker tones, each paired with a classic colour at the same place in the list (blue ↔ midnight navy, and so on), so switching sets keeps every orb distinct. **Shuffle colours** gives every visible orb a new colour at once, all different.
+
+| Executive | Deep | Mid | Light | Cloud |
+| --- | --- | --- | --- | --- |
+| Midnight Navy | #0E1A33 | #22365F | #5D78A8 | #CBD7EC |
+| Deep Teal | #0B2A2A | #1B4B4A | #5A8D8A | #CFE4E1 |
+| Bronze | #3B2710 | #6B4A22 | #A98252 | #EADCC3 |
+| Dusk | #1D1A3A | #38336B | #7570A9 | #D8D5EC |
+| Mulberry | #38102A | #5E2145 | #9A5B7E | #EBD0DE |
+| Slate Blue | #1C2836 | #394B61 | #7B8FA7 | #D6DFE9 |
+| Cognac | #3A1F0D | #6A3B1C | #A8724A | #EED9C5 |
+| Olive | #2A2C12 | #4B4E25 | #8B8D5D | #E1E1CA |
+| Aubergine | #29112F | #492352 | #83608B | #E0D0E4 |
+| Forest Green | #0E2A1B | #1F4A33 | #5E8B6D | #CFE1D3 |
+| Charcoal | #1D1F22 | #3A3D42 | #7A7F88 | #DADDE1 |
+| Oxblood | #3A0D12 | #5E1A22 | #9B4B53 | #E9CBCE |
+
 While listening, each stop is mixed 78% toward a coral palette (#EB3D6B, #FF758F, #FFCCD6, #FFF7FA); the glow becomes #FF708A and the shadow is based on #E03861.
+
+## Themes: clouds or spiral
+
+The Theme menu chooses the texture inside every orb: **clouds** (below), **spiral**, or **random per orb** (fixed by the session id). The spiral is the clouds wound into a slow vortex: two or three logarithmic arms (per orb, as are their tightness and direction), roughened by the clouds' noise and carrying a finer cloud grain wound the same way, pour into a bright eye that wanders slowly a little off centre and high. On a logarithmic spiral turning and flowing inward are one motion, so a single phase drives it, at a speed set by the orb's state: 0.30 rad/s at rest, 0.45 with a new answer, 0.75 while working, 1.05 while speaking, 1.15 while listening (eased like every other state change). Same 72 × 72 texture, sunlight and four-stop colouring as the clouds.
 
 ## Layers, back to front
 

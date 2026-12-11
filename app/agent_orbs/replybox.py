@@ -6,6 +6,11 @@ latest spoken answer as selectable text and a multi-line input: Enter sends,
 Shift+Enter starts a new line, Escape closes. Closing gives the keyboard back
 to the app you were in; what you typed stays as a draft for that orb.
 Unlike every other orb window, this one takes the keyboard focus.
+
+What waits for the next prompt (files, images, links or text dropped on the
+orb, notes said while it worked) shows as chips above the input, each with a
+cross to remove it. Pasting or dropping files or an image into the input
+adds chips too; plain text pastes as text.
 """
 
 from __future__ import annotations
@@ -14,7 +19,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPen, QTextOption
-from PySide6.QtWidgets import QLabel, QPlainTextEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
 
 from . import native
 from .orb import _font
@@ -30,6 +35,75 @@ def _real_screen() -> bool:
     """Not under the tests' offscreen screen, where the desktop's own windows
     must be left alone."""
     return QGuiApplication.platformName() != "offscreen"
+
+
+class ReplyInput(QPlainTextEdit):
+    """The input: files and images pasted or dropped become chips, not text."""
+
+    def __init__(self, box: "ReplyBox") -> None:
+        super().__init__()
+        self.box = box
+
+    @staticmethod
+    def _attachable(mime) -> bool:
+        return mime.hasImage() or any(u.isLocalFile() for u in mime.urls())
+
+    def canInsertFromMimeData(self, source) -> bool:
+        return self._attachable(source) or super().canInsertFromMimeData(source)
+
+    def insertFromMimeData(self, source) -> None:
+        if self._attachable(source):
+            self.box.attach(source)
+        else:
+            super().insertFromMimeData(source)
+
+
+class ChipRow(QWidget):
+    """Removable chips, wrapped over as many lines as they need."""
+
+    GAP = 6
+
+    def __init__(self, box: "ReplyBox") -> None:
+        super().__init__()
+        self.box = box
+        self.chips: list[QPushButton] = []
+        self.setStyleSheet("background: transparent;")
+
+    def show_items(self, items: list[tuple[object, str, str]]) -> None:
+        """items: (key, label, tooltip)."""
+        for chip in self.chips:
+            chip.deleteLater()
+        self.chips = []
+        for key, label, tip in items:
+            chip = QPushButton(f"{label}  ×", self)
+            chip.setFont(_font(11, QFont.Weight.Medium))
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            chip.setToolTip(tip)
+            chip.setStyleSheet(
+                "QPushButton { color: #3a3a3c; background: #ececf1; border: none; border-radius: 10px;"
+                " padding: 3px 9px; } QPushButton:hover { background: #e0e0e8; }"
+            )
+            chip.clicked.connect(lambda _=False, k=key: self.box.unattach(k))
+            chip.show()
+            self.chips.append(chip)
+        self.setVisible(bool(self.chips))
+        self._lay_out()
+
+    def _lay_out(self) -> None:
+        width = int(self.box.WIDTH - 2 * self.box.PAD)
+        x = y = 0
+        line_h = 0
+        for chip in self.chips:
+            size = chip.sizeHint()
+            w = min(size.width(), width)
+            if x and x + w > width:
+                x, y = 0, y + line_h + self.GAP
+                line_h = 0
+            chip.setGeometry(x, y, w, size.height())
+            x += w + self.GAP
+            line_h = max(line_h, size.height())
+        self.setFixedHeight(y + line_h if self.chips else 0)
 
 
 class ReplyBox(QWidget):
@@ -66,7 +140,8 @@ class ReplyBox(QWidget):
         self.summary.setStyleSheet("QPlainTextEdit { color: #3a3a3c; background: transparent; }")
         self.summary.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         self.summary.document().setDocumentMargin(0)  # in line with the title
-        self.input = QPlainTextEdit()
+        self.chips = ChipRow(self)
+        self.input = ReplyInput(self)
         self.input.setFont(_font(13, QFont.Weight.Normal))
         self.input.setPlaceholderText("Reply…")
         self.input.setFrameShape(QPlainTextEdit.Shape.NoFrame)
@@ -83,7 +158,7 @@ class ReplyBox(QWidget):
         m = self.SHADOW + self.PAD
         box.setContentsMargins(m, m - 3, m, m - 2)
         box.setSpacing(6)
-        for widget in (self.title, self.status, self.summary, self.input, self.hint):
+        for widget in (self.title, self.status, self.summary, self.chips, self.input, self.hint):
             box.addWidget(widget)
         self.setFixedWidth(int(self.WIDTH + 2 * self.SHADOW))
 
@@ -92,6 +167,10 @@ class ReplyBox(QWidget):
         self._draft_timer.setInterval(600)
         self._draft_timer.timeout.connect(self._keep_draft)
         self._closing = False
+        self._shown_items: list = []
+        self._items_timer = QTimer(self)  # a prompt sent meanwhile takes them away
+        self._items_timer.setInterval(1000)
+        self._items_timer.timeout.connect(self.refresh_items)
 
     # opening and closing -----------------------------------------------------
     def open_for(self, orb: "Orb", title: str, status: str, summary: str, draft: str) -> None:
@@ -107,6 +186,8 @@ class ReplyBox(QWidget):
         self.input.blockSignals(True)
         self.input.setPlainText(draft)
         self.input.blockSignals(False)
+        self.refresh_items(force=True)
+        self._items_timer.start()
         self._fit()
         if not self.isVisible() and _real_screen():
             self.previous = native.foreground_window()
@@ -127,6 +208,7 @@ class ReplyBox(QWidget):
             return
         self._closing = True
         self._keep_draft()
+        self._items_timer.stop()
         self.hide()
         if restore and _real_screen():
             native.restore_foreground(self.previous)
@@ -151,6 +233,30 @@ class ReplyBox(QWidget):
     def _left(self) -> None:
         if self.isVisible() and not self.isActiveWindow() and _real_screen():
             self.close_box(restore=False)
+
+    # what waits for the next prompt -------------------------------------------
+    def refresh_items(self, force: bool = False) -> None:
+        if not self.sid:
+            return
+        staged = self.manager.staged(self.sid)
+        names = [path.name for path, _item in staged]
+        if names == self._shown_items and not force:
+            return
+        self._shown_items = names
+        items = []
+        for path, item in staged:
+            tip = str(item.get("path") or item.get("url") or item.get("text") or "")
+            items.append((path, self.manager.stage_label(item), tip))
+        self.chips.show_items(items)
+        self._fit()
+
+    def attach(self, mime) -> None:
+        if self.manager.stage(self.sid, mime):
+            self.refresh_items()
+
+    def unattach(self, path) -> None:
+        self.manager.remove_staged(path)
+        self.refresh_items()
 
     # typing -----------------------------------------------------------------
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
@@ -233,7 +339,8 @@ class ReplyBox(QWidget):
         p.setPen(QPen(QColor(0, 0, 0, int(255 * 0.09)), 1.0))
         p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), self.RADIUS, self.RADIUS)
         if self.summary.isVisible():  # a hairline between the answer and the input
-            y = self.input.geometry().top() - 4
+            below = self.chips if self.chips.isVisible() else self.input
+            y = below.geometry().top() - 4
             p.setPen(QPen(QColor(0, 0, 0, int(255 * 0.07)), 1.0))
             p.drawLine(QPointF(box.left() + self.PAD, y), QPointF(box.right() - self.PAD, y))
         p.end()

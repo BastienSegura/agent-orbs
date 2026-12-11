@@ -20,7 +20,8 @@ The orb app and the agents never talk directly. A **bridge**, a small piece that
 | `sessions/<id>.json` | bridge | The session's state, below. |
 | `inbox/<id>.json` | app | Dictated text for the session: `{"id", "text", "at"}`. |
 | `inbox/<id>.failed.json` | bridge | The text could not be submitted: `{"text", "error"}`. |
-| `notes/<id>/<time>.json` | app | What the user said while a turn ran: `{"text", "at"}`, one file per note, named so that they sort in order. Only for a bridge that sets `"notes": true`. |
+| `notes/<id>/<time>.json` | app | What waits for the user's next prompt, one file each, named so that they sort in order: `{"kind": "said", "text"}` (said while a turn ran), `{"kind": "file", "path", "image"?}`, `{"kind": "link", "url"}` or `{"kind": "text", "text"}` (dropped on the orb or pasted in its reply box), each with `"at"`. No `kind` means said. Files and saved images stay where they are; only the note is removed. Only for a bridge that sets `"notes": true`. |
+| `attachments/<id>/` | app | Images dropped or pasted without a file of their own, saved as PNG; removed after 14 days. |
 | `config.json` | app | Voice profile (`profile`), chime, privacy, sound wake-up time, controller. Bridges read `profile`. |
 | `instructions.json` | app, setup | The orb instructions per profile: `{"profiles": {"butler": "...", ...}, "reminder": "...", "tool": "orb_say"}`. |
 | `launch.json` | setup | Commands: `app`, `launch` (starts the app if needed and returns at once; with `--agent-file <path>` it writes the caller's agent process there as `{"pid", "started"}` instead), `hook`, `mcp`. |
@@ -70,7 +71,7 @@ The orb app and the agents never talk directly. A **bridge**, a small piece that
 3. **Instruct.** While joined, add `instructions.json`'s text for the current profile to the agent's context, so the model ends each turn with one `orb_say` call.
 4. **Offer `orb_say`.** A tool with `text` (required) and `title`; it sets `spoken = {"turnId": <current turn>, "text": text}`.
 5. **Deliver dictation** (optional). Poll `inbox/<id>.json`; delete it, then submit its text as the user's prompt (queued if a turn runs). On failure write `inbox/<id>.failed.json`. Set `"dictation": "inbox"`.
-6. **Carry notes** (optional, with 5). When the user's next prompt goes out, typed or dictated, take every `notes/<id>/*.json` in name order (read, then delete; skip one that can't be read yet) and put them in front of it: `While you were working, I said:` with one `- ` line per note, a blank line, then the prompt. Set `"notes": true`.
+6. **Carry notes** (optional, with 5). When the user's next prompt goes out, typed or dictated, take every `notes/<id>/*.json` in name order (read, then delete; skip one that can't be read yet) and put them in front of it: first `Attached to this prompt:` with one line each (`- File: <path>`, `- Image: <path> (open the file to see it)`, `- Link: <url>`, or `- Text:` and the text quoted with `  > `), then `While you were working, I said:` with one `- ` line per note said, each part followed by a blank line, then the prompt. Set `"notes": true`.
 
 ## The bridges in this repository
 

@@ -5,19 +5,22 @@ from __future__ import annotations
 import logging
 import logging.handlers
 import math
+import os
 import random
+import re
 import sys
 import threading
 import time
 import uuid
 import zlib
 from dataclasses import dataclass
+from pathlib import Path
 from datetime import datetime
 from typing import NamedTuple
 
 import numpy as np
-from PySide6.QtCore import QLockFile, QObject, QPointF, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QCursor, QGuiApplication
+from PySide6.QtCore import QLockFile, QMimeData, QObject, QPointF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QColor, QCursor, QGuiApplication, QImage
 from PySide6.QtWidgets import (
     QApplication, QHBoxLayout, QInputDialog, QLabel, QMenu, QSlider, QWidget, QWidgetAction,
 )
@@ -123,6 +126,7 @@ class Manager(QObject):
         self.card = Card(self)
         self.pad_menu = PadMenu(self)
         self.reply_box = ReplyBox(self)
+        self._clean_attachments()
         self.taps = Taps()
         self.pad_sel: str | None = None  # the orb chosen in the controller menu
         self.pad_until = 0.0  # the menu closes then
@@ -832,16 +836,101 @@ class Manager(QObject):
         return session.dictation == "inbox" and session.keeps_notes and session.working
 
     def _keep_note(self, sid: str, text: str) -> None:
-        folder = paths.NOTES / sid
-        folder.mkdir(parents=True, exist_ok=True)
-        now = int(time.time() * 1000)
-        write_json(folder / f"{now}-{uuid.uuid4().hex[:6]}.json", {"text": text, "at": now})
+        self._write_note(sid, {"kind": "said", "text": text})
         self._note(sid, "Kept for your next prompt", GRAY_TEXT, 3)
         log.info("note kept for %s", sid)
 
-    def note_count(self, sid: str) -> int:
+    @staticmethod
+    def _write_note(sid: str, item: dict) -> None:
         folder = paths.NOTES / sid
-        return len(list(folder.glob("*.json"))) if folder.is_dir() else 0
+        folder.mkdir(parents=True, exist_ok=True)
+        now = int(time.time() * 1000)
+        write_json(folder / f"{now}-{uuid.uuid4().hex[:6]}.json", {**item, "at": now})
+
+    def note_count(self, sid: str) -> int:
+        return len(self.staged(sid))
+
+    def staged(self, sid: str) -> list[tuple[Path, dict]]:
+        """Everything waiting for my next prompt, oldest first: notes I said,
+        and what I dropped or pasted (files, images, links, text)."""
+        folder = paths.NOTES / sid
+        if not folder.is_dir():
+            return []
+        items = []
+        for path in sorted(folder.glob("*.json")):
+            data = read_json(path)
+            if isinstance(data, dict):
+                items.append((path, data))
+        return items
+
+    def remove_staged(self, path: Path) -> None:
+        path.unlink(missing_ok=True)
+
+    # staged context: dropped on an orb or pasted in its reply box --------------
+    def can_stage(self, sid: str) -> bool:
+        session = self.folder.sessions.get(sid)
+        return session is not None and session.dictation == "inbox" and session.keeps_notes
+
+    def stage(self, sid: str, mime: QMimeData) -> int:
+        """Files, images, links or text, kept for my next prompt; how many."""
+        if not self.can_stage(sid):
+            return 0
+        items = self._items_from(sid, mime)
+        for item in items:
+            self._write_note(sid, item)
+        if items:
+            self._note(sid, "Attached · goes with your next prompt", GRAY_TEXT, 2.5)
+            log.info("staged %d item(s) for %s", len(items), sid)
+        return len(items)
+
+    @staticmethod
+    def _items_from(sid: str, mime: QMimeData) -> list[dict]:
+        urls = list(mime.urls()) if mime.hasUrls() else []
+        files = [os.path.normpath(u.toLocalFile()) for u in urls if u.isLocalFile() and u.toLocalFile()]
+        links = [u.toString() for u in urls if u.scheme() in ("http", "https")]
+        items: list[dict] = [{"kind": "file", "path": path, "text": f"Attached file: {path}"} for path in files]
+        if not files and mime.hasImage():  # an image without a file: saved as one
+            image = QImage(mime.imageData())
+            if not image.isNull():
+                folder = paths.ATTACHMENTS / sid
+                folder.mkdir(parents=True, exist_ok=True)
+                path = folder / f"image-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:4]}.png"
+                if image.save(str(path), "PNG"):
+                    items.append({"kind": "file", "path": str(path), "image": True, "text": f"Attached image: {path}"})
+        elif not files:
+            items += [{"kind": "link", "url": url, "text": f"Attached link: {url}"} for url in links]
+        if not items and mime.hasText():
+            text = mime.text().strip()
+            if re.fullmatch(r"https?://\S+", text):
+                items.append({"kind": "link", "url": text, "text": f"Attached link: {text}"})
+            elif text:
+                items.append({"kind": "text", "text": text})
+        return items
+
+    @staticmethod
+    def stage_label(item: dict) -> str:
+        """A short name for a chip or the card: the file's name, the link's
+        address, the first words of a text or a note."""
+        kind = item.get("kind", "said")
+        if kind == "file":
+            return Path(str(item.get("path", ""))).name or "file"
+        if kind == "link":
+            url = QUrl(str(item.get("url", "")))
+            label = (url.host().removeprefix("www.") + url.path()).rstrip("/") or url.toString()
+            return label if len(label) <= 32 else label[:31] + "…"
+        text = " ".join(str(item.get("text", "")).split())
+        short = text if len(text) <= 26 else text[:25] + "…"
+        return f"“{short}”" if kind == "text" else f"note: {short}"
+
+    def _clean_attachments(self) -> None:
+        """Saved images are kept two weeks: the agent opens them after the prompt went."""
+        cutoff = time.time() - 14 * 86400
+        for path in paths.ATTACHMENTS.glob("*/*"):
+            try:
+                if path.is_file() and path.stat().st_mtime < cutoff:
+                    path.unlink()
+            except OSError:
+                pass
 
     def clear_notes(self, sid: str) -> None:
         for note in (paths.NOTES / sid).glob("*.json"):
@@ -1260,6 +1349,17 @@ class Manager(QObject):
         return title
 
     def _card_body(self, orb: Orb, session: Session, now: float, held: bool) -> str:
+        """What I attached, then the usual text."""
+        text = self._card_text(orb, session, now, held)
+        attached = [self.stage_label(item) for _p, item in self.staged(orb.sid) if item.get("kind", "said") != "said"]
+        if not attached:
+            return text
+        lines = [f"• {label}" for label in attached[:4]]
+        if len(attached) > 4:
+            lines.append(f"• and {len(attached) - 4} more")
+        return "\n".join(lines) + (f"\n\n{text}" if text else "")
+
+    def _card_text(self, orb: Orb, session: Session, now: float, held: bool) -> str:
         if orb.sid in self.voices:
             return self.playing_text.get(orb.sid, "")
         if session.waiting:  # what it waits on me for
@@ -1279,9 +1379,16 @@ class Manager(QObject):
 
     def _card_status(self, session: Session) -> str:
         parts = ["Waiting for you"] if session.waiting else []
-        count = self.note_count(session.id)
-        if count:
-            parts.append(f"{count} note{'s' if count > 1 else ''} for your next prompt")
+        items = [item for _path, item in self.staged(session.id)]
+        said = sum(1 for item in items if item.get("kind", "said") == "said")
+        attached = len(items) - said
+        waiting = []
+        if attached:
+            waiting.append(f"{attached} attached")
+        if said:
+            waiting.append(f"{said} note{'s' if said > 1 else ''}")
+        if waiting:
+            parts.append(" · ".join(waiting) + " for your next prompt")
         return " · ".join(parts)
 
     def _track_hover(self, now: float) -> None:
