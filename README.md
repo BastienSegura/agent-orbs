@@ -10,6 +10,7 @@ Works with **Claude Code**, **Codex** and **OpenCode**, on **Windows, macOS and 
 
 - **Status at a glance:** a slow breath when idle, a spinning arc while the agent works, ripples and a soft chime when an answer is ready.
 - **Click to listen:** the agent writes a short spoken version of each answer (1-3 plain sentences); the orb renders it in the background and plays it when you click. Your written reply stays complete.
+- **Reply box:** double-click an orb to read its answer silently and type a reply in a small panel above it; Escape gives the keyboard back to your app, and drafts are kept per orb.
 - **Hold to talk:** hold the orb, speak as long as you like, click to send. The words appear live, and your text goes to that session as your prompt; while it works, what you say waits as a note in front of your next prompt. Local speech-to-text (Parakeet), English, French and more.
 - **Questions don't get lost:** when the agent asks you something, needs a plan approved or wants a permission, the orb chimes and reads the question and its choices.
 - **Per-orb settings:** size, colour, transparency, auto speak, and how long the card stays after the mouse leaves.

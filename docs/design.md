@@ -52,7 +52,8 @@ One floating orb per agent session you follow: its status at a glance, a short s
 ## Click and right-click
 
 - **Click:** plays the answer after about 0.35 s; a second click stops it with a 0.5 s fade. A working orb ignores clicks (clicking an orb whose answer is still rendering queues the playback).
-- **Right-click menu:** size, transparency, keep card, auto speak, rename, change colour, open session (brings the session's window forward: its terminal or app), remove orb, reset all positions, clear notes (when there are some), cancel dictation, chime, voice profile, hide from screen sharing, quit.
+- **Double click** (or **Type reply…** in the right-click menu): the **reply box**, a small white panel above the orb, to read and answer without a sound. It shows the latest spoken answer as selectable text (reading it counts as hearing it) and a multi-line input: Enter sends, Shift+Enter starts a new line, Escape closes. Unlike the other orb windows it takes the keyboard, and closing it (Escape, or sending) gives the keyboard back to the app you were in; clicking another app also closes it. What you typed stays as a draft for that orb, across restarts. Sent text goes like dictation: at once, or as a note while the session works. The first click's playback never starts, since a click waits 0.35 s anyway.
+- **Right-click menu:** type reply, size, transparency, keep card, auto speak, rename, change colour, open session (brings the session's window forward: its terminal or app), remove orb, reset all positions, clear notes (when there are some), cancel dictation, chime, voice profile, hide from screen sharing, quit.
 
 ## Per-orb settings
 

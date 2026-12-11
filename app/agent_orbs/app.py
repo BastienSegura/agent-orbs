@@ -29,6 +29,7 @@ from .clouds import djb2_seed
 from .orb import Card, Orb
 from .pad import Pad, Taps
 from .padmenu import PadMenu, Row
+from .replybox import ReplyBox
 from .speech import CHIMES, Speaker, alert, fallback_text, make_chime
 from .store import AppState, Config, Session, SessionFolder, read_json, write_json
 from .stt import Dictation, Transcriber
@@ -121,6 +122,7 @@ class Manager(QObject):
         self.deliveries: dict[str, tuple[str, str, float]] = {}
         self.card = Card(self)
         self.pad_menu = PadMenu(self)
+        self.reply_box = ReplyBox(self)
         self.taps = Taps()
         self.pad_sel: str | None = None  # the orb chosen in the controller menu
         self.pad_until = 0.0  # the menu closes then
@@ -152,6 +154,7 @@ class Manager(QObject):
         screens = QGuiApplication.instance()
         if screens is not None:
             screens.aboutToQuit.connect(self.pad.stop)  # no motor left running
+            screens.aboutToQuit.connect(self.reply_box._keep_draft)
         if screens is not None:  # a screen plugged in or out: bring every orb back
             for signal in (screens.screenAdded, screens.screenRemoved, screens.primaryScreenChanged):
                 signal.connect(lambda *_: QTimer.singleShot(800, self._rehome))
@@ -216,7 +219,7 @@ class Manager(QObject):
             log.exception("heartbeat")
 
     def _keep_on_top(self) -> None:
-        for widget in [*self.orbs.values(), self.card, self.pad_menu]:
+        for widget in [*self.orbs.values(), self.card, self.pad_menu, self.reply_box]:
             if widget.isVisible():
                 native.keep_on_top(widget)
 
@@ -292,6 +295,8 @@ class Manager(QObject):
             self.cancel_dictation()
         orb.close_softly()
         self.dying.append(orb)
+        if self.reply_box.sid == sid:
+            self.reply_box.close_box()
         log.info("orb removed for %s", sid)
 
     def _pick_color(self, sid: str, saved: str | None) -> str:
@@ -489,6 +494,7 @@ class Manager(QObject):
             return
         for voice in list(self.voices.values()):  # starting stops playback
             self.player.fade_out(voice, 0.3)
+        self.reply_box.close_box()
         orb.pending_play = False
         self.want_play.pop(orb.sid, None)
         self._runs += 1
@@ -820,6 +826,42 @@ class Manager(QObject):
         if session is not None and not (session.working and not session.waiting):
             self.player.warm()
 
+    def orb_double_clicked(self, orb: Orb) -> None:
+        """The first click's playback, still waiting, gives way to the reply box."""
+        orb.pending_play = False
+        orb.rendering = False
+        self.want_play.pop(orb.sid, None)
+        self.open_reply(orb)
+
+    def open_reply(self, orb: Orb) -> None:
+        sid = orb.sid
+        session = self.folder.sessions.get(sid)
+        if session is None or self.dictation is not None:
+            return
+        voice = self.voices.get(sid)
+        if voice is not None:  # reading silently: this orb stops talking
+            self.player.fade_out(voice, 0.3)
+        item = self.item_for(session)
+        summary = item.text if item else self.state.get(sid).get("lastSpoken", "")
+        if item is not None and self.state.get(sid).get("heard") != item.key:
+            self.state.set(sid, heard=item.key, lastSpoken=item.text, seen=time.time())  # read counts as heard
+            self.state.save()
+            self._refresh(sid)
+        status = "Working · what you send waits as a note for your next prompt" if self._takes_note(session) else ""
+        draft = str(self.state.get(sid).get("draft") or "")
+        self.reply_box.open_for(orb, self._title(sid), status, summary, draft)
+        log.info("reply box for %s", sid)
+
+    def reply_send(self, sid: str, text: str) -> None:
+        if sid in self.orbs and text.strip():
+            log.info("typed reply for %s", sid)
+            self._deliver(sid, text.strip())
+
+    def reply_draft(self, sid: str, text: str) -> None:
+        if self.state.get(sid).get("draft", "") != text:
+            self.state.set(sid, draft=text)
+            self.state.save()
+
     def orb_clicked(self, orb: Orb) -> None:
         self._play_or_stop(orb, delay_ms=350)  # the delay tells a click from a hold
 
@@ -890,6 +932,7 @@ class Manager(QObject):
         auto_act.setChecked(bool(saved.get("autospeak")))
         menu.addSeparator()
 
+        reply_act = menu.addAction("Type reply…")
         rename_act = menu.addAction("Rename…")
         colour_act = menu.addAction("Change colour")
         open_act = menu.addAction("Open session")
@@ -930,6 +973,8 @@ class Manager(QObject):
             self.state.set(sid, autospeak=auto_act.isChecked())
             self.state.save()
             log.info("auto speak for %s: %s", sid, auto_act.isChecked())
+        elif chosen is reply_act:
+            self.open_reply(orb)
         elif chosen is rename_act:
             name = self._ask_name(orb)
             if name is not None:
@@ -957,7 +1002,7 @@ class Manager(QObject):
             log.info("voice profile: %s", voice_acts[chosen])
         elif chosen is private_act:
             self.config.set("private", private_act.isChecked())
-            for widget in [*self.orbs.values(), self.card, self.pad_menu]:
+            for widget in [*self.orbs.values(), self.card, self.pad_menu, self.reply_box]:
                 widget.apply_private(self.private)
         elif chosen is quit_act:
             QApplication.quit()
@@ -1171,7 +1216,7 @@ class Manager(QObject):
 
     def _update_card(self, now: float) -> None:
         self._track_hover(now)
-        if self.menu_open:
+        if self.menu_open or self.reply_box.isVisible():
             self.card.hide_soft()
             return
         d = self.dictation  # dictating: always shown, coral status and live words

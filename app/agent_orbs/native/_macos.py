@@ -109,3 +109,25 @@ def bring_forward(pids: list[int], app: str) -> bool:
                 target = running
                 break
     return bool(target and target.activateWithOptions_(NSApplicationActivateIgnoringOtherApps))
+
+
+def foreground_window() -> int:
+    """The front app's process id."""
+    if objc is None:
+        return 0
+    front = NSWorkspace.sharedWorkspace().frontmostApplication()
+    return int(front.processIdentifier()) if front is not None else 0
+
+
+def activate(widget) -> None:
+    if objc is not None:
+        NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+    widget.activateWindow()
+
+
+def restore_foreground(handle: int) -> None:
+    if objc is None or not handle:
+        return
+    running = NSRunningApplication.runningApplicationWithProcessIdentifier_(handle)
+    if running is not None:
+        running.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)

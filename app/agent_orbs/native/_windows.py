@@ -46,6 +46,11 @@ user32.SetWindowPos.argtypes = [
 ]
 user32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.IsWindow.argtypes = [wintypes.HWND]
+user32.BringWindowToTop.argtypes = [wintypes.HWND]
+user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 user32.IsWindowVisible.argtypes = [wintypes.HWND]
 user32.IsIconic.argtypes = [wintypes.HWND]
 user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
@@ -160,3 +165,30 @@ def bring_forward(pids: list[int], app: str) -> bool:
     if not ok:
         log.warning("SetForegroundWindow refused")
     return ok
+
+
+def foreground_window() -> int:
+    return int(user32.GetForegroundWindow() or 0)
+
+
+def activate(widget) -> None:
+    """The keyboard for one of our windows. Windows lets the app that got the
+    last click do it; else borrow the front window's input queue a moment."""
+    hwnd = _hwnd(widget)
+    if user32.SetForegroundWindow(hwnd):
+        return
+    front = user32.GetForegroundWindow()
+    theirs = user32.GetWindowThreadProcessId(front, None) if front else 0
+    ours = kernel32.GetCurrentThreadId()
+    if theirs and theirs != ours and user32.AttachThreadInput(ours, theirs, True):
+        try:
+            user32.BringWindowToTop(hwnd)
+            if not user32.SetForegroundWindow(hwnd):
+                log.warning("the reply box could not take the keyboard")
+        finally:
+            user32.AttachThreadInput(ours, theirs, False)
+
+
+def restore_foreground(handle: int) -> None:
+    if handle and user32.IsWindow(handle):
+        user32.SetForegroundWindow(handle)

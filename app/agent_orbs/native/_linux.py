@@ -106,3 +106,15 @@ def bring_forward(pids: list[int], app: str) -> bool:
     if app and shutil.which("wmctrl"):
         return subprocess.run(["wmctrl", "-x", "-a", app], timeout=5).returncode == 0
     return False
+
+
+def foreground_window() -> int:
+    return 0
+
+
+def activate(widget) -> None:
+    widget.activateWindow()
+
+
+def restore_foreground(handle: int) -> None:
+    pass  # the window manager decides

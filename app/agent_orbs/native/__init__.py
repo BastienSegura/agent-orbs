@@ -12,6 +12,9 @@ Each module offers the same names:
     set_capture_excluded(widget, on)
     left_button_down() -> bool | None   (None: unknown here)
     bring_forward(pids, app) -> bool
+    foreground_window() -> int         the app in front now (0: unknown)
+    activate(widget)                   give one of ours the keyboard (the reply box)
+    restore_foreground(handle)         hand it back to what foreground_window gave
 """
 
 from __future__ import annotations

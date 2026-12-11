@@ -432,6 +432,20 @@ class Orb(QWidget):
             elif not busy_elsewhere:
                 self.manager.show_menu(self, event.globalPosition().toPoint())
 
+    def mouseDoubleClickEvent(self, event) -> None:
+        """A double click opens the reply box (the first click's playback waits
+        0.35 s, so it never starts)."""
+        if (
+            event.button() != Qt.MouseButton.LeftButton
+            or not self.contains(event.globalPosition())
+            or self.manager.dictation is not None
+        ):
+            self.mousePressEvent(event)
+            return
+        self.pressed = False  # its release is not a click
+        self.hold_timer.stop()
+        self.manager.orb_double_clicked(self)
+
     def mouseMoveEvent(self, event) -> None:
         if not self.pressed:
             return
