@@ -51,6 +51,7 @@ public class MainActivity extends Activity implements Audio.Listener {
     private View card;
     private TextView cardTitle, cardStatus, cardText, cardCancel;
     private TextView update;
+    private LiveWaveView cardWave;
     private boolean resumed;
     private int chain; // one polling loop at a time
     private String shownSig = "";
@@ -71,6 +72,8 @@ public class MainActivity extends Activity implements Audio.Listener {
         cardText = findViewById(R.id.card_text);
         cardCancel = findViewById(R.id.card_cancel);
         cardCancel.setOnClickListener(v -> audio.stopRecord(false));
+        cardWave = findViewById(R.id.card_wave);
+        cardWave.setColor(getColor(R.color.coral_text));
         findViewById(R.id.settings).setOnClickListener(v -> settings());
         update = findViewById(R.id.update);
         update.setOnClickListener(v -> Updater.update(this));
@@ -299,6 +302,8 @@ public class MainActivity extends Activity implements Audio.Listener {
 
     @Override
     public void onRecord(String id, boolean on) {
+        cardWave.setVisibility(on ? View.VISIBLE : View.GONE);
+        cardWave.listen(on ? () -> audio.level() : null);
         if (on) {
             Orb orb = orb(id);
             showCard(orb, "Listening · tap the orb to send", true,

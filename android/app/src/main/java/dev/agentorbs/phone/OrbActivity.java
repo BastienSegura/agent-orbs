@@ -71,6 +71,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
 
     private OrbView orbView;
     private TextView title, state, hint, rec, slide, cancel;
+    private LiveWaveView wave;
     private LinearLayout thread, compose, recbar;
     private ScrollView scroll;
     private ImageButton mic, send;
@@ -102,6 +103,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         recbar = findViewById(R.id.recbar);
         rec = findViewById(R.id.rec);
         slide = findViewById(R.id.slide);
+        wave = findViewById(R.id.wave);
         cancel = findViewById(R.id.cancel);
         hint = findViewById(R.id.hint);
         mic = findViewById(R.id.mic);
@@ -284,7 +286,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         locked = true;
         v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
         slide.setTranslationX(0);
-        slide.setText("Recording · tap ➤ to send");
+        slide.setVisibility(View.GONE); // the wave takes the room; ➤ sends, Cancel drops
         cancel.setVisibility(View.VISIBLE);
         composeButtons();
     }
@@ -813,9 +815,11 @@ public class OrbActivity extends Activity implements Audio.Listener {
         recbar.setVisibility(on ? View.VISIBLE : View.GONE);
         mic.setBackgroundResource(on ? R.drawable.bg_mic_on : R.drawable.bg_mic);
         if (on) {
-            slide.setText("‹ slide to cancel   ↑ lock");
+            slide.setText("‹ cancel  ↑ lock");
+            slide.setVisibility(View.VISIBLE);
             cancel.setVisibility(View.GONE);
         }
+        wave.listen(on ? () -> audio.level() : null); // your voice as you speak: the mic hears you
         composeButtons();
     }
 

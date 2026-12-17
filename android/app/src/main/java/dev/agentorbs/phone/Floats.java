@@ -2,8 +2,8 @@ package dev.agentorbs.phone;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
-import android.content.Intent;
 import android.graphics.PixelFormat;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -19,6 +19,7 @@ import android.view.WindowManager;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -27,29 +28,42 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Floating orbs, over every app, for the orbs whose Float switch is on, like
- * chat heads: tap one to open its chat over the app you're in (the floating
- * orbs line up at the top meanwhile; tap it again to fold the chat), hold it
- * to talk at once (coral; let go and keep talking, tap to send), drag to
- * move (it settles on the nearest edge), drag onto the cross at the bottom
- * to put it away. Run by the background service, on the main thread.
+ * Floating orbs over every app, for the orbs whose Float switch is on, like
+ * chat heads. They sit as one stack on the screen's edge: the orb with the
+ * latest news on top, the others tucked behind it, and a badge counting the
+ * orbs that have a new answer or a question. Tap the stack to open the top
+ * orb's chat over the app you're in (the orbs line up at the top: tap one to
+ * switch chat, the same one to fold it); hold it to talk to the top orb at
+ * once (coral; let go and keep talking, tap to send); drag it to move it (it
+ * settles on the nearest edge), or onto the cross at the bottom to put them
+ * all away. Run by the background service, on the main thread.
  */
 final class Floats implements Audio.Listener {
+    private static final int SHOWN_BEHIND = 2; // orbs peeking out behind the top one
+
     private final Context context;
     private final WindowManager wm;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Map<String, Bubble> bubbles = new HashMap<>();
     private final Audio audio;
+    private final int size;
     private List<Orb> orbs;
     private View trash;
-    private WindowManager.LayoutParams trashParams;
+    private TextView badge;
+    private WindowManager.LayoutParams badgeParams;
     private String expanded; // the orb whose chat is open: the orbs line up at the top
     private boolean hidden; // the app's own screens are in front
+    private String topId; // the orb drawn in front, for the window order
+    private int stackX, stackY;
 
     Floats(Context context) {
         this.context = context;
         this.wm = context.getSystemService(WindowManager.class);
         this.audio = new Audio(context, null, this);
+        this.size = dp(76);
+        DisplayMetrics m = context.getResources().getDisplayMetrics();
+        stackX = Api.prefs(context).getInt("stack-x", m.widthPixels - size);
+        stackY = Api.prefs(context).getInt("stack-y", m.heightPixels / 4);
         tick();
     }
 
@@ -83,14 +97,10 @@ final class Floats implements Audio.Listener {
                     wanted.add(orb.id);
                     Bubble bubble = bubbles.get(orb.id);
                     if (bubble == null) {
-                        bubble = new Bubble(orb, bubbles.size());
+                        bubble = new Bubble(orb);
                         bubbles.put(orb.id, bubble);
-                        if (expanded != null) {
-                            panel(expanded);
-                        }
                     }
                     bubble.set(orb);
-                    bubble.view.setVisibility(hidden ? View.GONE : View.VISIBLE);
                 }
             }
         }
@@ -99,38 +109,130 @@ final class Floats implements Audio.Listener {
                 bubbles.remove(id).remove();
             }
         }
+        layout(true);
     }
 
-    /** A chat panel opened for this orb (or closed: null): line the orbs up at the top, or send them home. */
-    void panel(String orbId) {
-        expanded = orbId;
-        DisplayMetrics m = context.getResources().getDisplayMetrics();
-        int i = 0;
-        for (Orb orb : orbs == null ? java.util.Collections.<Orb>emptyList() : orbs) {
-            Bubble bubble = bubbles.get(orb.id);
-            if (bubble == null) {
-                continue;
+    /** The news first (a new answer or a question), then the most recently active. */
+    private List<Bubble> order() {
+        List<Bubble> all = new ArrayList<>(bubbles.values());
+        all.sort((a, b) -> {
+            if (a.orb.hasNews() != b.orb.hasNews()) {
+                return a.orb.hasNews() ? -1 : 1;
             }
-            if (orbId == null) {
-                bubble.glide(bubble.homeX(), bubble.homeY());
-                bubble.view.setAlpha(1f);
+            if (a.orb.active != b.orb.active) {
+                return Long.compare(b.orb.active, a.orb.active);
+            }
+            return a.orb.id.compareTo(b.orb.id);
+        });
+        return all;
+    }
+
+    /** Where each orb goes: the stack, or lined up for a chat panel; and the badge. */
+    private void layout(boolean animate) {
+        List<Bubble> all = order();
+        DisplayMetrics m = context.getResources().getDisplayMetrics();
+        boolean onRight = stackX + size / 2 > m.widthPixels / 2;
+        for (int i = 0; i < all.size(); i++) {
+            Bubble b = all.get(i);
+            int x;
+            int y;
+            if (expanded != null) { // lined up at the top, every one tappable
+                x = m.widthPixels - size - i * (size + dp(2));
+                y = dp(28);
+                b.setScale(1f);
+                b.view.setAlpha(b.orb.id.equals(expanded) ? 1f : 0.75f);
+                b.touchable(true);
+            } else { // the stack: the top one in front, a little of the next ones peeking out
+                int behind = Math.min(i, SHOWN_BEHIND);
+                x = stackX + (onRight ? -1 : 1) * behind * dp(16);
+                y = stackY - behind * dp(4);
+                b.setScale(1f - behind * 0.1f);
+                b.view.setAlpha(i > SHOWN_BEHIND ? 0f : 1f);
+                b.touchable(i == 0);
+            }
+            b.view.setVisibility(hidden ? View.GONE : View.VISIBLE);
+            if (animate) {
+                b.glide(x, y);
             } else {
-                bubble.glide(m.widthPixels - bubble.size - i * (bubble.size + dp(2)), dp(28));
-                bubble.view.setAlpha(orb.id.equals(orbId) ? 1f : 0.75f);
-                i++;
+                b.place(x, y);
             }
         }
+        String top = all.isEmpty() ? null : all.get(0).orb.id;
+        boolean raised = false;
+        if (top != null && !top.equals(topId)) { // the front orb's window goes on top of the others
+            topId = top;
+            for (int i = all.size() - 1; i >= 0; i--) {
+                all.get(i).raise();
+            }
+            raised = true;
+        }
+        showBadge(all, raised);
+    }
+
+    /** How many floating orbs have something for you, on the top orb's shoulder. */
+    private void showBadge(List<Bubble> all, boolean raised) {
+        int count = 0;
+        for (Bubble b : all) {
+            if (b.orb.hasNews()) {
+                count++;
+            }
+        }
+        boolean show = count > 0 && expanded == null && !hidden && !all.isEmpty();
+        if (!show) {
+            if (badge != null) {
+                wm.removeView(badge);
+                badge = null;
+            }
+            return;
+        }
+        if (badge == null) {
+            badge = new TextView(context);
+            badge.setTextColor(0xFFFFFFFF);
+            badge.setTextSize(12);
+            badge.setTypeface(Typeface.DEFAULT_BOLD);
+            badge.setGravity(Gravity.CENTER);
+            badge.setMinWidth(dp(22));
+            badge.setPadding(dp(6), 0, dp(6), 0);
+            GradientDrawable dot = new GradientDrawable();
+            dot.setCornerRadius(dp(11));
+            dot.setColor(0xFFE5484D);
+            dot.setStroke(dp(2), 0xFF0F1115);
+            badge.setBackground(dot);
+            badgeParams = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, dp(22));
+            badgeParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            wm.addView(badge, badgeParams);
+        } else if (raised) {
+            wm.removeView(badge); // stays above the orbs
+            wm.addView(badge, badgeParams);
+        }
+        badge.setText(String.valueOf(count));
+        placeBadge();
+    }
+
+    private void placeBadge() {
+        if (badge == null) {
+            return;
+        }
+        badgeParams.x = stackX + size - dp(26);
+        badgeParams.y = stackY + dp(4);
+        wm.updateViewLayout(badge, badgeParams);
+    }
+
+    /** A chat panel opened for this orb (or closed: null): line the orbs up at the top, or stack them again. */
+    void panel(String orbId) {
+        expanded = orbId;
+        layout(true);
     }
 
     /** The app's own screens are in front: step aside (but stay for a chat panel). */
     void hide(boolean hide) {
         hidden = hide;
         for (Bubble bubble : bubbles.values()) {
-            bubble.view.setVisibility(hide ? View.GONE : View.VISIBLE);
             if (hide) {
                 bubble.say(null, false, 0);
             }
         }
+        layout(false);
     }
 
     void destroy() {
@@ -139,19 +241,11 @@ final class Floats implements Audio.Listener {
             bubble.remove();
         }
         bubbles.clear();
-        hideTrash();
-    }
-
-    private Orb orb(String id) {
-        if (orbs != null) {
-            Orb found = Orb.find(orbs, id);
-            if (found != null) {
-                return found;
-            }
+        if (badge != null) {
+            wm.removeView(badge);
+            badge = null;
         }
-        Orb blank = new Orb();
-        blank.id = id;
-        return blank;
+        hideTrash();
     }
 
     /** The live part: who speaks, who listens, the voice level and the timer. */
@@ -210,7 +304,7 @@ final class Floats implements Audio.Listener {
         }
     }
 
-    // the cross to put an orb away -------------------------------------------------------
+    // the cross to put the orbs away -------------------------------------------------------
     private void showTrash() {
         if (trash != null) {
             return;
@@ -225,11 +319,11 @@ final class Floats implements Audio.Listener {
         circle.setColor(0xCC20242D);
         circle.setStroke(dp(2), 0x88FFFFFF);
         cross.setBackground(circle);
-        trashParams = overlayParams(dp(64), dp(64));
-        trashParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        trashParams.y = dp(48);
+        WindowManager.LayoutParams lp = overlayParams(dp(64), dp(64));
+        lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        lp.y = dp(48);
         trash = cross;
-        wm.addView(trash, trashParams);
+        wm.addView(trash, lp);
     }
 
     private void hideTrash() {
@@ -255,6 +349,41 @@ final class Floats implements Audio.Listener {
         return lp;
     }
 
+    /** The stack, moved by a finger: every orb and the badge follow. */
+    private void moveStack(int x, int y) {
+        stackX = x;
+        stackY = y;
+        layout(false);
+    }
+
+    /** To the nearest edge, gently, and remembered there. */
+    private void settleStack() {
+        DisplayMetrics m = context.getResources().getDisplayMetrics();
+        int targetX = stackX + size / 2 < m.widthPixels / 2 ? 0 : m.widthPixels - size;
+        int targetY = Math.max(dp(40), Math.min(stackY, m.heightPixels - size - dp(24)));
+        int fromX = stackX;
+        int fromY = stackY;
+        ValueAnimator slide = ValueAnimator.ofFloat(0f, 1f);
+        slide.setDuration(220);
+        slide.addUpdateListener(a -> {
+            float k = (float) a.getAnimatedValue();
+            moveStack((int) (fromX + (targetX - fromX) * k), (int) (fromY + (targetY - fromY) * k));
+        });
+        slide.start();
+        Api.prefs(context).edit().putInt("stack-x", targetX).putInt("stack-y", targetY).apply();
+    }
+
+    /** Onto the cross: every floating orb's Float switch goes off. */
+    private void putAway() {
+        android.content.SharedPreferences.Editor edit = Api.prefs(context).edit();
+        for (String id : bubbles.keySet()) {
+            edit.putBoolean("float-" + id, false);
+        }
+        edit.apply();
+        audio.stopPlay();
+        refresh();
+    }
+
     // one floating orb ---------------------------------------------------------------------
     private final class Bubble {
         Orb orb;
@@ -262,14 +391,14 @@ final class Floats implements Audio.Listener {
         final TextView label; // a short line beside the orb, in a window of its own
         final WindowManager.LayoutParams lp;
         final WindowManager.LayoutParams labelParams;
-        final int size = dp(76);
         boolean dragging;
         boolean labelShown;
         float downX, downY;
         int startX, startY;
+        private ValueAnimator moving;
         private final Runnable hideLabel;
 
-        Bubble(Orb orb, int index) {
+        Bubble(Orb orb) {
             this.orb = orb;
             view = new OrbView(context);
             view.setRestFps(6); // quiet orbs barely redraw: easy on the battery
@@ -278,11 +407,9 @@ final class Floats implements Audio.Listener {
             label.setPadding(dp(10), dp(6), dp(10), dp(6));
             label.setMaxWidth(dp(240));
             hideLabel = () -> say(null, false, 0);
-
             lp = overlayParams(size, size);
-            DisplayMetrics m = context.getResources().getDisplayMetrics();
-            lp.x = Api.prefs(context).getInt("float-x-" + orb.id, m.widthPixels - size);
-            lp.y = Api.prefs(context).getInt("float-y-" + orb.id, m.heightPixels / 4 + index * (size + dp(16)));
+            lp.x = stackX;
+            lp.y = stackY;
             labelParams = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT);
             labelParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
             wm.addView(view, lp);
@@ -300,6 +427,71 @@ final class Floats implements Audio.Listener {
                 wm.removeView(view);
             } catch (Exception ignored) {
                 // gone already
+            }
+        }
+
+        /** In front of the windows added before it. */
+        void raise() {
+            try {
+                wm.removeView(view);
+                wm.addView(view, lp);
+            } catch (Exception ignored) {
+                // gone meanwhile
+            }
+        }
+
+        void setScale(float scale) {
+            view.setScaleX(scale);
+            view.setScaleY(scale);
+        }
+
+        void touchable(boolean yes) {
+            int flags = yes ? lp.flags & ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                    : lp.flags | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            if (flags != lp.flags) {
+                lp.flags = flags;
+                update();
+            }
+        }
+
+        void place(int x, int y) {
+            if (moving != null) {
+                moving.cancel();
+            }
+            lp.x = x;
+            lp.y = y;
+            update();
+        }
+
+        void glide(int x, int y) {
+            if (lp.x == x && lp.y == y) {
+                return;
+            }
+            if (moving != null) {
+                moving.cancel();
+            }
+            int fromX = lp.x;
+            int fromY = lp.y;
+            moving = ValueAnimator.ofFloat(0f, 1f);
+            moving.setDuration(240);
+            moving.addUpdateListener(a -> {
+                float k = (float) a.getAnimatedValue();
+                lp.x = (int) (fromX + (x - fromX) * k);
+                lp.y = (int) (fromY + (y - fromY) * k);
+                update();
+            });
+            moving.start();
+        }
+
+        private void update() {
+            try {
+                wm.updateViewLayout(view, lp);
+                if (labelShown) {
+                    placeLabel();
+                    wm.updateViewLayout(label, labelParams);
+                }
+            } catch (Exception ignored) {
+                // removed meanwhile
             }
         }
 
@@ -345,14 +537,6 @@ final class Floats implements Audio.Listener {
             labelParams.y = lp.y + (size - label.getMeasuredHeight()) / 2;
         }
 
-        private void moved() {
-            wm.updateViewLayout(view, lp);
-            if (labelShown) {
-                placeLabel();
-                wm.updateViewLayout(label, labelParams);
-            }
-        }
-
         private void listen() {
             GestureDetector gestures = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
                 @Override
@@ -395,8 +579,8 @@ final class Floats implements Audio.Listener {
                         dragging = false;
                         downX = event.getRawX();
                         downY = event.getRawY();
-                        startX = lp.x;
-                        startY = lp.y;
+                        startX = stackX;
+                        startY = stackY;
                         break;
                     case MotionEvent.ACTION_MOVE:
                         float dx = event.getRawX() - downX;
@@ -408,12 +592,11 @@ final class Floats implements Audio.Listener {
                             cancel.setAction(MotionEvent.ACTION_CANCEL);
                             gestures.onTouchEvent(cancel);
                             cancel.recycle();
+                            say(null, false, 0);
                             showTrash();
                         }
                         if (dragging) {
-                            lp.x = startX + (int) dx;
-                            lp.y = startY + (int) dy;
-                            moved();
+                            moveStack(startX + (int) dx, startY + (int) dy);
                             float grow = overTrash(event.getRawX(), event.getRawY()) ? 1.25f : 1f;
                             trash.setScaleX(grow);
                             trash.setScaleY(grow);
@@ -426,14 +609,10 @@ final class Floats implements Audio.Listener {
                             dragging = false;
                             boolean away = overTrash(event.getRawX(), event.getRawY());
                             hideTrash();
-                            if (away) { // put away: its Float switch goes off
-                                Api.prefs(context).edit().putBoolean("float-" + orb.id, false).apply();
-                                if (orb.id.equals(audio.playing())) {
-                                    audio.stopPlay();
-                                }
-                                refresh();
+                            if (away) {
+                                putAway();
                             } else {
-                                settle();
+                                settleStack();
                             }
                             return true;
                         }
@@ -443,57 +622,6 @@ final class Floats implements Audio.Listener {
                 }
                 return gestures.onTouchEvent(event);
             });
-        }
-
-        int homeX() {
-            DisplayMetrics m = context.getResources().getDisplayMetrics();
-            return Api.prefs(context).getInt("float-x-" + orb.id, m.widthPixels - size);
-        }
-
-        int homeY() {
-            DisplayMetrics m = context.getResources().getDisplayMetrics();
-            return Api.prefs(context).getInt("float-y-" + orb.id, m.heightPixels / 4);
-        }
-
-        /** Somewhere else, gently (not remembered: lining up for a chat). */
-        void glide(int x, int y) {
-            ValueAnimator move = ValueAnimator.ofFloat(0f, 1f);
-            int fromX = lp.x;
-            int fromY = lp.y;
-            move.setDuration(240);
-            move.addUpdateListener(a -> {
-                float k = (float) a.getAnimatedValue();
-                lp.x = (int) (fromX + (x - fromX) * k);
-                lp.y = (int) (fromY + (y - fromY) * k);
-                try {
-                    moved();
-                } catch (Exception ignored) {
-                    // removed meanwhile
-                }
-            });
-            move.start();
-        }
-
-        /** To the nearest edge, gently, and remembered there. */
-        private void settle() {
-            DisplayMetrics m = context.getResources().getDisplayMetrics();
-            int target = lp.x + size / 2 < m.widthPixels / 2 ? 0 : m.widthPixels - size;
-            lp.y = Math.max(dp(24), Math.min(lp.y, m.heightPixels - size - dp(24)));
-            ValueAnimator slide = ValueAnimator.ofInt(lp.x, target);
-            slide.setDuration(220);
-            slide.addUpdateListener(a -> {
-                lp.x = (int) a.getAnimatedValue();
-                try {
-                    moved();
-                } catch (Exception ignored) {
-                    // removed meanwhile
-                }
-            });
-            slide.start();
-            Api.prefs(context).edit()
-                    .putInt("float-x-" + orb.id, target)
-                    .putInt("float-y-" + orb.id, lp.y)
-                    .apply();
         }
     }
 }

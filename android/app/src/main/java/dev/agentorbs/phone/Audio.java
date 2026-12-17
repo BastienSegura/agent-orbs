@@ -245,7 +245,7 @@ final class Audio {
         AudioRecord source = recorder;
         ByteArrayOutputStream sink = pcm;
         thread = new Thread(() -> {
-            byte[] buffer = new byte[3200];
+            byte[] buffer = new byte[1600]; // 50 ms: the live wave follows the voice closely
             while (recording) {
                 int n = source.read(buffer, 0, buffer.length);
                 if (n > 0) {
