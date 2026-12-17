@@ -12,8 +12,12 @@ import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.Manifest;
+import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 
 import org.json.JSONObject;
 
@@ -39,8 +43,11 @@ public class WatchService extends Service {
     private static final String ANSWERS = "answers";
     private static final int WATCH_ID = 1;
 
+    static final String FLOATS = "dev.agentorbs.phone.FLOATS";
     private volatile boolean running;
     private Thread thread;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private Floats floats; // the orbs floating over other apps
     private Thread speaker;
     private final LinkedBlockingQueue<String> toSpeak = new LinkedBlockingQueue<>();
 
@@ -52,6 +59,18 @@ public class WatchService extends Service {
             c.startForegroundService(new Intent(c, WatchService.class));
         } catch (Exception ignored) {
             // not allowed right now (the app in the background): the next launch starts it
+        }
+    }
+
+    /** A Float switch changed, or the permission came: redraw the floating orbs. */
+    static void refreshFloats(Context c) {
+        if (Api.base(c).isEmpty()) {
+            return;
+        }
+        try {
+            c.startForegroundService(new Intent(c, WatchService.class).setAction(FLOATS));
+        } catch (Exception ignored) {
+            // not allowed right now: the next update redraws them
         }
     }
 
@@ -70,15 +89,26 @@ public class WatchService extends Service {
         answers.setDescription("An orb has a new answer or waits for you");
         nm.createNotificationChannel(watch);
         nm.createNotificationChannel(answers);
+        floats = new Floats(this);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Notification n = watchNotification("Listening for your orbs");
         if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(WATCH_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING);
+            // the microphone too, for talking to a floating orb, when Android allows it now
+            int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING;
+            boolean mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+            try {
+                startForeground(WATCH_ID, n, mic ? types | ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : types);
+            } catch (Exception notNow) {
+                startForeground(WATCH_ID, n, types);
+            }
         } else {
             startForeground(WATCH_ID, n);
+        }
+        if (intent != null && FLOATS.equals(intent.getAction())) {
+            main.post(floats::refresh);
         }
         if (thread == null) {
             running = true;
@@ -99,6 +129,7 @@ public class WatchService extends Service {
         if (speaker != null) {
             speaker.interrupt();
         }
+        floats.destroy();
         super.onDestroy();
     }
 
@@ -130,6 +161,8 @@ public class WatchService extends Service {
                     }
                 }
                 last = now;
+                List<Orb> latest = orbs;
+                main.post(() -> floats.update(latest));
                 update(orbs.isEmpty() ? "No orbs right now" : "Listening for " + orbs.size()
                         + (orbs.size() == 1 ? " orb" : " orbs"));
                 backoff = 2000;

@@ -2,6 +2,7 @@ package dev.agentorbs.phone;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Context;
 import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
@@ -40,7 +41,8 @@ final class Audio {
     static final int RATE = 16_000;
     static final int ASK_MIC = 2;
 
-    private final Activity activity;
+    private final Context context;
+    private final Activity activity; // null in the background service (the floating orbs)
     private final Listener listener;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newFixedThreadPool(2);
@@ -60,6 +62,11 @@ final class Audio {
     private String wantMic; // an orb waiting for the microphone permission
 
     Audio(Activity activity, Listener listener) {
+        this(activity, activity, listener);
+    }
+
+    Audio(Context context, Activity activity, Listener listener) {
+        this.context = context;
         this.activity = activity;
         this.listener = listener;
     }
@@ -119,13 +126,13 @@ final class Audio {
         stopPlay();
         fetchingId = key;
         listener.onPlay(key, "preparing");
-        File wav = new File(activity.getCacheDir(), "answer.wav");
+        File wav = new File(context.getCacheDir(), "answer" + (activity == null ? "-float" : "") + ".wav");
         String path = "/api/orbs/" + Api.enc(id) + (entry == null ? "" : "/history/" + Api.enc(entry)) + "/audio";
         io.execute(() -> {
             String problem = null;
             try {
                 for (int i = 0; ; i++) { // the computer makes the voice if it hasn't yet
-                    Api.Reply reply = Api.call(activity, "GET", path, null, null, 30_000);
+                    Api.Reply reply = Api.call(context, "GET", path, null, null, 30_000);
                     if (reply.status == 200) {
                         try (FileOutputStream out = new FileOutputStream(wav)) {
                             out.write(reply.body);
@@ -194,7 +201,11 @@ final class Audio {
         if (recording || sendingId != null) {
             return false;
         }
-        if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            if (activity == null) {
+                listener.onSent(id, "Open Orbs and talk to an orb once, to allow the microphone", "");
+                return false;
+            }
             wantMic = id;
             activity.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, ASK_MIC);
             return false;
@@ -234,7 +245,9 @@ final class Audio {
             }
         }, "orb-mic");
         thread.start();
-        activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (activity != null) {
+            activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
         listener.onRecord(id, true);
         return true;
     }
@@ -268,7 +281,9 @@ final class Audio {
         recorder.release();
         recorder = null;
         level = 0;
-        activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (activity != null) {
+            activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
         listener.onRecord(id, false);
         if (!send) {
             listener.onSent(id, "Cancelled", "");
@@ -287,7 +302,7 @@ final class Audio {
             String message;
             String words = "";
             try {
-                JSONObject reply = Api.post(activity, "/api/orbs/" + Api.enc(id) + "/say", audio,
+                JSONObject reply = Api.post(context, "/api/orbs/" + Api.enc(id) + "/say", audio,
                         "application/octet-stream", 180_000);
                 words = reply.optString("text");
                 message = Api.describe(reply);

@@ -29,6 +29,7 @@ public class OrbView extends View {
     private boolean busy;
     private int level;
     private float coral; // eased toward 1 while listening
+    private int restFps = 60; // when nothing happens, this often (floating orbs: rarely, for the battery)
 
     public OrbView(Context context) {
         this(context, null);
@@ -43,6 +44,11 @@ public class OrbView extends View {
     void setOrb(Orb orb) {
         this.orb = orb;
         invalidate();
+    }
+
+    /** How often a quiet orb redraws; a working, speaking or listening one always moves smoothly. */
+    void setRestFps(int fps) {
+        restFps = Math.max(1, Math.min(60, fps));
     }
 
     /** What the phone is doing with this orb right now. */
@@ -126,7 +132,12 @@ public class OrbView extends View {
             float start = (t * 220f) % 360f;
             canvas.drawArc(cx - pad, cy - pad, cx + pad, cy + pad, start, 100, false, line);
         }
-        postInvalidateOnAnimation(); // it is never quite still, like the orbs on the computer
+        boolean busyNow = "working".equals(orb.state) || busy || playing || listening || news;
+        if (busyNow || restFps >= 60) {
+            postInvalidateOnAnimation(); // it is never quite still, like the orbs on the computer
+        } else {
+            postInvalidateDelayed(1000 / restFps);
+        }
     }
 
     private static int mix(int a, int b, float k) {

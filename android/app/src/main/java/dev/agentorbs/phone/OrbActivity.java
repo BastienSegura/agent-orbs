@@ -95,6 +95,20 @@ public class OrbActivity extends Activity implements Audio.Listener {
         findViewById(R.id.photo).setOnClickListener(v -> startActivityForResult(
                 new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), PICK_PHOTO));
 
+        Switch floating = findViewById(R.id.floating);
+        floating.setChecked(Floats.floating(this, id));
+        floating.setOnCheckedChangeListener((b, on) -> {
+            Api.prefs(this).edit().putBoolean("float-" + id, on).apply();
+            if (on && !Floats.allowed(this)) {
+                Toast.makeText(this, "Allow Orbs to display over other apps, then come back", Toast.LENGTH_LONG).show();
+                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName())));
+            } else if (on) {
+                Toast.makeText(this, "This orb now floats over your other apps", Toast.LENGTH_LONG).show();
+            }
+            WatchService.refreshFloats(this);
+        });
+
         Switch auto = findViewById(R.id.autospeak);
         auto.setChecked(Api.autospeak(this, id));
         auto.setOnCheckedChangeListener((b, on) -> {
@@ -142,6 +156,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         resumed = true;
         poll(++chain);
         tick();
+        WatchService.refreshFloats(this); // back from the permission screen: the orb can float now
     }
 
     @Override

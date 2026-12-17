@@ -393,6 +393,9 @@ public class MainActivity extends Activity implements Audio.Listener {
             if (Api.autospeak(MainActivity.this, orb.id)) {
                 line = line.isEmpty() ? "Auto speak" : line + " · auto speak";
             }
+            if (Floats.floating(MainActivity.this, orb.id)) {
+                line = line.isEmpty() ? "Floating" : line + " · floating";
+            }
             state.setText(line);
             state.setTextColor("new".equals(orb.state) ? orb.colors[2] : getColor(R.color.soft));
             return cell;
