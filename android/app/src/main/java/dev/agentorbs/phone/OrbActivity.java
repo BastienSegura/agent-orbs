@@ -64,6 +64,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
     protected String id;
     private Orb orb;
     private boolean resumed;
+    private String readVoice = ""; // the answer this chat told the computer it read
     private int chain;
     private String shown = ""; // what the chat was drawn from
     private JSONArray history = new JSONArray();
@@ -182,6 +183,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        WatchService.chatOpen = id;
         poll(++chain);
         tick();
         WatchService.refreshFloats(this); // back from the permission screen: the orb can float now
@@ -194,6 +196,9 @@ public class OrbActivity extends Activity implements Audio.Listener {
     protected void onPause() {
         super.onPause();
         resumed = false;
+        if (id.equals(WatchService.chatOpen)) {
+            WatchService.chatOpen = null;
+        }
         if (audio.recording() != null) {
             stopRecording(true);
         }
@@ -338,6 +343,13 @@ public class OrbActivity extends Activity implements Audio.Listener {
             return;
         }
         orb = found;
+        if (resumed && found.hasNews()) { // you're reading it, as in a chat app
+            WatchService.seen(this, id);
+            if ("new".equals(found.state) && !found.voice.isEmpty() && !found.voice.equals(readVoice)) {
+                readVoice = found.voice;
+                Voices.read(this, id, found.voice); // new nowhere any more: laptop, list, bubble
+            }
+        }
         orbView.setOrb(found);
         title.setText(found.title);
         String line = found.stateLine();

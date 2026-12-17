@@ -282,6 +282,22 @@ def test_the_phone_fetches_a_voice_ahead_then_says_it_was_heard(server, manager)
     assert manager.state.get("v1")["heard"] == "t1"
 
 
+def test_opening_a_chat_on_the_phone_reads_the_answer(server, manager):
+    write_session("r1", working=False, replyId="t1", spoken={"turnId": "t1", "text": "Done, sir."})
+    manager._poll()
+    flush()
+    token = paired(server)
+    orb = next(o for o in json.loads(ask(server, "GET", "/api/orbs", token=token)[1])["orbs"] if o["id"] == "r1")
+    assert orb["state"] == "new"
+    assert json.loads(ask(server, "POST", "/api/orbs/r1/read", json.dumps({"voice": "older"}).encode(),
+                          token=token)[1])["result"] == "stale"  # a newer answer stays new
+    assert json.loads(ask(server, "POST", "/api/orbs/r1/read", json.dumps({"voice": orb["voice"]}).encode(),
+                          token=token)[1])["result"] == "read"
+    orb = next(o for o in json.loads(ask(server, "GET", "/api/orbs", token=token)[1])["orbs"] if o["id"] == "r1")
+    assert orb["state"] == "idle"  # read counts as heard, everywhere
+    assert "listened" not in manager.state.get("r1")  # but the Xbox button's "heard last" stays as it was
+
+
 def test_made_voices_are_kept_on_disk_across_restarts(manager):
     write_session("k1", working=False, replyId="t1", spoken={"turnId": "t1", "text": "Kept, sir."})
     manager._poll()

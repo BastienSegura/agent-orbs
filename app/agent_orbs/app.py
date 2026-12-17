@@ -1187,6 +1187,20 @@ class Manager(QObject):
         log.info("phone: played %s (fetched ahead)", sid)
         return "heard"
 
+    def phone_read(self, sid: str, voice: str) -> str:
+        """The phone opened the orb's chat: its answer is read, which counts as
+        heard (as in the laptop's reply box), so it is new nowhere any more."""
+        session = self.folder.sessions.get(sid)
+        item = self.item_for(session) if session else None
+        if item is None or self.voice_id(item.render_key) != voice:
+            return "stale"  # a newer answer came meanwhile: that one stays new
+        if self.state.get(sid).get("heard") != item.key:
+            self.state.set(sid, heard=item.key, lastSpoken=item.text, seen=time.time())
+            self.state.save()
+            self._refresh(sid)
+            log.info("phone: read %s", sid)
+        return "read"
+
     def phone_deliver(self, sid: str, text: str, seconds: float) -> str:
         """Like dictation: sent at once, or a note while the session works."""
         text = text.strip()

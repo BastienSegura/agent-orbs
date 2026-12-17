@@ -73,14 +73,23 @@ final class Voices {
 
     /** The voice was played from the phone: the answer is heard (in the background). */
     static void heard(Context c, String orbId, String voice) {
+        mark(c, orbId, voice, "heard");
+    }
+
+    /** Its chat was opened on the phone: the answer is read, which counts as heard. */
+    static void read(Context c, String orbId, String voice) {
+        mark(c, orbId, voice, "read");
+    }
+
+    private static void mark(Context c, String orbId, String voice, String how) {
         new Thread(() -> {
             try {
                 byte[] body = new JSONObject().put("voice", voice).toString().getBytes(StandardCharsets.UTF_8);
-                Api.call(c, "POST", "/api/orbs/" + Api.enc(orbId) + "/heard", body, "application/json", 20_000);
+                Api.call(c, "POST", "/api/orbs/" + Api.enc(orbId) + "/" + how, body, "application/json", 20_000);
             } catch (Exception ignored) {
                 // the computer will show it as new a little longer
             }
-        }, "orb-heard").start();
+        }, "orb-" + how).start();
     }
 
     private static void tidy(File dir) {

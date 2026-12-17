@@ -65,10 +65,15 @@ final class Orb {
     }
 
     String stateLine() {
+        return stateLine(true);
+    }
+
+    /** Without "New answer" in the list, where the unread dot says it. */
+    String stateLine(boolean withNew) {
         String label;
         switch (state) {
             case "new":
-                label = "New answer";
+                label = withNew ? "New answer" : "";
                 break;
             case "working":
                 label = "Working…";

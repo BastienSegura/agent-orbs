@@ -12,8 +12,13 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.StyleSpan;
 import android.view.GestureDetector;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -422,21 +427,33 @@ public class MainActivity extends Activity implements Audio.Listener {
             live(view, orb.id);
             TextView title = cell.findViewById(R.id.title);
             title.setText(orb.title);
-            ((TextView) cell.findViewById(R.id.time)).setText(when(orb.active));
+            boolean news = orb.hasNews();
+            TextView time = cell.findViewById(R.id.time);
+            time.setText(when(orb.active));
+            time.setTextColor(news ? orb.colors[1] : getColor(R.color.faint));
             TextView summary = cell.findViewById(R.id.summary);
-            String preview;
+            CharSequence preview; // like a chat app: "You: …" when you spoke last, else its answer
             if ("working".equals(orb.state) && !orb.lastPrompt.isEmpty()) {
-                preview = "You: " + orb.lastPrompt;
+                SpannableString mine = new SpannableString("You: " + orb.lastPrompt);
+                mine.setSpan(new StyleSpan(Typeface.BOLD), 0, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                preview = mine;
             } else if (!orb.summary.isEmpty()) {
                 preview = orb.summary;
             } else {
                 preview = "No messages yet";
             }
             summary.setText(preview);
-            boolean news = orb.hasNews();
             summary.setTextColor(news ? getColor(R.color.text) : getColor(R.color.soft));
+            View unread = cell.findViewById(R.id.unread); // not read yet: a dot in the orb's colour
+            unread.setVisibility(news ? View.VISIBLE : View.GONE);
+            if (news) {
+                GradientDrawable dot = new GradientDrawable();
+                dot.setShape(GradientDrawable.OVAL);
+                dot.setColor(orb.colors[1]);
+                unread.setBackground(dot);
+            }
             TextView state = cell.findViewById(R.id.state);
-            String line = orb.stateLine();
+            String line = orb.stateLine(false);
             if (Api.autospeak(MainActivity.this, orb.id)) {
                 line = line.isEmpty() ? "Auto speak" : line + " · auto speak";
             }

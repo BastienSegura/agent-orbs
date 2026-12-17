@@ -412,10 +412,11 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                     fh.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')}\n{report}\n")
                 log.warning("phone: the Android app crashed; report in phone-crashes.log")
                 return self._json(200, {"result": "kept"})
-            match = re.fullmatch(r"/api/orbs/([^/]+)/heard", path)
+            match = re.fullmatch(r"/api/orbs/([^/]+)/(heard|read)", path)
             if match:
                 voice = str(json.loads(body or b"{}").get("voice", ""))
-                return self._json(200, {"result": server.call(manager.phone_heard, unquote(match.group(1)), voice)})
+                mark = manager.phone_heard if match.group(2) == "heard" else manager.phone_read
+                return self._json(200, {"result": server.call(mark, unquote(match.group(1)), voice)})
             match = re.fullmatch(r"/api/orbs/([^/]+)/(say|text|photo)", path)
             if not match:
                 return self._json(404, {"error": "not found"})

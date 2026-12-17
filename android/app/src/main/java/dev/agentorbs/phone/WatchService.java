@@ -99,6 +99,17 @@ public class WatchService extends Service {
         }
     }
 
+    /** The orb whose chat is in front (the app or a chat panel): no notification for it. */
+    static volatile String chatOpen;
+
+    /** You're reading this orb's chat: its notification goes. */
+    static void seen(Context c, String orbId) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm != null) {
+            nm.cancel(notificationId(orbId));
+        }
+    }
+
     static int notificationId(String orbId) {
         return 1000 + (orbId.hashCode() & 0x7FFFFFF);
     }
@@ -188,7 +199,9 @@ public class WatchService extends Service {
                         fetchAhead(orb, false); // already new when the link started: its voice comes too, quietly
                     }
                     if (last != null && orb.hasNews() && !orb.state.equals(before)) {
-                        notifyOrb(orb, false);
+                        if (!orb.id.equals(chatOpen)) { // its chat is open: you see it come
+                            notifyOrb(orb, false);
+                        }
                         fetchAhead(orb, true);
                     } else if (!orb.hasNews() && ("new".equals(before) || "waiting".equals(before))) {
                         cancel(orb.id); // heard elsewhere: the notification goes
@@ -234,14 +247,16 @@ public class WatchService extends Service {
                 return;
             }
             Orb now = current.get(orb.id);
-            boolean stillNew = now != null && now.hasNews() && orb.voice.equals(now.voice);
+            boolean same = now != null && orb.voice.equals(now.voice);
+            boolean stillNew = same && now.hasNews();
+            boolean reading = orb.id.equals(chatOpen); // read at once in its open chat, yet auto speak still speaks
             if (!announce) {
                 return;
             }
-            if (ready && stillNew) {
+            if (ready && stillNew && !reading) {
                 notifyOrb(now, true); // the same notification, quietly: the voice is ready
             }
-            if (stillNew && Api.autospeak(this, orb.id)) {
+            if ((stillNew || (same && reading)) && Api.autospeak(this, orb.id)) {
                 String token = orb.id + "|" + (ready ? orb.voice : "");
                 if (!toSpeak.contains(token)) {
                     toSpeak.offer(token);
