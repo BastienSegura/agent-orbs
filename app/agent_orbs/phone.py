@@ -55,6 +55,7 @@ log = logging.getLogger("orbs.phone")
 WEB = Path(__file__).with_name("phone_web")
 TOKENS = paths.ROOT / "phone.json"
 APK = paths.ROOT / "orbs.apk"  # the Android app, when one was built (android/)
+APK_VERSION = paths.ROOT / "orbs-version.json"  # {"version": 3, "name": "0.3"}, beside it (android/publish.py)
 WAIT_S = 25.0  # a waiting request for the orb list answers at the latest after this
 CODE_S = 300  # a pairing code lasts five minutes
 CODE_TRIES = 5
@@ -155,6 +156,18 @@ def transcribe_long(read: Callable[[np.ndarray], str], audio: np.ndarray) -> str
         texts.append(read(window[:cut]))
         start += cut
     return normalize(" ".join(t for t in texts if t))
+
+
+def app_version() -> dict | None:
+    """The Android app on offer: its version number and name, for the app's
+    own "a new version is ready" banner."""
+    if not APK.exists():
+        return None
+    try:
+        data = json.loads(APK_VERSION.read_text(encoding="utf-8"))
+        return {"version": int(data["version"]), "name": str(data.get("name", ""))}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"version": 0, "name": ""}
 
 
 def tailscale_cli() -> str:
@@ -271,7 +284,7 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 orbs = server.call(manager.phone_orbs)
                 sig = hashlib.sha1(json.dumps(orbs, sort_keys=True).encode()).hexdigest()[:16]
                 if not waited or sig != waited or time.monotonic() >= until:
-                    return {"orbs": orbs, "sig": sig, "apk": APK.exists()}
+                    return {"orbs": orbs, "sig": sig, "apk": APK.exists(), "app": app_version()}
                 time.sleep(1.0)
 
         # checks ------------------------------------------------------------

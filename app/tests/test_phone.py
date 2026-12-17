@@ -208,3 +208,7 @@ def test_waiting_for_a_change_and_the_android_app(server, manager, monkeypatch, 
     apk.write_bytes(b"PK fake apk")
     status, body, kind = ask(server, "GET", "/orbs.apk")
     assert status == 200 and body == b"PK fake apk" and kind == "application/vnd.android.package-archive"
+    version = tmp_path / "orbs-version.json"
+    monkeypatch.setattr(phone, "APK_VERSION", version)
+    version.write_text(json.dumps({"version": 3, "name": "0.3"}), encoding="utf-8")
+    assert json.loads(ask(server, "GET", "/api/orbs", token=token)[1])["app"] == {"version": 3, "name": "0.3"}

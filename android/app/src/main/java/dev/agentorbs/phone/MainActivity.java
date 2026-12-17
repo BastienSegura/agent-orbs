@@ -49,6 +49,7 @@ public class MainActivity extends Activity implements Audio.Listener {
     private TextView status;
     private View card;
     private TextView cardTitle, cardStatus, cardText, cardCancel;
+    private TextView update;
     private boolean resumed;
     private int chain; // one polling loop at a time
     private String shownSig = "";
@@ -70,6 +71,8 @@ public class MainActivity extends Activity implements Audio.Listener {
         cardCancel = findViewById(R.id.card_cancel);
         cardCancel.setOnClickListener(v -> audio.stopRecord(false));
         findViewById(R.id.settings).setOnClickListener(v -> settings());
+        update = findViewById(R.id.update);
+        update.setOnClickListener(v -> Updater.update(this));
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
@@ -134,8 +137,11 @@ public class MainActivity extends Activity implements Audio.Listener {
                     sig = reply.getJSONArray("orbs").toString(); // an older orb app: compare the list itself
                 }
                 String seen = sig;
+                String newer = Updater.newer(this, reply);
                 ui.post(() -> {
                     status.setText("connected");
+                    update.setVisibility(newer == null ? View.GONE : View.VISIBLE);
+                    update.setText("Version " + newer + " of Orbs is ready · tap to update");
                     if (!seen.equals(shownSig)) { // redrawn only when something changed
                         shownSig = seen;
                         adapter.set(orbs);
@@ -282,6 +288,7 @@ public class MainActivity extends Activity implements Audio.Listener {
                 .setTitle("The computer's address")
                 .setMessage("Its Tailscale address, like https://laptop.tail1234.ts.net")
                 .setView(address)
+                .setNegativeButton("Update the app", (d, w) -> Updater.update(this))
                 .setPositiveButton("Save", (d, w) -> {
                     Api.setBase(this, address.getText().toString());
                     shownSig = "";

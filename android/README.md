@@ -9,7 +9,8 @@ It talks only to your computer's orb app, at its Tailscale address, so Tailscale
 - **All your orbs at once,** used like on the computer: **tap** an orb to hear its answer (tap again to stop), **hold** it to talk (it turns coral and the phone buzzes; let go and keep talking, then **tap** it to send, or Cancel), **double tap** it to open its screen. A white card at the bottom says what is happening (preparing the voice, speaking, listening with a timer, sent, kept as a note), like the orb's card on the computer. The orbs breathe, send out ripples while an answer waits, turn an arc while they work, glow while they speak.
 - **An orb's screen** (double tap, or a notification): its whole answer, **Listen**, the microphone, typing, and a photo.
 - **Notifications:** a background link to the computer (Android shows it as a quiet "Orbs" notification) waits for changes; the computer answers as soon as an orb has a new answer or a question, and the app shows a notification with the orb's colour and its words. Tapping it opens that orb; hearing the answer anywhere (computer or phone) removes it.
-- **Settings** (the gear): the computer's address, and **Notifications in the background**, which asks Android not to put the app to sleep, so notifications keep coming when the phone is idle.
+- **Settings** (the gear): the computer's address, **Update the app**, and **Notifications in the background**, which asks Android not to put the app to sleep, so notifications keep coming when the phone is idle.
+- **Updates from inside the app:** when the computer serves a newer version, a banner says "Version 0.4 of Orbs is ready · tap to update". A tap downloads it from the computer and opens Android's installer, which asks once to confirm. The first time, Android asks to allow Orbs to install apps.
 
 ## Install
 
@@ -24,4 +25,14 @@ cd android
 gradlew assembleDebug
 ```
 
-The app is `app/build/outputs/apk/debug/app-debug.apk`. Copy it to the orb data folder as `orbs.apk` to serve it to the phone. Later builds install over the first one as long as they're signed with the same debug key (the one in `~/.android`).
+The app is `app/build/outputs/apk/debug/app-debug.apk`. Later builds install over the first one as long as they're signed with the same debug key (the one in `~/.android`).
+
+## Publish a new version
+
+Raise `versionCode` (and `versionName`) in `app/build.gradle`, then:
+
+```
+python android/publish.py
+```
+
+It builds the app, copies it to the orb data folder as `orbs.apk` and writes `orbs-version.json` beside it; the phones then show the update banner.

@@ -1,0 +1,88 @@
+package dev.agentorbs.phone;
+
+import android.app.Activity;
+import android.app.PendingIntent;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+
+import java.io.OutputStream;
+
+/**
+ * Updating the app from the computer: the orb app says which version it
+ * serves (GET /api/orbs, "app"); "Update" downloads it from /orbs.apk and
+ * hands it to Android's installer, which asks once to confirm.
+ */
+final class Updater {
+    private Updater() {
+    }
+
+    static long installed(Activity a) {
+        try {
+            PackageInfo info = a.getPackageManager().getPackageInfo(a.getPackageName(), 0);
+            return info.getLongVersionCode();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** The newer version's name ("0.3"), or null when this one is the latest. */
+    static String newer(Activity a, JSONObject reply) {
+        JSONObject app = reply.optJSONObject("app");
+        if (app == null || app.optLong("version") <= installed(a)) {
+            return null;
+        }
+        String name = app.optString("name");
+        return name.isEmpty() ? "a new version" : name;
+    }
+
+    static void update(Activity a) {
+        if (!a.getPackageManager().canRequestPackageInstalls()) { // once: allow Orbs to install its updates
+            Toast.makeText(a, "Allow Orbs to install updates, then tap Update again", Toast.LENGTH_LONG).show();
+            a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + a.getPackageName())));
+            return;
+        }
+        Toast.makeText(a, "Downloading the new version…", Toast.LENGTH_SHORT).show();
+        Handler ui = new Handler(Looper.getMainLooper());
+        new Thread(() -> {
+            String problem = null;
+            try {
+                Api.Reply reply = Api.call(a, "GET", "/orbs.apk", null, null, 120_000);
+                if (reply.status != 200) {
+                    throw new IllegalStateException("HTTP " + reply.status);
+                }
+                PackageInstaller installer = a.getPackageManager().getPackageInstaller();
+                PackageInstaller.SessionParams params =
+                        new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                params.setAppPackageName(a.getPackageName());
+                int id = installer.createSession(params);
+                try (PackageInstaller.Session session = installer.openSession(id)) {
+                    try (OutputStream out = session.openWrite("orbs.apk", 0, reply.body.length)) {
+                        out.write(reply.body);
+                        session.fsync(out);
+                    }
+                    Intent done = new Intent(a, UpdateReceiver.class);
+                    PendingIntent result = PendingIntent.getBroadcast(a, id, done,
+                            PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                    session.commit(result.getIntentSender());
+                }
+            } catch (Exception e) {
+                problem = e.getMessage();
+            }
+            if (problem != null) {
+                ui.post(() -> { // the installer can't: the browser downloads it instead
+                    Toast.makeText(a, "Opening the download in the browser", Toast.LENGTH_LONG).show();
+                    a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Api.base(a) + "/orbs.apk")));
+                });
+            }
+        }, "orb-update").start();
+    }
+}
