@@ -11,8 +11,10 @@ It talks only to your computer's orb app, at its Tailscale address, so Tailscale
 - **Auto speak**, per orb (the switch on its screen): a new answer from that orb plays by itself on the phone, even with the app closed, one at a time, lowering any music meanwhile. It's the phone's own setting, apart from the computer's auto speak.
 - **Floating orbs:** the orbs whose **Float** switch is on (in their chat) float over every app, like chat heads: **tap** one to open its chat over the app you're in (the floating orbs line up at the top; tap it again or outside to fold it; **⤢** opens that chat in the full app), **hold** it to talk at once (coral; let go and keep talking, tap to send), drag to move (it settles on the nearest edge), drag onto the cross at the bottom to put it away. They step aside while the Orbs app itself is open. Android asks once to let Orbs display over other apps. Quiet orbs barely redraw, to spare the battery.
 - **Notifications:** a background link to the computer (Android shows it as a quiet "Orbs" notification) waits for changes; the computer answers as soon as an orb has a new answer or a question, and the app shows a notification with the orb's colour and its words. Tapping it opens that orb; hearing the answer anywhere (computer or phone) removes it.
-- **Settings** (the gear): the computer's address, **Update the app**, and **Notifications in the background**, which asks Android not to put the app to sleep, so notifications keep coming when the phone is idle.
+- **Settings** (the gear): the version installed, the computer's address, **Update the app**, and **Notifications in the background**, which asks Android not to put the app to sleep, so notifications keep coming when the phone is idle.
 - **Updates from inside the app:** when the computer serves a newer version, a banner says "Version 0.4 of Orbs is ready · tap to update". A tap downloads it from the computer and opens Android's installer, which asks once to confirm. The first time, Android asks to allow Orbs to install apps.
+
+- **Crash reports:** if the app ever crashes, the error is kept on the phone and sent to the orb app at its next start; it lands in the data folder's `logs/phone-crashes.log`, so it can be fixed.
 
 ## Install
 

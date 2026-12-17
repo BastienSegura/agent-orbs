@@ -249,3 +249,12 @@ def test_notices_added_to_a_prompt_are_not_shown(manager):
     text = "<system-reminder>\nThe session finished a turn.\n</system-reminder>\nAnd the bank?\n<task-notification>x</task-notification>"
     assert manager.clean_prompt(text) == "And the bank?"
     assert manager.clean_prompt("<system-reminder>only this</system-reminder>") == ""
+
+
+def test_a_crash_report_from_the_phone_is_kept_in_the_logs(server):
+    token = paired(server)
+    report = "Orbs 0.8 (8) on SM-G780G, Android 13\njava.lang.IllegalStateException: boom".encode()
+    status, body, _ = ask(server, "POST", "/api/crash", report, token=token, kind="text/plain")
+    assert status == 200 and json.loads(body)["result"] == "kept"
+    assert "IllegalStateException: boom" in (paths.LOGS / "phone-crashes.log").read_text(encoding="utf-8")
+    assert ask(server, "POST", "/api/crash", report, kind="text/plain")[0] == 401  # only from a known phone

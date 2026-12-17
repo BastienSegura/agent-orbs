@@ -404,6 +404,12 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 return self._json(200, {"token": token})
             if not self._authorized():
                 return self._json(401, {"error": "pair this phone first"})
+            if path == "/api/crash":  # the Android app's last crash, sent at its next start
+                report = body.decode("utf-8", "replace")[:20000]
+                with open(paths.LOGS / "phone-crashes.log", "a", encoding="utf-8") as fh:
+                    fh.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')}\n{report}\n")
+                log.warning("phone: the Android app crashed; report in phone-crashes.log")
+                return self._json(200, {"result": "kept"})
             match = re.fullmatch(r"/api/orbs/([^/]+)/(say|text|photo)", path)
             if not match:
                 return self._json(404, {"error": "not found"})

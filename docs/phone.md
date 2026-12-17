@@ -48,3 +48,4 @@ A small native app does the same, plus a **notification when an orb has a new an
 | `POST /api/orbs/<id>/say` | Speech; answers `{"result": "sent" | "note" | …, "text"}`. |
 | `POST /api/orbs/<id>/text` | `{"text"}`, the same way. |
 | `POST /api/orbs/<id>/photo` | An image, kept for the next prompt. |
+| `POST /api/crash` | The Android app's last crash (its version, the phone, the error), sent at its next start; kept in the data folder's `logs/phone-crashes.log`. |

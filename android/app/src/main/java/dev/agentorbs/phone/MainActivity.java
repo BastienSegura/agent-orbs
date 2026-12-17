@@ -323,8 +323,9 @@ public class MainActivity extends Activity implements Audio.Listener {
         address.setText(base.isEmpty() ? "https://" : base);
         address.setSelection(address.getText().length());
         AlertDialog.Builder dialog = new AlertDialog.Builder(this)
-                .setTitle("The computer's address")
-                .setMessage("Its Tailscale address, like https://laptop.tail1234.ts.net")
+                .setTitle("Settings")
+                .setMessage("Orbs " + ((OrbsApp) getApplication()).version()
+                        + "\n\nThe computer's address (its Tailscale address, like https://laptop.tail1234.ts.net):")
                 .setView(address)
                 .setNegativeButton("Update the app", (d, w) -> Updater.update(this))
                 .setPositiveButton("Save", (d, w) -> {
