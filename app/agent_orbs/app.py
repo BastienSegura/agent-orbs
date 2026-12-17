@@ -274,7 +274,8 @@ class Manager(QObject):
         self._refresh(session.id)
 
     HISTORY_KEEP = 40
-    _NOTICES = re.compile(r"<(system-reminder|task-notification)>.*?</\1>", re.DOTALL)
+    # a notice cut short (prompts are kept truncated) runs to the end
+    _NOTICES = re.compile(r"<(system-reminder|task-notification)>(?:.*?</\1>|.*)", re.DOTALL)
 
     @classmethod
     def clean_prompt(cls, text: str) -> str:
@@ -1140,7 +1141,8 @@ class Manager(QObject):
 
     def phone_history(self, sid: str) -> list[dict]:
         path = paths.HISTORY / f"{sid}.json"
-        return list((read_json(path) or {}).get("items", [])) if path.exists() else []
+        items = list((read_json(path) or {}).get("items", [])) if path.exists() else []
+        return [{**e, "prompt": self.clean_prompt(str(e.get("prompt") or ""))} for e in items]
 
     def phone_audio(self, sid: str, entry: str = "", mark: bool = True) -> tuple[str, bytes | None]:
         """The answer's voice: ready (WAV), pending (being made), or none.

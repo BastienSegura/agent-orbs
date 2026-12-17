@@ -29,9 +29,9 @@ import java.util.Set;
 
 /**
  * Floating orbs over every app, for the orbs whose Float switch is on, like
- * chat heads. They sit as one stack on the screen's edge: the orb with the
- * latest news on top, the others tucked behind it, and a badge counting the
- * orbs that have a new answer or a question. Tap the stack to open the top
+ * chat heads. They show as one bubble on the screen's edge: the orb with the
+ * latest news (the others hidden behind it), and a badge counting the orbs
+ * that have a new answer or a question. Tap the stack to open the top
  * orb's chat over the app you're in (the orbs line up at the top: tap one to
  * switch chat, the same one to fold it); hold it to talk to the top orb at
  * once (coral; let go and keep talking, tap to send); drag it to move it (it
@@ -39,8 +39,6 @@ import java.util.Set;
  * all away. Run by the background service, on the main thread.
  */
 final class Floats implements Audio.Listener {
-    private static final int SHOWN_BEHIND = 2; // orbs peeking out behind the top one
-
     private final Context context;
     private final WindowManager wm;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -131,7 +129,6 @@ final class Floats implements Audio.Listener {
     private void layout(boolean animate) {
         List<Bubble> all = order();
         DisplayMetrics m = context.getResources().getDisplayMetrics();
-        boolean onRight = stackX + size / 2 > m.widthPixels / 2;
         for (int i = 0; i < all.size(); i++) {
             Bubble b = all.get(i);
             int x;
@@ -139,15 +136,12 @@ final class Floats implements Audio.Listener {
             if (expanded != null) { // lined up at the top, every one tappable
                 x = m.widthPixels - size - i * (size + dp(2));
                 y = dp(28);
-                b.setScale(1f);
-                b.view.setAlpha(b.orb.id.equals(expanded) ? 1f : 0.75f);
+                b.fade(b.orb.id.equals(expanded) ? 1f : 0.75f, animate);
                 b.touchable(true);
-            } else { // the stack: the top one in front, a little of the next ones peeking out
-                int behind = Math.min(i, SHOWN_BEHIND);
-                x = stackX + (onRight ? -1 : 1) * behind * dp(16);
-                y = stackY - behind * dp(4);
-                b.setScale(1f - behind * 0.1f);
-                b.view.setAlpha(i > SHOWN_BEHIND ? 0f : 1f);
+            } else { // one bubble: the top orb alone, the others hidden right behind it
+                x = stackX;
+                y = stackY;
+                b.fade(i == 0 ? 1f : 0f, animate);
                 b.touchable(i == 0);
             }
             b.view.setVisibility(hidden ? View.GONE : View.VISIBLE);
@@ -440,9 +434,13 @@ final class Floats implements Audio.Listener {
             }
         }
 
-        void setScale(float scale) {
-            view.setScaleX(scale);
-            view.setScaleY(scale);
+        void fade(float alpha, boolean animate) {
+            view.animate().cancel();
+            if (animate) {
+                view.animate().alpha(alpha).setDuration(200).start();
+            } else {
+                view.setAlpha(alpha);
+            }
         }
 
         void touchable(boolean yes) {

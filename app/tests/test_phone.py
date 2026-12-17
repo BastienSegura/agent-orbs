@@ -249,6 +249,9 @@ def test_notices_added_to_a_prompt_are_not_shown(manager):
     text = "<system-reminder>\nThe session finished a turn.\n</system-reminder>\nAnd the bank?\n<task-notification>x</task-notification>"
     assert manager.clean_prompt(text) == "And the bank?"
     assert manager.clean_prompt("<system-reminder>only this</system-reminder>") == ""
+    # a prompt kept truncated loses its closing tag: the notice still goes
+    assert manager.clean_prompt("<system-reminder>\nLinked sessions now (status, no") == ""
+    assert manager.clean_prompt("Ship it.\n<system-reminder>\nLinked sess") == "Ship it."
 
 
 def test_a_crash_report_from_the_phone_is_kept_in_the_logs(server):
