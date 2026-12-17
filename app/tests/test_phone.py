@@ -258,3 +258,41 @@ def test_a_crash_report_from_the_phone_is_kept_in_the_logs(server):
     assert status == 200 and json.loads(body)["result"] == "kept"
     assert "IllegalStateException: boom" in (paths.LOGS / "phone-crashes.log").read_text(encoding="utf-8")
     assert ask(server, "POST", "/api/crash", report, kind="text/plain")[0] == 401  # only from a known phone
+
+
+def test_the_phone_fetches_a_voice_ahead_then_says_it_was_heard(server, manager):
+    write_session("v1", working=False, notes=True, replyId="t1", spoken={"turnId": "t1", "text": "Ready, sir."})
+    manager._poll()
+    flush()
+    token = paired(server)
+    orb = next(o for o in json.loads(ask(server, "GET", "/api/orbs", token=token)[1])["orbs"] if o["id"] == "v1")
+    item = manager.item_for(manager.folder.sessions["v1"])
+    assert orb["voice"] == manager.voice_id(item.render_key)
+    manager.audio.setdefault("v1", {})[item.render_key] = np.zeros(2400, dtype=np.float32)
+    status, body, _ = ask(server, "GET", "/api/orbs/v1/audio?prefetch=1", token=token)
+    assert status == 200 and body[:4] == b"RIFF"
+    assert manager.state.get("v1").get("heard") != "t1"  # fetched ahead: not heard yet
+    assert json.loads(ask(server, "POST", "/api/orbs/v1/heard", json.dumps({"voice": "old"}).encode(),
+                          token=token)[1])["result"] == "stale"
+    assert json.loads(ask(server, "POST", "/api/orbs/v1/heard", json.dumps({"voice": orb["voice"]}).encode(),
+                          token=token)[1])["result"] == "heard"
+    assert manager.state.get("v1")["heard"] == "t1"
+
+
+def test_made_voices_are_kept_on_disk_across_restarts(manager):
+    write_session("k1", working=False, replyId="t1", spoken={"turnId": "t1", "text": "Kept, sir."})
+    manager._poll()
+    flush()
+    item = manager.item_for(manager.folder.sessions["k1"])
+    voice = (np.sin(np.linspace(0, 100, 4800)) * 0.5).astype(np.float32)
+    manager.in_flight.pop("k1", None)
+    manager._on_speech("k1", item.render_key, voice, "Ming")
+    assert manager._voice_file(item.render_key).exists()
+    manager.audio.clear()  # as after a restart
+    manager.in_flight.clear()
+    rendered = []
+    manager.speaker.render = lambda *a: rendered.append(a)
+    manager._ensure_audio("k1", item)
+    flush()
+    assert not rendered and item.render_key in manager.audio["k1"]  # loaded, not made again
+    assert np.allclose(manager.audio["k1"][item.render_key], voice, atol=1e-3)

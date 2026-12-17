@@ -21,6 +21,8 @@ Inside it:
 - attachments/<id>/    images dropped or pasted without a file of their own
 - history/<id>.json    the orb's recent exchanges (prompt, spoken answer, reply),
                        written by the app, for the phone's conversation view
+- voice-cache/         the voices already made, kept ten days: a restart
+                       doesn't make them again
 - app-state.json       written by the app: colour, size, place, heard reply
 - config.json          voice profile, shared by the app and the bridges
 - app-alive            the app's heartbeat (epoch ms), read by the bridges
@@ -61,6 +63,7 @@ INBOX = ROOT / "inbox"
 NOTES = ROOT / "notes"
 ATTACHMENTS = ROOT / "attachments"
 HISTORY = ROOT / "history"
+VOICE_CACHE = ROOT / "voice-cache"
 MODELS = ROOT / "models"
 LOGS = ROOT / "logs"
 APP_STATE = ROOT / "app-state.json"

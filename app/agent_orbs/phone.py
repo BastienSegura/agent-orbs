@@ -376,7 +376,9 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 return self._json(200, {"items": server.call(manager.phone_history, unquote(match.group(1)))})
             match = re.fullmatch(r"/api/orbs/([^/]+)/(?:history/([^/]+)/)?audio", path)
             if match:
-                state, wav = server.call(manager.phone_audio, unquote(match.group(1)), unquote(match.group(2) or ""))
+                ahead = "prefetch=1" in (self.path.split("?", 1)[1] if "?" in self.path else "")
+                state, wav = server.call(manager.phone_audio, unquote(match.group(1)), unquote(match.group(2) or ""),
+                                         not ahead)
                 if state == "ready":
                     return self._send(200, wav, "audio/wav")
                 return self._json(202 if state == "pending" else 404, {"state": state})
@@ -410,6 +412,10 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                     fh.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')}\n{report}\n")
                 log.warning("phone: the Android app crashed; report in phone-crashes.log")
                 return self._json(200, {"result": "kept"})
+            match = re.fullmatch(r"/api/orbs/([^/]+)/heard", path)
+            if match:
+                voice = str(json.loads(body or b"{}").get("voice", ""))
+                return self._json(200, {"result": server.call(manager.phone_heard, unquote(match.group(1)), voice)})
             match = re.fullmatch(r"/api/orbs/([^/]+)/(say|text|photo)", path)
             if not match:
                 return self._json(404, {"error": "not found"})

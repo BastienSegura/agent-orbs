@@ -629,7 +629,9 @@ public class OrbActivity extends Activity implements Audio.Listener {
         }
         bubble.setBackground(bg);
         TextView play = new TextView(this);
-        String key = playKey(entry);
+        boolean latest = entry == null || entry.equals(latestEntry());
+        boolean viaOrb = latest && orb != null && !orb.voice.isEmpty(); // played as the orb's answer
+        String key = viaOrb ? id : playKey(entry);
         play.setText(key.equals(audio.playing()) ? "■" : "▶");
         play.setTag(key);
         play.setTextSize(18);
@@ -638,7 +640,11 @@ public class OrbActivity extends Activity implements Audio.Listener {
         play.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(44)));
         play.setOnClickListener(v -> {
             stopClip();
-            audio.play(id, entry);
+            if (viaOrb) {
+                audio.play(orb); // its voice may be on the phone already: at once
+            } else {
+                audio.play(id, entry);
+            }
         });
         playButtons.add(play);
         TextView words = bubbleText(spoken, getColor(R.color.text));
@@ -671,6 +677,11 @@ public class OrbActivity extends Activity implements Audio.Listener {
             box.addView(row);
         }
         return box;
+    }
+
+    private String latestEntry() {
+        JSONObject last = history.length() == 0 ? null : history.optJSONObject(history.length() - 1);
+        return last == null ? null : last.optString("id");
     }
 
     private String playKey(String entry) {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import logging.handlers
+import hashlib
 import math
 import os
 import random
@@ -129,6 +130,7 @@ class Manager(QObject):
         self.pad_menu = PadMenu(self)
         self.reply_box = ReplyBox(self)
         self._clean_attachments()
+        self._clean_voices()
         self.phone: PhoneServer | None = None
         phone = self.config.data.get("phone") or {}
         if phone.get("enabled"):
@@ -510,11 +512,47 @@ class Manager(QObject):
         orb.mode = mode
 
     # ---------------------------------------------------------------- speech
+    @staticmethod
+    def voice_id(render_key: str) -> str:
+        """A short, stable name for one made voice (an answer, in one voice profile)."""
+        return hashlib.sha1(render_key.encode()).hexdigest()[:20]
+
+    def _voice_file(self, render_key: str) -> Path:
+        return paths.VOICE_CACHE / f"{self.voice_id(render_key)}.npy"
+
     def _ensure_audio(self, sid: str, item: Item) -> None:
         if item.render_key in self.audio.get(sid, {}) or self.in_flight.get(sid) == item.render_key:
             return
+        kept = self._voice_file(item.render_key)
+        if kept.exists():  # made before the app restarted: no need to make it again
+            try:
+                samples = np.load(kept).astype(np.float32) / 32767.0
+            except (OSError, ValueError):
+                kept.unlink(missing_ok=True)
+            else:
+                self.in_flight[sid] = item.render_key
+                QTimer.singleShot(0, lambda: self._on_speech(sid, item.render_key, samples, "kept on disk"))
+                return
         self.in_flight[sid] = item.render_key
         self.speaker.render(sid, item.render_key, item.text, self.config.profile)
+
+    def _keep_voice(self, render_key: str, samples) -> None:
+        try:
+            paths.VOICE_CACHE.mkdir(parents=True, exist_ok=True)
+            pcm = (np.clip(np.asarray(samples, dtype=np.float32), -1, 1) * 32767).astype(np.int16)
+            np.save(self._voice_file(render_key), pcm)
+        except OSError:
+            log.warning("voice not kept on disk")
+
+    @staticmethod
+    def _clean_voices() -> None:
+        cutoff = time.time() - 10 * 86400
+        for path in paths.VOICE_CACHE.glob("*.npy"):
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink()
+            except OSError:
+                pass
 
     def _on_speech(self, sid: str, render_key: str, samples, engine: str) -> None:
         if self.in_flight.get(sid) == render_key:
@@ -532,6 +570,8 @@ class Manager(QObject):
             return
         cache = self.audio.setdefault(sid, {})
         cache[render_key] = samples
+        if engine != "kept on disk":
+            self._keep_voice(render_key, samples)
         while len(cache) > 3:
             cache.pop(next(iter(cache)))
         log.info("audio ready for %s: %.1f s (%s)", sid, len(samples) / 24000, engine)
@@ -1094,6 +1134,7 @@ class Manager(QObject):
                 "staged": self.note_count(sid),
                 "notes": self._takes_note(session),
                 "active": int(float(self.state.get(sid).get("active", 0))),  # epoch s: the list's time
+                "voice": self.voice_id(item.render_key) if item else "",  # the phone keeps it under this name
             })
         return out
 
@@ -1101,9 +1142,10 @@ class Manager(QObject):
         path = paths.HISTORY / f"{sid}.json"
         return list((read_json(path) or {}).get("items", [])) if path.exists() else []
 
-    def phone_audio(self, sid: str, entry: str = "") -> tuple[str, bytes | None]:
+    def phone_audio(self, sid: str, entry: str = "", mark: bool = True) -> tuple[str, bytes | None]:
         """The answer's voice: ready (WAV), pending (being made), or none.
-        With an entry id, an older answer from the history."""
+        With an entry id, an older answer from the history. mark=False: the
+        phone fetches it ahead, it isn't heard yet."""
         session = self.folder.sessions.get(sid)
         if session is None or sid not in self.orbs:
             return "none", None
@@ -1122,13 +1164,26 @@ class Manager(QObject):
                 return "none", None
             self._ensure_audio(sid, item)
             return "pending", None
-        if item.key != "replay":  # heard on the phone counts as heard
-            now = time.time()
-            self.state.set(sid, heard=item.key, lastSpoken=item.text, seen=now, listened=now)
-            self.state.save()
-            self._refresh(sid)
-        log.info("phone: played %s", sid)
+        if item.key != "replay" and mark:  # heard on the phone counts as heard
+            self._heard_on_phone(sid, item)
+        log.info("phone: %s %s", "played" if mark else "fetched ahead", sid)
         return "ready", wav_bytes(samples, SPEECH_RATE)
+
+    def _heard_on_phone(self, sid: str, item: Item) -> None:
+        now = time.time()
+        self.state.set(sid, heard=item.key, lastSpoken=item.text, seen=now, listened=now)
+        self.state.save()
+        self._refresh(sid)
+
+    def phone_heard(self, sid: str, voice: str) -> str:
+        """The phone played a voice it fetched ahead: that answer is heard."""
+        session = self.folder.sessions.get(sid)
+        item = self.item_for(session) if session else None
+        if item is None or self.voice_id(item.render_key) != voice:
+            return "stale"
+        self._heard_on_phone(sid, item)
+        log.info("phone: played %s (fetched ahead)", sid)
+        return "heard"
 
     def phone_deliver(self, sid: str, text: str, seconds: float) -> str:
         """Like dictation: sent at once, or a note while the session works."""

@@ -51,7 +51,9 @@ public class WatchService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private Floats floats; // the orbs floating over other apps
     private Thread speaker;
-    private final LinkedBlockingQueue<String> toSpeak = new LinkedBlockingQueue<>();
+    private final LinkedBlockingQueue<String> toSpeak = new LinkedBlockingQueue<>(); // "orb id|voice"
+    private final java.util.concurrent.ExecutorService fetcher = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private volatile Map<String, Orb> current = new HashMap<>();
 
     static void start(Context c) {
         if (Api.base(c).isEmpty()) {
@@ -182,16 +184,22 @@ public class WatchService extends Service {
                 for (Orb orb : orbs) {
                     now.put(orb.id, orb.state);
                     String before = last == null ? null : last.get(orb.id);
+                    if (last == null && orb.hasNews()) {
+                        fetchAhead(orb, false); // already new when the link started: its voice comes too, quietly
+                    }
                     if (last != null && orb.hasNews() && !orb.state.equals(before)) {
-                        notifyOrb(orb);
-                        if (Api.autospeak(this, orb.id) && !toSpeak.contains(orb.id)) {
-                            toSpeak.offer(orb.id);
-                        }
+                        notifyOrb(orb, false);
+                        fetchAhead(orb, true);
                     } else if (!orb.hasNews() && ("new".equals(before) || "waiting".equals(before))) {
                         cancel(orb.id); // heard elsewhere: the notification goes
                     }
                 }
                 last = now;
+                Map<String, Orb> byId = new HashMap<>();
+                for (Orb orb : orbs) {
+                    byId.put(orb.id, orb);
+                }
+                current = byId;
                 List<Orb> latest = orbs;
                 main.post(() -> floats.update(latest));
                 update(orbs.isEmpty() ? "No orbs right now" : "Listening for " + orbs.size()
@@ -213,6 +221,35 @@ public class WatchService extends Service {
         }
     }
 
+    /** The new answer's voice comes to the phone at once (not heard yet): a tap then plays at once. */
+    private void fetchAhead(Orb orb, boolean announce) {
+        if (orb.voice.isEmpty()) {
+            return;
+        }
+        fetcher.execute(() -> {
+            boolean ready;
+            try {
+                ready = Voices.fetch(this, orb.id, orb.voice);
+            } catch (InterruptedException stop) {
+                return;
+            }
+            Orb now = current.get(orb.id);
+            boolean stillNew = now != null && now.hasNews() && orb.voice.equals(now.voice);
+            if (!announce) {
+                return;
+            }
+            if (ready && stillNew) {
+                notifyOrb(now, true); // the same notification, quietly: the voice is ready
+            }
+            if (stillNew && Api.autospeak(this, orb.id)) {
+                String token = orb.id + "|" + (ready ? orb.voice : "");
+                if (!toSpeak.contains(token)) {
+                    toSpeak.offer(token);
+                }
+            }
+        });
+    }
+
     // auto speak -------------------------------------------------------------------
     private void speakLoop() {
         while (running) {
@@ -226,8 +263,16 @@ public class WatchService extends Service {
         }
     }
 
-    /** Fetches the answer's voice from the computer (it may still be making it) and plays it. */
-    private void speak(String id) throws Exception {
+    /** Plays an answer's voice: the copy fetched ahead, or straight from the computer. */
+    private void speak(String token) throws Exception {
+        String id = token.split("\\|", 2)[0];
+        String voice = token.contains("|") ? token.split("\\|", 2)[1] : "";
+        File kept = voice.isEmpty() ? null : Voices.file(this, id, voice);
+        if (kept != null && kept.exists()) {
+            play(kept);
+            Voices.heard(this, id, voice);
+            return;
+        }
         File wav = new File(getCacheDir(), "auto.wav");
         for (int i = 0; ; i++) {
             Api.Reply reply = Api.call(this, "GET", "/api/orbs/" + Api.enc(id) + "/audio", null, null, 30_000);
@@ -242,6 +287,10 @@ public class WatchService extends Service {
             }
             Thread.sleep(1000);
         }
+        play(wav);
+    }
+
+    private void play(File wav) throws Exception {
         AudioAttributes attributes = new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ASSISTANT)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -293,7 +342,7 @@ public class WatchService extends Service {
         }
     }
 
-    private void notifyOrb(Orb orb) {
+    private void notifyOrb(Orb orb, boolean voiceReady) {
         Intent open = new Intent(this, OrbActivity.class).putExtra(OrbActivity.EXTRA_ID, orb.id);
         PendingIntent tap = PendingIntent.getActivity(this, notificationId(orb.id), open,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
@@ -306,6 +355,8 @@ public class WatchService extends Service {
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setAutoCancel(true)
+                .setOnlyAlertOnce(true) // "voice ready" updates it without a second buzz
+                .setSubText(voiceReady ? "Voice ready" : null)
                 .setContentIntent(tap)
                 .build();
         NotificationManager nm = getSystemService(NotificationManager.class);

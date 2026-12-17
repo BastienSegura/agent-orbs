@@ -113,6 +113,20 @@ final class Audio {
         play(id, null);
     }
 
+    /** The orb's latest answer: at once if its voice was fetched ahead, else from the computer. */
+    void play(Orb orb) {
+        File kept = Voices.ready(context, orb);
+        if (kept != null && !orb.id.equals(playingId) && fetchingId == null && !recording) {
+            stopPlay();
+            start(orb.id, kept);
+            if (orb.id.equals(playingId)) {
+                Voices.heard(context, orb.id, orb.voice);
+            }
+            return;
+        }
+        play(orb.id, null);
+    }
+
     /**
      * Plays an answer from the orb's history (entry: its id), or the latest
      * (null). The key the listener gets is the orb's id, with "#entry" for an
