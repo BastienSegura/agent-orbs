@@ -49,7 +49,7 @@
         android:paddingStart="20dp"
         android:paddingEnd="20dp"
         android:paddingBottom="6dp"
-        android:text="Tap to listen · hold to talk · double tap to type"
+        android:text="Tap to open the chat · hold to talk"
         android:textColor="@color/faint"
         android:textSize="12sp" />
 
@@ -71,21 +71,15 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <GridView
+        <ListView
             android:id="@+id/grid"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
-            android:gravity="center"
-            android:horizontalSpacing="4dp"
+            android:divider="@android:color/transparent"
+            android:dividerHeight="2dp"
             android:listSelector="@android:color/transparent"
-            android:numColumns="2"
-            android:paddingStart="8dp"
-            android:paddingTop="8dp"
-            android:paddingEnd="8dp"
-            android:paddingBottom="180dp"
-            android:stretchMode="columnWidth"
-            android:verticalSpacing="10dp" />
+            android:paddingBottom="180dp" />
 
         <TextView
             android:id="@+id/empty"

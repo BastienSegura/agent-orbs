@@ -17,6 +17,7 @@ final class Orb {
     String summary = "";
     String lastPrompt = "";
     int staged;
+    long active; // epoch seconds: when it last did something
     boolean notes; // it works: what is sent waits as a note
     final int[] colors = {0xFF0D7DFF, 0xFF47B8FF, 0xFFBDEDFF, 0xFFFAFCFA}; // deep, mid, light, cloud
 
@@ -32,6 +33,7 @@ final class Orb {
             orb.lastPrompt = o.optString("lastPrompt");
             orb.staged = o.optInt("staged");
             orb.notes = o.optBoolean("notes");
+            orb.active = o.optLong("active");
             JSONArray colors = o.optJSONArray("colors");
             if (colors != null) {
                 for (int k = 0; k < Math.min(4, colors.length()); k++) {

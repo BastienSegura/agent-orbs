@@ -28,6 +28,14 @@
         </activity>
 
         <activity
+            android:name=".PanelActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="dev.agentorbs.phone.panel"
+            android:theme="@style/Orbs.Panel"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".OrbActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />

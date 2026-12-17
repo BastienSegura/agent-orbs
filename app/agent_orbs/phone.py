@@ -143,6 +143,15 @@ def wav_bytes(samples: np.ndarray, rate: int) -> bytes:
     return out.getvalue()
 
 
+def silent(audio: np.ndarray) -> bool:
+    """No voice in it at all: the speech model would sometimes hear a "Yeah."
+    in such a recording, and send it."""
+    if len(audio) == 0:
+        return True
+    rms = float(np.sqrt(np.mean(audio.astype(np.float64) ** 2)))
+    return rms < 0.003 and float(np.max(np.abs(audio))) < 0.05
+
+
 def transcribe_long(read: Callable[[np.ndarray], str], audio: np.ndarray) -> str:
     """One pass when it fits, else pieces of at most a minute cut at pauses."""
     if len(audio) <= ONE_PASS_S * STT_RATE:
@@ -403,7 +412,7 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 if what == "say":  # 16 kHz mono, 16-bit: the phone resamples
                     audio = np.frombuffer(body[: len(body) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
                     started = time.monotonic()
-                    text = transcribe_long(manager.transcriber.text, audio)
+                    text = "" if silent(audio) else transcribe_long(manager.transcriber.text, audio)
                     log.info("phone speech for %s: %.1f s read in %.1f s", sid, len(audio) / STT_RATE,
                              time.monotonic() - started)
                     result = server.call(manager.phone_deliver, sid, text, len(audio) / STT_RATE)

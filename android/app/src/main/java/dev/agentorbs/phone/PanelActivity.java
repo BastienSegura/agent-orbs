@@ -1,0 +1,63 @@
+package dev.agentorbs.phone;
+
+import android.content.Context;
+import android.content.Intent;
+import android.os.Bundle;
+import android.util.DisplayMetrics;
+import android.view.Gravity;
+import android.view.Window;
+import android.view.WindowManager;
+
+import java.lang.ref.WeakReference;
+
+/**
+ * An orb's chat opened from a floating orb, over whatever app was in front,
+ * like a chat head opening its conversation: the lower three quarters of the
+ * screen, the floating orbs lined up above it. Tap outside, or the orb again,
+ * to fold it back.
+ */
+public class PanelActivity extends OrbActivity {
+    private static WeakReference<PanelActivity> open = new WeakReference<>(null);
+
+    /** The orb whose chat is open as a panel, or null. */
+    static String openId() {
+        PanelActivity panel = open.get();
+        return panel != null && !panel.isFinishing() ? panel.id : null;
+    }
+
+    static void close() {
+        PanelActivity panel = open.get();
+        if (panel != null) {
+            panel.finish();
+        }
+    }
+
+    static void show(Context c, String orbId) {
+        close();
+        c.startActivity(new Intent(c, PanelActivity.class)
+                .putExtra(EXTRA_ID, orbId)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        open = new WeakReference<>(this);
+        Window window = getWindow();
+        DisplayMetrics m = getResources().getDisplayMetrics();
+        window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, (int) (m.heightPixels * 0.76));
+        window.setGravity(Gravity.BOTTOM);
+        window.setDimAmount(0.4f);
+        setFinishOnTouchOutside(true);
+        WatchService.panel(this, id);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (open.get() == this) {
+            open.clear();
+            WatchService.panel(this, null);
+        }
+        super.onDestroy();
+    }
+}

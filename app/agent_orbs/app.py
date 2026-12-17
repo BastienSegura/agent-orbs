@@ -282,7 +282,8 @@ class Manager(QObject):
         spoken = session.spoken_text.strip() if session.spoken_id == session.reply_id else ""
         entry = {
             "id": session.reply_id,
-            "prompt": session.last_prompt[:2000],
+            # seen while the next turn runs (the app started meanwhile): its prompt isn't known
+            "prompt": "" if session.working else session.last_prompt[:2000],
             "spoken": spoken or fallback_text(session.reply_text),
             "reply": session.reply_text[:8000],
         }
@@ -293,6 +294,8 @@ class Manager(QObject):
         path = paths.HISTORY / f"{session.id}.json"
         items = (read_json(path) or {}).get("items", []) if path.exists() else []
         if items and items[-1].get("id") == session.reply_id:
+            if not entry["prompt"]:
+                entry["prompt"] = items[-1].get("prompt", "")  # known from before: kept
             if all(items[-1].get(k) == v for k, v in entry.items()):
                 return
             entry["at"] = items[-1].get("at", int(time.time()))
@@ -1080,9 +1083,10 @@ class Manager(QObject):
                 "colors": [c.name() for c in orb.stops],
                 "state": state,
                 "summary": item.text if item else str(self.state.get(sid).get("lastSpoken", "")),
-                "lastPrompt": session.last_prompt[:300],
+                "lastPrompt": session.last_prompt[:2000],
                 "staged": self.note_count(sid),
                 "notes": self._takes_note(session),
+                "active": int(float(self.state.get(sid).get("active", 0))),  # epoch s: the list's time
             })
         return out
 

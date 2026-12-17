@@ -21,7 +21,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
-import android.widget.GridView;
+import android.widget.ListView;
 import android.widget.TextView;
 
 import org.json.JSONObject;
@@ -33,11 +33,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * All the orbs at once, used like the orbs on the computer: tap to hear the
- * answer (tap again to stop), hold to talk (it turns coral; let go and keep
- * talking, then tap it to send), double tap to type or send a photo. A white
- * card at the bottom says what is happening, like the orb's card on the
- * computer.
+ * The orbs, one per line like the conversations of a chat app: each with its
+ * last message and when it was last active. Tap one to open its chat; hold
+ * it to talk at once (it turns coral; let go and keep talking, then tap it
+ * to send), as on the computer. A white card at the bottom says what is
+ * happening during a quick talk.
  */
 public class MainActivity extends Activity implements Audio.Listener {
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -45,7 +45,7 @@ public class MainActivity extends Activity implements Audio.Listener {
     private final Adapter adapter = new Adapter();
     private final Runnable hideCard = () -> this.card.setVisibility(View.GONE);
     private Audio audio;
-    private GridView grid;
+    private ListView grid;
     private TextView status;
     private View card;
     private TextView cardTitle, cardStatus, cardText, cardCancel;
@@ -91,12 +91,14 @@ public class MainActivity extends Activity implements Audio.Listener {
         shownSig = ""; // back from an orb's screen: its auto speak may have changed
         poll(++chain);
         tick();
+        WatchService.appInFront(this, true);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         resumed = false;
+        WatchService.appInFront(this, false);
         if (audio.recording() != null) {
             audio.stopRecord(true); // leaving the app ends the talk: what was said is sent
         }
@@ -210,6 +212,24 @@ public class MainActivity extends Activity implements Audio.Listener {
             sentAt = SystemClock.elapsedRealtime();
             audio.stopRecord(true);
         }
+    }
+
+    /** Today: the time; this week: the day; before: the date. */
+    private static String when(long seconds) {
+        if (seconds <= 0) {
+            return "";
+        }
+        long ms = seconds * 1000;
+        long age = System.currentTimeMillis() - ms;
+        java.text.SimpleDateFormat format;
+        if (android.text.format.DateUtils.isToday(ms)) {
+            format = new java.text.SimpleDateFormat("HH:mm", Locale.ROOT);
+        } else if (age < 6L * 24 * 3600 * 1000) {
+            format = new java.text.SimpleDateFormat("EEE", Locale.ENGLISH);
+        } else {
+            format = new java.text.SimpleDateFormat("d MMM", Locale.ENGLISH);
+        }
+        return format.format(new java.util.Date(ms));
     }
 
     private void open(Orb orb) {
@@ -332,7 +352,7 @@ public class MainActivity extends Activity implements Audio.Listener {
         @Override
         public View getView(int position, View cell, ViewGroup parent) {
             if (cell == null) {
-                cell = getLayoutInflater().inflate(R.layout.cell_orb, parent, false);
+                cell = getLayoutInflater().inflate(R.layout.row_orb, parent, false);
                 View target = cell;
                 GestureDetector gestures = new GestureDetector(MainActivity.this,
                         new GestureDetector.SimpleOnGestureListener() {
@@ -348,25 +368,14 @@ public class MainActivity extends Activity implements Audio.Listener {
                             @Override
                             public boolean onSingleTapUp(MotionEvent e) {
                                 Orb orb = current();
-                                if (orb != null && audio.recording() != null) {
+                                if (orb == null) {
+                                    return true;
+                                }
+                                if (audio.recording() != null) {
                                     tapWhileTalking(orb); // while listening, a tap sends at once
-                                }
-                                return true;
-                            }
-
-                            @Override
-                            public boolean onSingleTapConfirmed(MotionEvent e) {
-                                Orb orb = current();
-                                if (orb != null) {
-                                    tap(orb);
-                                }
-                                return true;
-                            }
-
-                            @Override
-                            public boolean onDoubleTap(MotionEvent e) {
-                                Orb orb = current();
-                                if (orb != null) {
+                                } else if (SystemClock.elapsedRealtime() - sentAt > 800) {
+                                    target.setPressed(true);
+                                    target.postDelayed(() -> target.setPressed(false), 120);
                                     open(orb);
                                 }
                                 return true;
@@ -380,6 +389,7 @@ public class MainActivity extends Activity implements Audio.Listener {
                                 }
                             }
                         });
+                gestures.setOnDoubleTapListener(null); // a tap opens at once
                 cell.setOnTouchListener((v, event) -> gestures.onTouchEvent(event));
             }
             Orb orb = orbs.get(position);
@@ -387,7 +397,21 @@ public class MainActivity extends Activity implements Audio.Listener {
             OrbView view = cell.findViewById(R.id.orb);
             view.setOrb(orb);
             live(view, orb.id);
-            ((TextView) cell.findViewById(R.id.title)).setText(orb.title);
+            TextView title = cell.findViewById(R.id.title);
+            title.setText(orb.title);
+            ((TextView) cell.findViewById(R.id.time)).setText(when(orb.active));
+            TextView summary = cell.findViewById(R.id.summary);
+            String preview;
+            if ("working".equals(orb.state) && !orb.lastPrompt.isEmpty()) {
+                preview = "You: " + orb.lastPrompt;
+            } else if (!orb.summary.isEmpty()) {
+                preview = orb.summary;
+            } else {
+                preview = "No messages yet";
+            }
+            summary.setText(preview);
+            boolean news = orb.hasNews();
+            summary.setTextColor(news ? getColor(R.color.text) : getColor(R.color.soft));
             TextView state = cell.findViewById(R.id.state);
             String line = orb.stateLine();
             if (Api.autospeak(MainActivity.this, orb.id)) {
@@ -397,7 +421,8 @@ public class MainActivity extends Activity implements Audio.Listener {
                 line = line.isEmpty() ? "Floating" : line + " · floating";
             }
             state.setText(line);
-            state.setTextColor("new".equals(orb.state) ? orb.colors[2] : getColor(R.color.soft));
+            state.setVisibility(line.isEmpty() ? View.GONE : View.VISIBLE);
+            state.setTextColor(news ? orb.colors[2] : getColor(R.color.faint));
             return cell;
         }
     }

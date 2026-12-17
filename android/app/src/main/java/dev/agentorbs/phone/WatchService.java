@@ -44,6 +44,8 @@ public class WatchService extends Service {
     private static final int WATCH_ID = 1;
 
     static final String FLOATS = "dev.agentorbs.phone.FLOATS";
+    static final String PANEL = "dev.agentorbs.phone.PANEL";
+    static final String FRONT = "dev.agentorbs.phone.FRONT";
     private volatile boolean running;
     private Thread thread;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -71,6 +73,27 @@ public class WatchService extends Service {
             c.startForegroundService(new Intent(c, WatchService.class).setAction(FLOATS));
         } catch (Exception ignored) {
             // not allowed right now: the next update redraws them
+        }
+    }
+
+    /** A chat panel opened (the orb's id) or closed (null): the floating orbs line up, or go back. */
+    static void panel(Context c, String orbId) {
+        try {
+            c.startForegroundService(new Intent(c, WatchService.class).setAction(PANEL).putExtra("orb", orbId));
+        } catch (Exception ignored) {
+            // not allowed right now
+        }
+    }
+
+    /** The app's own screens in front: the floating orbs step aside meanwhile. */
+    static void appInFront(Context c, boolean front) {
+        if (Api.base(c).isEmpty()) {
+            return;
+        }
+        try {
+            c.startForegroundService(new Intent(c, WatchService.class).setAction(FRONT).putExtra("front", front));
+        } catch (Exception ignored) {
+            // not allowed right now
         }
     }
 
@@ -109,6 +132,14 @@ public class WatchService extends Service {
         }
         if (intent != null && FLOATS.equals(intent.getAction())) {
             main.post(floats::refresh);
+        }
+        if (intent != null && FRONT.equals(intent.getAction())) {
+            boolean front = intent.getBooleanExtra("front", false);
+            main.post(() -> floats.hide(front));
+        }
+        if (intent != null && PANEL.equals(intent.getAction())) {
+            String orbId = intent.getStringExtra("orb");
+            main.post(() -> floats.panel(orbId));
         }
         if (thread == null) {
             running = true;

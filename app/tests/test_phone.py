@@ -108,6 +108,7 @@ def test_the_orb_list(server, manager):
     mine = next(o for o in orbs if o["id"] == "p1")
     assert mine["title"] == "WoW add-ons" and mine["state"] == "new" and mine["summary"] == "The bags are sorted."
     assert len(mine["colors"]) == 4 and mine["colors"][0].startswith("#")
+    assert isinstance(mine["active"], int)
 
 
 def test_audio_is_made_on_demand_then_played_and_heard(server, manager):
@@ -133,7 +134,10 @@ def test_speech_and_text_go_like_dictation(server, manager, monkeypatch):
     manager.clear_notes("p1")
     token = paired(server)
     monkeypatch.setattr(manager.transcriber, "text", lambda audio: "check the dollar orb bank")
-    pcm = (np.zeros(RATE, dtype=np.int16)).tobytes()
+    silence = np.zeros(RATE, dtype=np.int16).tobytes()
+    status, body, _ = ask(server, "POST", "/api/orbs/p1/say", silence, token=token, kind="application/octet-stream")
+    assert json.loads(body)["result"] == "empty" and not (paths.INBOX / "p1.json").exists()  # never "Yeah."
+    pcm = (np.sin(np.linspace(0, 3000, RATE)) * 8000).astype(np.int16).tobytes()
     status, body, _ = ask(server, "POST", "/api/orbs/p1/say", pcm, token=token, kind="application/octet-stream")
     data = json.loads(body)
     assert status == 200 and data == {"result": "sent", "text": "check the $orb bank"}
@@ -225,6 +229,10 @@ def test_the_history_of_an_orb_and_an_older_answer_s_voice(server, manager):
                   spoken={"turnId": "t2", "text": "The bank is sorted too."})
     manager._poll()
     manager._poll()  # nothing new: no duplicate
+    manager._history_seen.clear()  # as after a restart, with the next turn already running
+    write_session("h1", working=True, lastPrompt="And the attic?", replyId="t2", replyText="The bank too.",
+                  spoken={"turnId": "t2", "text": "The bank is sorted too."})
+    manager._poll()
     items = json.loads(ask(server, "GET", "/api/orbs/h1/history", token=token)[1])["items"]
     assert [(i["id"], i["prompt"], i["spoken"]) for i in items] == [
         ("t1", "Sort the bags", "The bags are sorted, sir."), ("t2", "And the bank?", "The bank is sorted too.")]

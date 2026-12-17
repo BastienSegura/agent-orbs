@@ -27,12 +27,12 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Floating orbs, over every app, for the orbs whose Float switch is on: like
- * chat bubbles, and used like the orbs on the computer. Tap to hear the
- * answer (again to stop), hold to talk (coral; let go and keep talking, tap
- * to send), double tap to open its screen, drag to move (it settles on the
- * nearest edge), drag onto the cross at the bottom to put it away.
- * Run by the background service, on the main thread.
+ * Floating orbs, over every app, for the orbs whose Float switch is on, like
+ * chat heads: tap one to open its chat over the app you're in (the floating
+ * orbs line up at the top meanwhile; tap it again to fold the chat), hold it
+ * to talk at once (coral; let go and keep talking, tap to send), drag to
+ * move (it settles on the nearest edge), drag onto the cross at the bottom
+ * to put it away. Run by the background service, on the main thread.
  */
 final class Floats implements Audio.Listener {
     private final Context context;
@@ -43,6 +43,8 @@ final class Floats implements Audio.Listener {
     private List<Orb> orbs;
     private View trash;
     private WindowManager.LayoutParams trashParams;
+    private String expanded; // the orb whose chat is open: the orbs line up at the top
+    private boolean hidden; // the app's own screens are in front
 
     Floats(Context context) {
         this.context = context;
@@ -83,14 +85,50 @@ final class Floats implements Audio.Listener {
                     if (bubble == null) {
                         bubble = new Bubble(orb, bubbles.size());
                         bubbles.put(orb.id, bubble);
+                        if (expanded != null) {
+                            panel(expanded);
+                        }
                     }
                     bubble.set(orb);
+                    bubble.view.setVisibility(hidden ? View.GONE : View.VISIBLE);
                 }
             }
         }
         for (String id : new HashSet<>(bubbles.keySet())) {
             if (!wanted.contains(id)) {
                 bubbles.remove(id).remove();
+            }
+        }
+    }
+
+    /** A chat panel opened for this orb (or closed: null): line the orbs up at the top, or send them home. */
+    void panel(String orbId) {
+        expanded = orbId;
+        DisplayMetrics m = context.getResources().getDisplayMetrics();
+        int i = 0;
+        for (Orb orb : orbs == null ? java.util.Collections.<Orb>emptyList() : orbs) {
+            Bubble bubble = bubbles.get(orb.id);
+            if (bubble == null) {
+                continue;
+            }
+            if (orbId == null) {
+                bubble.glide(bubble.homeX(), bubble.homeY());
+                bubble.view.setAlpha(1f);
+            } else {
+                bubble.glide(m.widthPixels - bubble.size - i * (bubble.size + dp(2)), dp(28));
+                bubble.view.setAlpha(orb.id.equals(orbId) ? 1f : 0.75f);
+                i++;
+            }
+        }
+    }
+
+    /** The app's own screens are in front: step aside (but stay for a chat panel). */
+    void hide(boolean hide) {
+        hidden = hide;
+        for (Bubble bubble : bubbles.values()) {
+            bubble.view.setVisibility(hide ? View.GONE : View.VISIBLE);
+            if (hide) {
+                bubble.say(null, false, 0);
             }
         }
     }
@@ -326,31 +364,14 @@ final class Floats implements Audio.Listener {
                 public boolean onSingleTapUp(MotionEvent e) {
                     if (orb.id.equals(audio.recording())) {
                         audio.stopRecord(true); // while listening, a tap sends at once
-                    }
-                    return true;
-                }
-
-                @Override
-                public boolean onSingleTapConfirmed(MotionEvent e) {
-                    if (audio.recording() != null || audio.sending() != null) {
-                        return true;
-                    }
-                    if (orb.id.equals(audio.playing())) {
+                    } else if (audio.recording() == null && audio.sending() == null) {
                         audio.stopPlay();
-                    } else if ("working".equals(orb.state)) {
-                        say("Working…", false, 2500);
-                    } else {
-                        audio.play(orb.id);
-                    }
-                    return true;
-                }
-
-                @Override
-                public boolean onDoubleTap(MotionEvent e) {
-                    if (audio.recording() == null) {
-                        context.startActivity(new Intent(context, OrbActivity.class)
-                                .putExtra(OrbActivity.EXTRA_ID, orb.id)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        if (orb.id.equals(PanelActivity.openId())) {
+                            PanelActivity.close(); // its chat was open: fold it
+                        } else {
+                            say(null, false, 0);
+                            PanelActivity.show(context, orb.id); // like a chat head: its chat opens
+                        }
                     }
                     return true;
                 }
@@ -366,6 +387,7 @@ final class Floats implements Audio.Listener {
                     }
                 }
             });
+            gestures.setOnDoubleTapListener(null); // a tap opens the chat at once
             int slop = dp(8);
             view.setOnTouchListener((v, event) -> {
                 switch (event.getActionMasked()) {
@@ -379,7 +401,8 @@ final class Floats implements Audio.Listener {
                     case MotionEvent.ACTION_MOVE:
                         float dx = event.getRawX() - downX;
                         float dy = event.getRawY() - downY;
-                        if (!dragging && Math.hypot(dx, dy) > slop && !orb.id.equals(audio.recording())) {
+                        if (!dragging && expanded == null && Math.hypot(dx, dy) > slop
+                                && !orb.id.equals(audio.recording())) {
                             dragging = true;
                             MotionEvent cancel = MotionEvent.obtain(event); // no tap, no hold: a drag
                             cancel.setAction(MotionEvent.ACTION_CANCEL);
@@ -420,6 +443,35 @@ final class Floats implements Audio.Listener {
                 }
                 return gestures.onTouchEvent(event);
             });
+        }
+
+        int homeX() {
+            DisplayMetrics m = context.getResources().getDisplayMetrics();
+            return Api.prefs(context).getInt("float-x-" + orb.id, m.widthPixels - size);
+        }
+
+        int homeY() {
+            DisplayMetrics m = context.getResources().getDisplayMetrics();
+            return Api.prefs(context).getInt("float-y-" + orb.id, m.heightPixels / 4);
+        }
+
+        /** Somewhere else, gently (not remembered: lining up for a chat). */
+        void glide(int x, int y) {
+            ValueAnimator move = ValueAnimator.ofFloat(0f, 1f);
+            int fromX = lp.x;
+            int fromY = lp.y;
+            move.setDuration(240);
+            move.addUpdateListener(a -> {
+                float k = (float) a.getAnimatedValue();
+                lp.x = (int) (fromX + (x - fromX) * k);
+                lp.y = (int) (fromY + (y - fromY) * k);
+                try {
+                    moved();
+                } catch (Exception ignored) {
+                    // removed meanwhile
+                }
+            });
+            move.start();
         }
 
         /** To the nearest edge, gently, and remembered there. */

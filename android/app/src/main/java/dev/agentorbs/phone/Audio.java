@@ -60,6 +60,10 @@ final class Audio {
     private String recordingId;
     private String sendingId;
     private String wantMic; // an orb waiting for the microphone permission
+    // the last voice message, kept on the phone to hear it again in the chat
+    File lastClip;
+    long lastClipMs;
+    int[] lastPeaks = new int[0];
 
     Audio(Activity activity, Listener listener) {
         this(activity, activity, listener);
@@ -261,6 +265,49 @@ final class Audio {
         }
     }
 
+    /** The voice message as a WAV file on the phone, and its shape for the chat's waveform. */
+    private void keepClip(byte[] pcm) {
+        lastClipMs = pcm.length / 2L * 1000 / RATE;
+        int bars = 36;
+        lastPeaks = new int[bars];
+        int per = Math.max(2, pcm.length / 2 / bars);
+        for (int b = 0; b < bars; b++) {
+            int peak = 0;
+            for (int i = b * per; i < (b + 1) * per && i * 2 + 1 < pcm.length; i += 4) {
+                int sample = Math.abs((short) ((pcm[i * 2] & 0xFF) | (pcm[i * 2 + 1] << 8)));
+                peak = Math.max(peak, sample);
+            }
+            lastPeaks[b] = Math.min(100, peak * 100 / 12000);
+        }
+        try {
+            File dir = new File(context.getFilesDir(), "voice");
+            dir.mkdirs();
+            lastClip = new File(dir, System.currentTimeMillis() + ".wav");
+            try (FileOutputStream out = new FileOutputStream(lastClip)) {
+                out.write(wavHeader(pcm.length));
+                out.write(pcm);
+            }
+            File[] all = dir.listFiles();
+            if (all != null && all.length > 120) { // the phone keeps the last hundred or so
+                java.util.Arrays.sort(all, (x, y) -> Long.compare(x.lastModified(), y.lastModified()));
+                for (int i = 0; i < all.length - 100; i++) {
+                    all[i].delete();
+                }
+            }
+        } catch (Exception e) {
+            lastClip = null;
+        }
+    }
+
+    private static byte[] wavHeader(int dataBytes) {
+        java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        b.put("RIFF".getBytes()).putInt(36 + dataBytes).put("WAVE".getBytes());
+        b.put("fmt ".getBytes()).putInt(16).putShort((short) 1).putShort((short) 1)
+                .putInt(RATE).putInt(RATE * 2).putShort((short) 2).putShort((short) 16);
+        b.put("data".getBytes()).putInt(dataBytes);
+        return b.array();
+    }
+
     /** Stops listening; sends what was said, or drops it. */
     void stopRecord(boolean send) {
         if (!recording) {
@@ -297,6 +344,7 @@ final class Audio {
             listener.onSent(id, "Too short: nothing sent", "");
             return;
         }
+        keepClip(audio);
         sendingId = id;
         io.execute(() -> {
             String message;

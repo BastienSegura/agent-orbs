@@ -40,7 +40,7 @@ A small native app does the same, plus a **notification when an orb has a new an
 | Request | What it does |
 | --- | --- |
 | `POST /api/pair` `{"code"}` | Without Tailscale: the six-digit code, once: `{"token"}`. |
-| `GET /api/orbs` | Every orb: id, title, four colours, state, latest answer, last prompt, how much waits for the next prompt; with a signature `sig` and whether the Android app can be downloaded (`apk`). With `?wait=<sig>`, it answers only once something changed, or after 25 s: how the Android app learns of a new answer without asking every second. |
+| `GET /api/orbs` | Every orb: id, title, four colours, state, latest answer, last prompt, how much waits for the next prompt, when it was last active; with a signature `sig` and whether the Android app can be downloaded (`apk`). With `?wait=<sig>`, it answers only once something changed, or after 25 s: how the Android app learns of a new answer without asking every second. |
 | `GET /orbs.apk` | The Android app, if one was built (`orbs.apk` in the data folder; the orb list's `app` gives its version from `orbs-version.json`, for the app's update banner). |
 | `GET /api/orbs/<id>/audio` | The answer as WAV (200), still being made (202), or nothing (404). |
 | `GET /api/orbs/<id>/history` | The orb's recent exchanges, oldest first: `{"id", "at", "prompt", "spoken", "reply"}` each (the last 40, kept in the data folder's `history/` from when the orb app first saw each answer). |
