@@ -212,3 +212,26 @@ def test_waiting_for_a_change_and_the_android_app(server, manager, monkeypatch, 
     monkeypatch.setattr(phone, "APK_VERSION", version)
     version.write_text(json.dumps({"version": 3, "name": "0.3"}), encoding="utf-8")
     assert json.loads(ask(server, "GET", "/api/orbs", token=token)[1])["app"] == {"version": 3, "name": "0.3"}
+
+
+def test_the_history_of_an_orb_and_an_older_answer_s_voice(server, manager):
+    for f in (paths.HISTORY / "h1.json",):
+        f.unlink(missing_ok=True)
+    token = paired(server)
+    write_session("h1", working=False, lastPrompt="Sort the bags", replyId="t1", replyText="Sorted.",
+                  spoken={"turnId": "t1", "text": "The bags are sorted, sir."})
+    manager._poll()
+    write_session("h1", working=False, lastPrompt="And the bank?", replyId="t2", replyText="The bank too.",
+                  spoken={"turnId": "t2", "text": "The bank is sorted too."})
+    manager._poll()
+    manager._poll()  # nothing new: no duplicate
+    items = json.loads(ask(server, "GET", "/api/orbs/h1/history", token=token)[1])["items"]
+    assert [(i["id"], i["prompt"], i["spoken"]) for i in items] == [
+        ("t1", "Sort the bags", "The bags are sorted, sir."), ("t2", "And the bank?", "The bank is sorted too.")]
+    status, _body, _ = ask(server, "GET", "/api/orbs/h1/history/t1/audio", token=token)
+    assert status == 202  # the older answer's voice is being made
+    old = manager._item("replay", "The bags are sorted, sir.")
+    manager.audio.setdefault("h1", {})[old.render_key] = np.zeros(2400, dtype=np.float32)
+    status, body, _ = ask(server, "GET", "/api/orbs/h1/history/t1/audio", token=token)
+    assert status == 200 and body[:4] == b"RIFF"
+    assert manager.state.get("h1").get("heard") != "t1"  # an old answer doesn't change what is new

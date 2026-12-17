@@ -362,9 +362,12 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 return self._json(401, {"error": "pair this phone first"})
             if path == "/api/orbs":
                 return self._json(200, self._orbs(self.path.split("?", 1)[1] if "?" in self.path else ""))
-            match = re.fullmatch(r"/api/orbs/([^/]+)/audio", path)
+            match = re.fullmatch(r"/api/orbs/([^/]+)/history", path)
             if match:
-                state, wav = server.call(manager.phone_audio, unquote(match.group(1)))
+                return self._json(200, {"items": server.call(manager.phone_history, unquote(match.group(1)))})
+            match = re.fullmatch(r"/api/orbs/([^/]+)/(?:history/([^/]+)/)?audio", path)
+            if match:
+                state, wav = server.call(manager.phone_audio, unquote(match.group(1)), unquote(match.group(2) or ""))
                 if state == "ready":
                     return self._send(200, wav, "audio/wav")
                 return self._json(202 if state == "pending" else 404, {"state": state})

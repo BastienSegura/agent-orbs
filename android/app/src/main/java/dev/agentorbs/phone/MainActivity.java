@@ -88,6 +88,7 @@ public class MainActivity extends Activity implements Audio.Listener {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        shownSig = ""; // back from an orb's screen: its auto speak may have changed
         poll(++chain);
         tick();
     }
@@ -388,7 +389,11 @@ public class MainActivity extends Activity implements Audio.Listener {
             live(view, orb.id);
             ((TextView) cell.findViewById(R.id.title)).setText(orb.title);
             TextView state = cell.findViewById(R.id.state);
-            state.setText(orb.stateLine());
+            String line = orb.stateLine();
+            if (Api.autospeak(MainActivity.this, orb.id)) {
+                line = line.isEmpty() ? "Auto speak" : line + " · auto speak";
+            }
+            state.setText(line);
             state.setTextColor("new".equals(orb.state) ? orb.colors[2] : getColor(R.color.soft));
             return cell;
         }

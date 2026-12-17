@@ -19,6 +19,8 @@ Inside it:
                        the session worked, and files, images, links or text I
                        dropped on the orb; written by the app, taken by the bridge
 - attachments/<id>/    images dropped or pasted without a file of their own
+- history/<id>.json    the orb's recent exchanges (prompt, spoken answer, reply),
+                       written by the app, for the phone's conversation view
 - app-state.json       written by the app: colour, size, place, heard reply
 - config.json          voice profile, shared by the app and the bridges
 - app-alive            the app's heartbeat (epoch ms), read by the bridges
@@ -58,6 +60,7 @@ JOINED = ROOT / "joined"
 INBOX = ROOT / "inbox"
 NOTES = ROOT / "notes"
 ATTACHMENTS = ROOT / "attachments"
+HISTORY = ROOT / "history"
 MODELS = ROOT / "models"
 LOGS = ROOT / "logs"
 APP_STATE = ROOT / "app-state.json"

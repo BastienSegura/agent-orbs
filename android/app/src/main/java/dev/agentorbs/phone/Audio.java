@@ -99,7 +99,17 @@ final class Audio {
     // hearing ---------------------------------------------------------------------
     /** Plays the orb's latest answer; again while it plays: stops it. */
     void play(String id) {
-        if (id.equals(playingId)) {
+        play(id, null);
+    }
+
+    /**
+     * Plays an answer from the orb's history (entry: its id), or the latest
+     * (null). The key the listener gets is the orb's id, with "#entry" for an
+     * older answer.
+     */
+    void play(String id, String entry) {
+        String key = entry == null ? id : id + "#" + entry;
+        if (key.equals(playingId)) {
             stopPlay();
             return;
         }
@@ -107,14 +117,15 @@ final class Audio {
             return;
         }
         stopPlay();
-        fetchingId = id;
-        listener.onPlay(id, "preparing");
+        fetchingId = key;
+        listener.onPlay(key, "preparing");
         File wav = new File(activity.getCacheDir(), "answer.wav");
+        String path = "/api/orbs/" + Api.enc(id) + (entry == null ? "" : "/history/" + Api.enc(entry)) + "/audio";
         io.execute(() -> {
             String problem = null;
             try {
                 for (int i = 0; ; i++) { // the computer makes the voice if it hasn't yet
-                    Api.Reply reply = Api.call(activity, "GET", "/api/orbs/" + Api.enc(id) + "/audio", null, null, 30_000);
+                    Api.Reply reply = Api.call(activity, "GET", path, null, null, 30_000);
                     if (reply.status == 200) {
                         try (FileOutputStream out = new FileOutputStream(wav)) {
                             out.write(reply.body);
@@ -134,9 +145,9 @@ final class Audio {
             ui.post(() -> {
                 fetchingId = null;
                 if (failed != null) {
-                    listener.onPlay(id, failed);
+                    listener.onPlay(key, failed);
                 } else if (!recording) {
-                    start(id, wav);
+                    start(key, wav);
                 }
             });
         });

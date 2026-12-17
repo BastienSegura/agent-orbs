@@ -8,20 +8,31 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.IBinder;
 
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Keeps one quiet link to the computer, over Tailscale only, and turns a new
  * answer (or a question) into a notification. The computer holds each request
  * until something changes, so the phone asks about twice a minute at most.
  * Android asks such a link to show a small notification of its own.
+ * For an orb with auto speak on (its screen's switch), the new answer also
+ * plays by itself, one at a time, lowering any music meanwhile.
  */
 public class WatchService extends Service {
     private static final String WATCH = "watch";
@@ -30,6 +41,8 @@ public class WatchService extends Service {
 
     private volatile boolean running;
     private Thread thread;
+    private Thread speaker;
+    private final LinkedBlockingQueue<String> toSpeak = new LinkedBlockingQueue<>();
 
     static void start(Context c) {
         if (Api.base(c).isEmpty()) {
@@ -71,6 +84,8 @@ public class WatchService extends Service {
             running = true;
             thread = new Thread(this::loop, "orb-watch");
             thread.start();
+            speaker = new Thread(this::speakLoop, "orb-speak");
+            speaker.start();
         }
         return START_STICKY;
     }
@@ -80,6 +95,9 @@ public class WatchService extends Service {
         running = false;
         if (thread != null) {
             thread.interrupt();
+        }
+        if (speaker != null) {
+            speaker.interrupt();
         }
         super.onDestroy();
     }
@@ -104,6 +122,9 @@ public class WatchService extends Service {
                     String before = last == null ? null : last.get(orb.id);
                     if (last != null && orb.hasNews() && !orb.state.equals(before)) {
                         notifyOrb(orb);
+                        if (Api.autospeak(this, orb.id) && !toSpeak.contains(orb.id)) {
+                            toSpeak.offer(orb.id);
+                        }
                     } else if (!orb.hasNews() && ("new".equals(before) || "waiting".equals(before))) {
                         cancel(orb.id); // heard elsewhere: the notification goes
                     }
@@ -124,6 +145,67 @@ public class WatchService extends Service {
                     return;
                 }
                 backoff = Math.min(backoff * 2, 60_000);
+            }
+        }
+    }
+
+    // auto speak -------------------------------------------------------------------
+    private void speakLoop() {
+        while (running) {
+            try {
+                speak(toSpeak.take());
+            } catch (InterruptedException stop) {
+                return;
+            } catch (Exception ignored) {
+                // the next answer still gets its turn
+            }
+        }
+    }
+
+    /** Fetches the answer's voice from the computer (it may still be making it) and plays it. */
+    private void speak(String id) throws Exception {
+        File wav = new File(getCacheDir(), "auto.wav");
+        for (int i = 0; ; i++) {
+            Api.Reply reply = Api.call(this, "GET", "/api/orbs/" + Api.enc(id) + "/audio", null, null, 30_000);
+            if (reply.status == 200) {
+                try (FileOutputStream out = new FileOutputStream(wav)) {
+                    out.write(reply.body);
+                }
+                break;
+            }
+            if (reply.status != 202 || i >= 90) {
+                return;
+            }
+            Thread.sleep(1000);
+        }
+        AudioAttributes attributes = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build();
+        AudioManager am = getSystemService(AudioManager.class);
+        AudioFocusRequest focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(attributes)
+                .build();
+        if (am != null && am.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            return; // a call, or something that must not be talked over
+        }
+        CountDownLatch done = new CountDownLatch(1);
+        MediaPlayer player = new MediaPlayer();
+        try {
+            player.setAudioAttributes(attributes);
+            player.setDataSource(wav.getPath());
+            player.setOnCompletionListener(p -> done.countDown());
+            player.setOnErrorListener((p, what, extra) -> {
+                done.countDown();
+                return true;
+            });
+            player.prepare();
+            player.start();
+            done.await(15, TimeUnit.MINUTES);
+        } finally {
+            player.release();
+            if (am != null) {
+                am.abandonAudioFocusRequest(focus);
             }
         }
     }

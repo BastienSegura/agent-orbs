@@ -118,6 +118,19 @@ final class Api {
         return reply.json();
     }
 
+    /** The orb's recent exchanges, oldest first. */
+    static org.json.JSONArray history(Context c, String id) throws Exception {
+        Reply reply = call(c, "GET", "/api/orbs/" + enc(id) + "/history", null, null, 20_000);
+        if (reply.status != 200) {
+            throw new IOException("HTTP " + reply.status);
+        }
+        return reply.json().getJSONArray("items");
+    }
+
+    static boolean autospeak(Context c, String id) {
+        return prefs(c).getBoolean("autospeak-" + id, false);
+    }
+
     static JSONObject post(Context c, String path, byte[] body, String type, int readTimeoutMs) throws Exception {
         Reply reply = call(c, "POST", path, body, type, readTimeoutMs);
         try {

@@ -136,6 +136,7 @@ class Manager(QObject):
             if not self.phone.start():
                 self.phone = None
         self._pair_box = None
+        self._history_seen: dict[str, tuple] = {}
         self.taps = Taps()
         self.pad_sel: str | None = None  # the orb chosen in the controller menu
         self.pad_until = 0.0  # the menu closes then
@@ -267,7 +268,40 @@ class Manager(QObject):
         if session.id not in self.orbs:
             self._create_orb(session)
         self._track_activity(session)
+        self._record_history(session)
         self._refresh(session.id)
+
+    HISTORY_KEEP = 40
+
+    def _record_history(self, session: Session) -> None:
+        """Each finished exchange (my prompt, the spoken answer, the written
+        reply) joins the orb's history, from now on: the phone shows it as a
+        conversation."""
+        if not session.reply_id:
+            return
+        spoken = session.spoken_text.strip() if session.spoken_id == session.reply_id else ""
+        entry = {
+            "id": session.reply_id,
+            "prompt": session.last_prompt[:2000],
+            "spoken": spoken or fallback_text(session.reply_text),
+            "reply": session.reply_text[:8000],
+        }
+        mark = (session.reply_id, entry["spoken"])
+        if self._history_seen.get(session.id) == mark:
+            return
+        self._history_seen[session.id] = mark
+        path = paths.HISTORY / f"{session.id}.json"
+        items = (read_json(path) or {}).get("items", []) if path.exists() else []
+        if items and items[-1].get("id") == session.reply_id:
+            if all(items[-1].get(k) == v for k, v in entry.items()):
+                return
+            entry["at"] = items[-1].get("at", int(time.time()))
+            items[-1] = entry  # the spoken version arrived after the reply
+        else:
+            entry["at"] = int(time.time())
+            items.append(entry)
+        paths.HISTORY.mkdir(parents=True, exist_ok=True)
+        write_json(path, {"items": items[-self.HISTORY_KEEP:]})
 
     def _track_activity(self, session: Session) -> None:
         """When the session last did something (a prompt, a reply, a question),
@@ -1052,12 +1086,20 @@ class Manager(QObject):
             })
         return out
 
-    def phone_audio(self, sid: str) -> tuple[str, bytes | None]:
-        """The answer's voice: ready (WAV), pending (being made), or none."""
+    def phone_history(self, sid: str) -> list[dict]:
+        path = paths.HISTORY / f"{sid}.json"
+        return list((read_json(path) or {}).get("items", [])) if path.exists() else []
+
+    def phone_audio(self, sid: str, entry: str = "") -> tuple[str, bytes | None]:
+        """The answer's voice: ready (WAV), pending (being made), or none.
+        With an entry id, an older answer from the history."""
         session = self.folder.sessions.get(sid)
         if session is None or sid not in self.orbs:
             return "none", None
         item = self.item_for(session)
+        if entry and (item is None or item.key != entry):
+            old = next((e for e in self.phone_history(sid) if e.get("id") == entry), None)
+            item = self._item("replay", str(old.get("spoken", ""))) if old and old.get("spoken") else None
         if item is None:
             last = self.state.get(sid).get("lastSpoken")
             item = self._item("replay", last) if last else None
