@@ -460,6 +460,9 @@ public class MainActivity extends Activity implements Audio.Listener {
             if (Floats.floating(MainActivity.this, orb.id)) {
                 line = line.isEmpty() ? "Floating" : line + " · floating";
             }
+            if (Api.muted(MainActivity.this, orb.id)) {
+                line = line.isEmpty() ? "Muted" : line + " · muted";
+            }
             state.setText(line);
             state.setVisibility(line.isEmpty() ? View.GONE : View.VISIBLE);
             state.setTextColor(news ? orb.colors[2] : getColor(R.color.faint));

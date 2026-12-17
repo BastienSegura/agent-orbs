@@ -381,6 +381,9 @@ public class WatchService extends Service {
     }
 
     private void notifyOrb(Orb orb, boolean voiceReady) {
+        if (Api.muted(this, orb.id)) {
+            return; // muted on its profile: the list, the bubble and auto speak still show it
+        }
         Intent open = new Intent(this, OrbActivity.class).putExtra(OrbActivity.EXTRA_ID, orb.id);
         PendingIntent tap = PendingIntent.getActivity(this, notificationId(orb.id), open,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);

@@ -131,6 +131,11 @@ final class Api {
         return prefs(c).getBoolean("autospeak-" + id, false);
     }
 
+    /** No notification for this orb's answers (its profile's switch). */
+    static boolean muted(Context c, String id) {
+        return prefs(c).getBoolean("mute-" + id, false);
+    }
+
     static JSONObject post(Context c, String path, byte[] body, String type, int readTimeoutMs) throws Exception {
         Reply reply = call(c, "POST", path, body, type, readTimeoutMs);
         try {

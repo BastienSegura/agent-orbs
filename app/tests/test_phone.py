@@ -307,6 +307,35 @@ def test_opening_a_chat_on_the_phone_reads_the_answer(server, manager):
     assert "listened" not in manager.state.get("r1")  # but the Xbox button's "heard last" stays as it was
 
 
+def test_the_phone_profile_renames_recolours_and_clears_notes(server, manager):
+    write_session("p1", working=False, replyId="t1", spoken={"turnId": "t1", "text": "Done, sir."})
+    manager._poll()
+    flush()
+    token = paired(server)
+
+    def orb():
+        return next(o for o in json.loads(ask(server, "GET", "/api/orbs", token=token)[1])["orbs"] if o["id"] == "p1")
+
+    def post(what, value):
+        return json.loads(ask(server, "POST", f"/api/orbs/p1/{what}", json.dumps(value).encode(), token=token)[1])["result"]
+
+    assert orb()["name"] == ""
+    assert post("rename", {"name": "  Budget   review "}) == "renamed"
+    assert orb()["title"] == "Budget review" and orb()["name"] == "Budget review"
+    palettes = json.loads(ask(server, "GET", "/api/palettes", token=token)[1])["palettes"]
+    assert len(palettes) == 12 and all(len(p["colors"]) == 4 for p in palettes)
+    other = next(p for p in palettes if p["name"] != orb()["palette"])
+    assert post("colour", {"colour": other["name"]}) == "set"
+    assert orb()["palette"] == other["name"] and manager.state.get("p1")["color"] == other["name"]
+    assert post("colour", {"colour": "plaid"}) == "unknown"
+    (paths.NOTES / "p1").mkdir(parents=True, exist_ok=True)
+    (paths.NOTES / "p1" / "1.json").write_text("{}", encoding="utf-8")
+    assert post("clear-notes", {}) == "cleared"
+    assert not list((paths.NOTES / "p1").glob("*.json"))
+    assert post("rename", {"name": ""}) == "renamed"  # empty: the session's own title again
+    assert orb()["name"] == ""
+
+
 def test_made_voices_are_kept_on_disk_across_restarts(manager):
     write_session("k1", working=False, replyId="t1", spoken={"turnId": "t1", "text": "Kept, sir."})
     manager._poll()

@@ -371,6 +371,8 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 return self._json(401, {"error": "pair this phone first"})
             if path == "/api/orbs":
                 return self._json(200, self._orbs(self.path.split("?", 1)[1] if "?" in self.path else ""))
+            if path == "/api/palettes":
+                return self._json(200, {"palettes": server.call(manager.phone_palettes)})
             match = re.fullmatch(r"/api/orbs/([^/]+)/history", path)
             if match:
                 return self._json(200, {"items": server.call(manager.phone_history, unquote(match.group(1)))})
@@ -417,6 +419,17 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 with open(paths.LOGS / "phone.log", "a", encoding="utf-8") as fh:
                     fh.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')}\n{lines}\n")
                 return self._json(200, {"result": "kept"})
+            match = re.fullmatch(r"/api/orbs/([^/]+)/(rename|colour|clear-notes)", path)
+            if match:  # the orb's profile on the phone
+                sid, what = unquote(match.group(1)), match.group(2)
+                data = json.loads(body or b"{}") if body else {}
+                if what == "rename":
+                    result = server.call(manager.phone_rename, sid, str(data.get("name", "")))
+                elif what == "colour":
+                    result = server.call(manager.phone_colour, sid, str(data.get("colour", "")))
+                else:
+                    result = server.call(manager.phone_clear_notes, sid)
+                return self._json(200, {"result": result})
             match = re.fullmatch(r"/api/orbs/([^/]+)/(heard|read)", path)
             if match:
                 voice = str(json.loads(body or b"{}").get("voice", ""))

@@ -77,7 +77,8 @@ public class OrbsApp extends Application {
         if (Api.base(this).isEmpty()) {
             return;
         }
-        StringBuilder text = new StringBuilder("started " + version());
+        StringBuilder text = new StringBuilder("started " + version() + " on " + Build.MANUFACTURER + " " + Build.MODEL
+                + ", Android " + Build.VERSION.RELEASE);
         if (before != 0 && before != code) {
             text.append(", was version ").append(before);
         }

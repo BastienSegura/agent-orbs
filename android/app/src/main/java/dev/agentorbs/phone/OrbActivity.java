@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.text.util.Linkify;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -23,7 +24,6 @@ import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -63,6 +63,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
     protected Audio audio;
     protected String id;
     private Orb orb;
+    private TextView marks;
     private boolean resumed;
     private String readVoice = ""; // the answer this chat told the computer it read
     private int chain;
@@ -124,29 +125,10 @@ public class OrbActivity extends Activity implements Audio.Listener {
         findViewById(R.id.photo).setOnClickListener(v -> startActivityForResult(
                 new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), PICK_PHOTO));
 
-        Switch floating = findViewById(R.id.floating);
-        floating.setChecked(Floats.floating(this, id));
-        floating.setOnCheckedChangeListener((b, on) -> {
-            Api.prefs(this).edit().putBoolean("float-" + id, on).apply();
-            if (on && !Floats.allowed(this)) {
-                Toast.makeText(this, "Allow Orbs to display over other apps, then come back", Toast.LENGTH_LONG).show();
-                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:" + getPackageName())));
-            } else if (on) {
-                Toast.makeText(this, "This orb now floats over your other apps", Toast.LENGTH_LONG).show();
-            }
-            WatchService.refreshFloats(this);
-        });
-        Switch auto = findViewById(R.id.autospeak);
-        auto.setChecked(Api.autospeak(this, id));
-        auto.setOnCheckedChangeListener((b, on) -> {
-            Api.prefs(this).edit().putBoolean("autospeak-" + id, on).apply();
-            Toast.makeText(this, on ? "New answers from this orb will play by themselves on this phone"
-                    : "Auto speak is off for this orb", Toast.LENGTH_LONG).show();
-            if (on) {
-                WatchService.start(this);
-            }
-        });
+        marks = findViewById(R.id.marks);
+        View.OnClickListener profile = v -> ProfileActivity.open(this, id); // as a contact's, in chat apps
+        orbView.setOnClickListener(profile);
+        findViewById(R.id.who).setOnClickListener(profile);
 
         text.setText(Api.prefs(this).getString("draft-" + id, ""));
         composeButtons();
@@ -171,6 +153,13 @@ public class OrbActivity extends Activity implements Audio.Listener {
         }
     }
 
+    /** Beside the name: a speaker when auto speak is on, a crossed bell when muted. */
+    private void showMarks() {
+        String s = (Api.autospeak(this, id) ? "🔊" : "") + (Api.muted(this, id) ? " 🔕" : "");
+        marks.setText(s.trim());
+        marks.setVisibility(s.trim().isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
     /** Send when there is text (or a locked recording), the mic otherwise, as in chat apps. */
     private void composeButtons() {
         boolean typed = text.getText().toString().trim().length() > 0 && audio.recording() == null;
@@ -182,6 +171,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
     @Override
     protected void onResume() {
         super.onResume();
+        showMarks(); // back from its profile: the switches may have changed
         resumed = true;
         WatchService.chatOpen = id;
         poll(++chain);
@@ -698,7 +688,10 @@ public class OrbActivity extends Activity implements Audio.Listener {
             TextView full = link("Full answer");
             full.setOnClickListener(v -> {
                 boolean showing = Boolean.TRUE.equals(words.getTag());
-                words.setText(showing ? spoken : reply);
+                words.setAutoLinkMask(0); // keeps the links of the Markdown as they are
+                words.setText(showing ? spoken : Markdown.render(reply, getResources().getDisplayMetrics().density,
+                        orb != null ? orb.colors[2] : getColor(R.color.accent), getColor(R.color.soft)));
+                words.setAutoLinkMask(Linkify.WEB_URLS); // a tap on a link opens it, the text stays selectable
                 words.setTag(!showing);
                 full.setText(showing ? "Full answer" : "Short answer");
             });

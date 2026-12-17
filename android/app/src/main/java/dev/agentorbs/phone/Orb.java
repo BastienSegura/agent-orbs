@@ -20,6 +20,11 @@ final class Orb {
     long active; // epoch seconds: when it last did something
     String voice = ""; // its current answer's voice, as the phone keeps it
     boolean notes; // it works: what is sent waits as a note
+    String name = ""; // the name I gave it ("" : its session's title)
+    String palette = ""; // its colour's name on the laptop
+    String folder = ""; // its project folder
+    String agent = ""; // claude-code, codex, ...
+    long since; // epoch seconds: when its session started
     final int[] colors = {0xFF0D7DFF, 0xFF47B8FF, 0xFFBDEDFF, 0xFFFAFCFA}; // deep, mid, light, cloud
 
     static List<Orb> parse(JSONArray array) throws JSONException {
@@ -36,6 +41,11 @@ final class Orb {
             orb.notes = o.optBoolean("notes");
             orb.active = o.optLong("active");
             orb.voice = o.optString("voice");
+            orb.name = o.optString("name");
+            orb.palette = o.optString("palette");
+            orb.folder = o.optString("folder");
+            orb.agent = o.optString("agent");
+            orb.since = o.optLong("since");
             JSONArray colors = o.optJSONArray("colors");
             if (colors != null) {
                 for (int k = 0; k < Math.min(4, colors.length()); k++) {

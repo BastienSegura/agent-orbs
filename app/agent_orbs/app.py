@@ -1136,8 +1136,43 @@ class Manager(QObject):
                 "notes": self._takes_note(session),
                 "active": int(float(self.state.get(sid).get("active", 0))),  # epoch s: the list's time
                 "voice": self.voice_id(item.render_key) if item else "",  # the phone keeps it under this name
+                # for its profile on the phone
+                "name": str(self.state.get(sid).get("name") or ""),  # the name I gave it, if any
+                "palette": orb.color_name,
+                "folder": session.folder,
+                "agent": session.agent,
+                "since": int(session.pid_started or 0),  # epoch s: when its session started
             })
         return out
+
+    def phone_palettes(self) -> list[dict]:
+        """The colours an orb can take, in the palette set chosen on the laptop."""
+        return [{"name": name, "colors": list(look.PALETTES[name])} for name in self._colors()]
+
+    def phone_rename(self, sid: str, name: str) -> str:
+        if sid not in self.orbs:
+            return "gone"
+        self.rename(sid, name)
+        return "renamed"
+
+    def phone_colour(self, sid: str, name: str) -> str:
+        orb = self.orbs.get(sid)
+        if orb is None:
+            return "gone"
+        if name not in self._colors():
+            return "unknown"
+        if name != orb.color_name:
+            orb.set_color(name)
+            self.state.set(sid, color=name)
+            self.state.save()
+            log.info("colour of %s: %s (from the phone)", sid, name)
+        return "set"
+
+    def phone_clear_notes(self, sid: str) -> str:
+        if sid not in self.orbs:
+            return "gone"
+        self.clear_notes(sid)
+        return "cleared"
 
     def phone_history(self, sid: str) -> list[dict]:
         path = paths.HISTORY / f"{sid}.json"
