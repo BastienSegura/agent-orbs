@@ -14,11 +14,11 @@ The orb app serves a small web app that installs on the phone's home screen. It 
    ```
 
    It gives the orb app an `https://<computer>.<network>.ts.net` address that only your own devices can open (the first time, Tailscale may ask you to allow HTTPS certificates for your network). The microphone needs that https address.
-3. **Pair the phone.** On the phone, open that address in Chrome. On the computer, right-click any orb → **Pair a phone…**: it shows a six-digit code for five minutes. Type it on the phone. Five wrong tries end the code.
+3. **Open it on the phone.** In Chrome, open that address. Nothing to pair: through Tailscale the orb app knows the phone belongs to the computer's own Tailscale user, and lets it in. (Without Tailscale, or for a device of another user, right-click any orb → **Pair a phone…** shows a six-digit code for five minutes, to type on the phone; five wrong tries end the code. The menu entry only shows when it's needed.)
 4. **Install it.** In Chrome's menu, **Add to home screen** (or **Install app**): it opens like an app, called Orbs.
 5. **Keep the computer awake** while you're away: no sleep when plugged in.
 
-To unpair every phone, delete `phone.json` in the data folder.
+To unpair every phone paired with a code, delete `phone.json` in the data folder; to stop a Tailscale device, remove it from your Tailscale account.
 
 ## Use
 
@@ -31,11 +31,11 @@ To unpair every phone, delete `phone.json` in the data folder.
 
 ## How it is built
 
-`app/agent_orbs/phone.py` and `app/agent_orbs/phone_web/`. The server runs in the orb app on worker threads; anything that touches the orbs is queued to the Qt thread. Every API call needs the token the phone got by pairing (kept hashed in `phone.json`), and only the names `localhost`, `127.0.0.1` and `*.ts.net` are answered, so no web page can reach it through another name. The phone sends speech as 16 kHz, 16-bit mono audio; recordings longer than 85 s are read in pieces of at most a minute cut at pauses.
+`app/agent_orbs/phone.py` and `app/agent_orbs/phone_web/`. The server runs in the orb app on worker threads; anything that touches the orbs is queued to the Qt thread. Who may call: a request through `tailscale serve` from a device of the computer's own Tailscale user (Tailscale's identity header, which clients can't set; the user is read from `tailscale status` at start, or listed in `"phone": {"users": [...]}`), or one with the token a phone got by pairing (kept hashed in `phone.json`). Every API call must also carry an `X-Orbs` header and, if the browser names its origin, come from the page itself, so another site open in the same browser can't send anything; and only the names `localhost`, `127.0.0.1` and `*.ts.net` are answered, so no web page can reach it through another name. The phone sends speech as 16 kHz, 16-bit mono audio; recordings longer than 85 s are read in pieces of at most a minute cut at pauses.
 
 | Request | What it does |
 | --- | --- |
-| `POST /api/pair` `{"code"}` | The six-digit code, once: `{"token"}`. |
+| `POST /api/pair` `{"code"}` | Without Tailscale: the six-digit code, once: `{"token"}`. |
 | `GET /api/orbs` | Every orb: id, title, four colours, state, latest answer, last prompt, how much waits for the next prompt. |
 | `GET /api/orbs/<id>/audio` | The answer as WAV (200), still being made (202), or nothing (404). |
 | `POST /api/orbs/<id>/say` | Speech; answers `{"result": "sent" | "note" | …, "text"}`. |

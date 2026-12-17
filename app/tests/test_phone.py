@@ -18,6 +18,7 @@ from test_manager import write_session
 @pytest.fixture()
 def server(manager, monkeypatch, tmp_path):
     monkeypatch.setattr(phone, "TOKENS", tmp_path / "phone.json")
+    monkeypatch.setattr(phone, "tailscale_login", lambda: "")  # never the real Tailscale
     srv = PhoneServer(manager, 0)
     srv.pairing = Pairing(tmp_path / "phone.json")
     assert srv.start()
@@ -27,13 +28,17 @@ def server(manager, monkeypatch, tmp_path):
     manager.phone = None
 
 
-def ask(srv, method, path, body=None, token=None, kind="application/json", host=None):
+def ask(srv, method, path, body=None, token=None, kind="application/json", host=None, headers=None, page=True):
     """A request from another thread, while this one runs the Qt side's jobs."""
     box = {}
 
     def go():
         req = urllib.request.Request(f"http://127.0.0.1:{srv.port}{path}", data=body, method=method)
         req.add_header("Content-Type", kind)
+        if page:
+            req.add_header("X-Orbs", "1")
+        for key, value in (headers or {}).items():
+            req.add_header(key, value)
         if token:
             req.add_header("Authorization", f"Bearer {token}")
         if host:
@@ -164,3 +169,22 @@ def test_long_speech_is_read_in_pieces_cut_at_pauses():
 
     assert transcribe_long(read, audio) == "part1 part2 part3"
     assert all(p <= 60 for p in pieces) and abs(sum(pieces) - len(audio) / RATE) < 0.01
+
+
+def test_through_tailscale_the_owner_needs_no_pairing(server):
+    server.owners = {"me@example.com"}
+    ts = "laptop.tail1234.ts.net"
+    assert ask(server, "GET", "/api/orbs", host=ts, headers={"Tailscale-User-Login": "me@example.com"})[0] == 200
+    assert ask(server, "GET", "/api/orbs", host=ts, headers={"Tailscale-User-Login": "someone@else.com"})[0] == 401
+    # the identity only counts through Tailscale's own name
+    assert ask(server, "GET", "/api/orbs", host="localhost", headers={"Tailscale-User-Login": "me@example.com"})[0] == 401
+
+
+def test_other_sites_in_the_same_browser_are_refused(server):
+    token = paired(server)
+    assert ask(server, "GET", "/api/orbs", token=token, page=False)[0] == 403  # no X-Orbs header
+    assert ask(server, "GET", "/api/orbs", token=token, headers={"Origin": "https://evil.example"})[0] == 403
+    assert ask(server, "GET", "/api/orbs", token=token, headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
+    assert ask(server, "GET", "/api/orbs", token=token, headers={"Origin": "http://127.0.0.1"})[0] == 200
+    text = json.dumps({"text": "rm everything"}).encode()
+    assert ask(server, "POST", "/api/orbs/x/text", text, token=token, kind="text/plain", page=False)[0] == 403

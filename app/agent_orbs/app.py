@@ -1156,10 +1156,11 @@ class Manager(QObject):
     def _phone_address(self) -> str:
         """This laptop's https name in its Tailscale network, if Tailscale runs."""
         import json as _json
-        import shutil
         import subprocess
 
-        exe = shutil.which("tailscale") or r"C:\Program Files\Tailscale\tailscale.exe"
+        from .phone import tailscale_cli
+
+        exe = tailscale_cli()
         try:
             out = subprocess.run([exe, "status", "--json"], capture_output=True, text=True, timeout=4,
                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -1241,8 +1242,8 @@ class Manager(QObject):
         menu.addSeparator()
 
         reply_act = menu.addAction("Type reply…")
-        pair_act = menu.addAction("Pair a phone…")
-        pair_act.setVisible(self.phone is not None)
+        pair_act = menu.addAction("Pair a phone…")  # with Tailscale, the owner's phone needs none
+        pair_act.setVisible(self.phone is not None and not self.phone.owners)
         rename_act = menu.addAction("Rename…")
         colour_act = menu.addAction("Change colour")
         open_act = menu.addAction("Open session")

@@ -160,7 +160,8 @@ function toast(text, ms = 2600) {
 }
 
 async function api(path, options = {}) {
-  const headers = { ...(options.headers || {}), Authorization: 'Bearer ' + token }
+  const headers = { ...(options.headers || {}), 'X-Orbs': '1' }
+  if (token) headers.Authorization = 'Bearer ' + token
   const res = await fetch(path, { ...options, headers })
   if (res.status === 401) { forget(); throw new Error('unpaired') }
   return res
@@ -247,7 +248,7 @@ function renderDetail() {
 }
 
 async function refresh() {
-  if (!token) return
+  if (!$('#pair').hidden) return
   try {
     const res = await api('/api/orbs')
     const data = await res.json()
@@ -457,7 +458,7 @@ $('#photo').onchange = async () => {
 $('#pair-go').onclick = async () => {
   const code = $('#code').value.replace(/\D/g, '')
   const res = await fetch('/api/pair', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Orbs': '1' }, body: JSON.stringify({ code }),
   })
   if (!res.ok) { toast('Wrong or expired code'); return }
   token = (await res.json()).token
@@ -468,7 +469,9 @@ $('#pair-go').onclick = async () => {
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh() })
-if (token) { show('home'); refresh() } else show('pair')
+// through Tailscale the laptop knows it's you: pairing only shows if it's needed
+show('home')
+refresh()
 setInterval(() => { if (!document.hidden) refresh() }, 2000)
 </script>
 </body>

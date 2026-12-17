@@ -8,9 +8,15 @@ while it works, exactly as the orb itself would.
 - It listens on 127.0.0.1 only (config "phone": {"enabled", "port"}). A
   private network carries it to the phone: with Tailscale, `tailscale serve`
   gives it an https address that only your own devices can open.
-- Every API call needs a token. A phone gets one by pairing: "Pair a phone…"
-  in an orb's menu shows a six-digit code, valid five minutes. Tokens are kept
-  hashed in phone.json; deleting that file unpairs every phone.
+- Who may call: through `tailscale serve`, Tailscale itself says who is
+  asking (its identity headers, which it never lets a client set): the
+  computer's own Tailscale user needs nothing more, so a phone signed in to
+  the same account just works. Any other way in needs a token, which a phone
+  gets by pairing: "Pair a phone…" in an orb's menu shows a six-digit code,
+  valid five minutes. Tokens are kept hashed in phone.json.
+- Every API call also carries an `X-Orbs` header and, when the browser says
+  where it comes from, must come from the page itself: another site open on
+  the phone or the computer can't make the browser send one.
 - Requests are answered by worker threads, but everything that touches the
   orbs runs on the Qt thread: a request queues a job and waits for it.
 """
@@ -25,6 +31,8 @@ import logging
 import queue
 import re
 import secrets
+import shutil
+import subprocess
 import threading
 import time
 import wave
@@ -147,6 +155,22 @@ def transcribe_long(read: Callable[[np.ndarray], str], audio: np.ndarray) -> str
     return normalize(" ".join(t for t in texts if t))
 
 
+def tailscale_cli() -> str:
+    return shutil.which("tailscale") or r"C:\Program Files\Tailscale\tailscale.exe"
+
+
+def tailscale_login() -> str:
+    """This computer's Tailscale user (its login), or "" without Tailscale."""
+    try:
+        out = subprocess.run([tailscale_cli(), "status", "--json"], capture_output=True, text=True, timeout=6,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        data = json.loads(out.stdout)
+        user = str(data.get("Self", {}).get("UserID", ""))
+        return str((data.get("User") or {}).get(user, {}).get("LoginName", ""))
+    except (OSError, ValueError, subprocess.SubprocessError, AttributeError):
+        return ""
+
+
 class PhoneServer:
     def __init__(self, manager: "Manager", port: int) -> None:
         self.manager = manager
@@ -154,6 +178,7 @@ class PhoneServer:
         self.pairing = Pairing()
         self.jobs: queue.Queue = queue.Queue()
         self.icons: dict[str, bytes] = {}
+        self.owners: set[str] = set(manager.config.data.get("phone", {}).get("users", []))
         self._httpd: ThreadingHTTPServer | None = None
 
     # life ----------------------------------------------------------------------
@@ -166,8 +191,16 @@ class PhoneServer:
         self._httpd.daemon_threads = True
         self.port = self._httpd.server_address[1]
         threading.Thread(target=self._httpd.serve_forever, name="phone", daemon=True).start()
+        threading.Thread(target=self._find_owner, name="phone-owner", daemon=True).start()
         log.info("phone server on 127.0.0.1:%d", self.port)
         return True
+
+    def _find_owner(self) -> None:
+        """The Tailscale user this computer belongs to: their devices need no pairing."""
+        login = tailscale_login()
+        if login:
+            self.owners.add(login)
+            log.info("phone: devices of %s need no pairing", login)
 
     def stop(self) -> None:
         if self._httpd is not None:
@@ -230,11 +263,34 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
         def _host_ok(self) -> bool:
             """Only the names this server is meant to be reached by: no other
             site can point its own name at it (DNS rebinding)."""
-            host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+            host = self._host()
             allowed = manager.config.data.get("phone", {}).get("hosts", [])
             return host in ("localhost", "127.0.0.1", "::1") or host.endswith(".ts.net") or host in allowed
 
+        def _host(self) -> str:
+            return (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+
+        def _from_page(self) -> bool:
+            """Sent by the orb page itself, not by another site in the same
+            browser: the custom header needs the page's own origin."""
+            if self.headers.get("X-Orbs") != "1":
+                return False
+            if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+                return False
+            origin = self.headers.get("Origin")
+            if origin:
+                origin_host = origin.split("://", 1)[-1].split("/", 1)[0].rsplit(":", 1)[0].strip("[]").lower()
+                return origin_host == self._host()
+            return True
+
+        def _via_tailscale(self) -> bool:
+            """Through tailscale serve, from a device of the computer's own user."""
+            login = (self.headers.get("Tailscale-User-Login") or "").strip()
+            return self._host().endswith(".ts.net") and bool(login) and login in server.owners
+
         def _authorized(self) -> bool:
+            if self._via_tailscale():
+                return True
             auth = self.headers.get("Authorization") or ""
             token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
             return server.pairing.check(token)
@@ -267,6 +323,8 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 return self._send(200, icon, "image/png")
             if not path.startswith("/api/"):
                 return self._json(404, {"error": "not found"})
+            if not self._from_page():
+                return self._json(403, {"error": "not from the orb page"})
             if not self._authorized():
                 return self._json(401, {"error": "pair this phone first"})
             if path == "/api/orbs":
@@ -283,6 +341,8 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
             if not self._host_ok():
                 return self._json(403, {"error": "host"})
             path = self.path.split("?", 1)[0]
+            if not self._from_page():
+                return self._json(403, {"error": "not from the orb page"})
             try:
                 body = self._body()
             except ValueError:
