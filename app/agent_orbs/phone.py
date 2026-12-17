@@ -54,6 +54,8 @@ log = logging.getLogger("orbs.phone")
 
 WEB = Path(__file__).with_name("phone_web")
 TOKENS = paths.ROOT / "phone.json"
+APK = paths.ROOT / "orbs.apk"  # the Android app, when one was built (android/)
+WAIT_S = 25.0  # a waiting request for the orb list answers at the latest after this
 CODE_S = 300  # a pairing code lasts five minutes
 CODE_TRIES = 5
 MAX_BODY = 24 * 1024 * 1024  # about 12 minutes of speech, or a large photo
@@ -259,6 +261,19 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
         def _json(self, status: int, value: Any) -> None:
             self._send(status, json.dumps(value).encode(), "application/json")
 
+        def _orbs(self, query: str) -> dict:
+            """The orb list; with ?wait=<sig>, only once it differs from that
+            one (or after 25 s): how the Android app learns of a new answer."""
+            params = dict(part.split("=", 1) for part in query.split("&") if "=" in part)
+            waited = unquote(params.get("wait", ""))
+            until = time.monotonic() + min(WAIT_S, float(params.get("timeout", WAIT_S) or WAIT_S))
+            while True:
+                orbs = server.call(manager.phone_orbs)
+                sig = hashlib.sha1(json.dumps(orbs, sort_keys=True).encode()).hexdigest()[:16]
+                if not waited or sig != waited or time.monotonic() >= until:
+                    return {"orbs": orbs, "sig": sig, "apk": APK.exists()}
+                time.sleep(1.0)
+
         # checks ------------------------------------------------------------
         def _host_ok(self) -> bool:
             """Only the names this server is meant to be reached by: no other
@@ -315,6 +330,11 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
             if path in static:
                 name, kind = static[path]
                 return self._send(200, (WEB / name).read_bytes(), kind)
+            if path == "/orbs.apk":  # the Android app: only inside the private network
+                if not APK.exists():
+                    return self._json(404, {"error": "no app built"})
+                return self._send(200, APK.read_bytes(), "application/vnd.android.package-archive",
+                                  {"Content-Disposition": 'attachment; filename="orbs.apk"'})
             if path in ("/icon-192.png", "/icon-512.png"):
                 icon = server.icons.get(path)
                 if icon is None:
@@ -328,7 +348,7 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
             if not self._authorized():
                 return self._json(401, {"error": "pair this phone first"})
             if path == "/api/orbs":
-                return self._json(200, {"orbs": server.call(manager.phone_orbs)})
+                return self._json(200, self._orbs(self.path.split("?", 1)[1] if "?" in self.path else ""))
             match = re.fullmatch(r"/api/orbs/([^/]+)/audio", path)
             if match:
                 state, wav = server.call(manager.phone_audio, unquote(match.group(1)))

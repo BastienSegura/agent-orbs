@@ -29,6 +29,10 @@ To unpair every phone paired with a code, delete `phone.json` in the data folder
   - **a photo**, which waits for your next prompt like a file dropped on the orb.
 - While the session works, what you send waits as a note for your next prompt; the orb says so.
 
+## The Android app
+
+A small native app does the same, plus a **notification when an orb has a new answer or waits for you**, even with the app closed: see [android/README.md](../android/README.md). The orb app serves the latest build at `/orbs.apk`, and the web page links to it.
+
 ## How it is built
 
 `app/agent_orbs/phone.py` and `app/agent_orbs/phone_web/`. The server runs in the orb app on worker threads; anything that touches the orbs is queued to the Qt thread. Who may call: a request through `tailscale serve` from a device of the computer's own Tailscale user (Tailscale's identity header, which clients can't set; the user is read from `tailscale status` at start, or listed in `"phone": {"users": [...]}`), or one with the token a phone got by pairing (kept hashed in `phone.json`). Every API call must also carry an `X-Orbs` header and, if the browser names its origin, come from the page itself, so another site open in the same browser can't send anything; and only the names `localhost`, `127.0.0.1` and `*.ts.net` are answered, so no web page can reach it through another name. The phone sends speech as 16 kHz, 16-bit mono audio; recordings longer than 85 s are read in pieces of at most a minute cut at pauses.
@@ -36,7 +40,8 @@ To unpair every phone paired with a code, delete `phone.json` in the data folder
 | Request | What it does |
 | --- | --- |
 | `POST /api/pair` `{"code"}` | Without Tailscale: the six-digit code, once: `{"token"}`. |
-| `GET /api/orbs` | Every orb: id, title, four colours, state, latest answer, last prompt, how much waits for the next prompt. |
+| `GET /api/orbs` | Every orb: id, title, four colours, state, latest answer, last prompt, how much waits for the next prompt; with a signature `sig` and whether the Android app can be downloaded (`apk`). With `?wait=<sig>`, it answers only once something changed, or after 25 s: how the Android app learns of a new answer without asking every second. |
+| `GET /orbs.apk` | The Android app, if one was built (`orbs.apk` in the data folder). |
 | `GET /api/orbs/<id>/audio` | The answer as WAV (200), still being made (202), or nothing (404). |
 | `POST /api/orbs/<id>/say` | Speech; answers `{"result": "sent" | "note" | …, "text"}`. |
 | `POST /api/orbs/<id>/text` | `{"text"}`, the same way. |

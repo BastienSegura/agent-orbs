@@ -12,7 +12,7 @@ Works with **Claude Code**, **Codex** and **OpenCode**, on **Windows, macOS and 
 - **Click to listen:** the agent writes a short spoken version of each answer (1-3 plain sentences); the orb renders it in the background and plays it when you click. Your written reply stays complete.
 - **Reply box:** double-click an orb to read its answer silently and type a reply in a small panel above it; Escape gives the keyboard back to your app, and drafts are kept per orb.
 - **Drop context on an orb:** files, images, links or text dropped on an orb (or pasted into its reply box) go in front of your next prompt.
-- **On your phone:** leave the computer on and hear and answer your orbs from your phone, over a private network such as Tailscale. See [phone](docs/phone.md).
+- **On your phone:** leave the computer on and hear and answer your orbs from your phone, over a private network such as Tailscale, in the browser or with a small Android app that notifies you of new answers. See [phone](docs/phone.md).
 - **Looks:** clouds or a spiral theme, classic or muted executive palettes, and a shuffle.
 - **Hold to talk:** hold the orb, speak as long as you like, click to send. The words appear live, and your text goes to that session as your prompt; while it works, what you say waits as a note in front of your next prompt. Local speech-to-text (Parakeet), English, French and more.
 - **Questions don't get lost:** when the agent asks you something, needs a plan approved or wants a permission, the orb chimes and reads the question and its choices.

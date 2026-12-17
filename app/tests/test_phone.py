@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -188,3 +189,22 @@ def test_other_sites_in_the_same_browser_are_refused(server):
     assert ask(server, "GET", "/api/orbs", token=token, headers={"Origin": "http://127.0.0.1"})[0] == 200
     text = json.dumps({"text": "rm everything"}).encode()
     assert ask(server, "POST", "/api/orbs/x/text", text, token=token, kind="text/plain", page=False)[0] == 403
+
+
+def test_waiting_for_a_change_and_the_android_app(server, manager, monkeypatch, tmp_path):
+    token = paired(server)
+    first = json.loads(ask(server, "GET", "/api/orbs", token=token)[1])
+    assert first["sig"] and first["apk"] is False
+    started = time.monotonic()
+    again = json.loads(ask(server, "GET", f"/api/orbs?wait={first['sig']}&timeout=1.5", token=token)[1])
+    assert again["sig"] == first["sig"] and time.monotonic() - started >= 1.4  # nothing changed: it waited
+    write_session("w1", title="A new orb")
+    manager._poll()
+    changed = json.loads(ask(server, "GET", f"/api/orbs?wait={first['sig']}", token=token)[1])
+    assert changed["sig"] != first["sig"] and any(o["id"] == "w1" for o in changed["orbs"])
+    apk = tmp_path / "orbs.apk"
+    monkeypatch.setattr(phone, "APK", apk)
+    assert ask(server, "GET", "/orbs.apk")[0] == 404
+    apk.write_bytes(b"PK fake apk")
+    status, body, kind = ask(server, "GET", "/orbs.apk")
+    assert status == 200 and body == b"PK fake apk" and kind == "application/vnd.android.package-archive"

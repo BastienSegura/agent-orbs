@@ -23,6 +23,8 @@
   header h1 { margin: 0; font-size: 26px; font-weight: 650; letter-spacing: -0.01em; }
   header .link { font-size: 13px; color: var(--faint); }
   header .link.down { color: var(--coral); }
+  #get-app { display: block; margin: 0 12px 8px; padding: 12px 14px; border-radius: 14px; background: #1f2a44;
+             color: #cfe0ff; text-decoration: none; font-size: 14px; }
 
   #list { padding: 4px 12px 40px; display: flex; flex-direction: column; gap: 8px; }
   .row { display: flex; gap: 14px; align-items: center; width: 100%; text-align: left;
@@ -99,6 +101,7 @@
 
 <div id="home" hidden>
   <header><h1>Orbs</h1><span class="link" id="link">connecting…</span></header>
+  <a id="get-app" href="/orbs.apk" hidden>Get the Android app: notifications, and more</a>
   <main id="list"></main>
 </div>
 
@@ -256,6 +259,7 @@ async function refresh() {
     const changed = signature !== refresh.last
     refresh.last = signature
     orbs = data.orbs || []
+    $('#get-app').hidden = !data.apk
     $('#link').textContent = 'connected'
     $('#link').classList.remove('down')
     for (const o of orbs) {

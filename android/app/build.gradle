@@ -1,0 +1,20 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace 'dev.agentorbs.phone'
+    compileSdk 36
+    buildToolsVersion '36.1.0'  // the Windows build tools here (35.0.0 holds Linux ones)
+
+    defaultConfig {
+        applicationId 'dev.agentorbs.phone'
+        minSdk 29
+        targetSdk 36
+        versionCode 1
+        versionName '0.1'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

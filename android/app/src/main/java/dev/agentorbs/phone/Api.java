@@ -1,0 +1,149 @@
+package dev.agentorbs.phone;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.UnsupportedEncodingException;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * The orb app on the computer (docs/phone.md), reached at its Tailscale
+ * address. Tailscale tells the computer who is asking, so no token is needed;
+ * every call carries the X-Orbs header the computer expects.
+ */
+final class Api {
+    static final String PREFS = "orbs";
+
+    private Api() {
+    }
+
+    static SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    /** The computer's address, like https://laptop.tail1234.ts.net, or "". */
+    static String base(Context c) {
+        return prefs(c).getString("base", "");
+    }
+
+    static void setBase(Context c, String address) {
+        String base = address.trim();
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        if (!base.isEmpty() && !base.contains("://")) {
+            base = "https://" + base;
+        }
+        prefs(c).edit().putString("base", base).apply();
+    }
+
+    static String enc(String text) {
+        try {
+            return URLEncoder.encode(text, "UTF-8");
+        } catch (UnsupportedEncodingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static final class Reply {
+        final int status;
+        final byte[] body;
+
+        Reply(int status, byte[] body) {
+            this.status = status;
+            this.body = body;
+        }
+
+        JSONObject json() throws Exception {
+            return new JSONObject(new String(body, StandardCharsets.UTF_8));
+        }
+    }
+
+    static Reply call(Context c, String method, String path, byte[] body, String type, int readTimeoutMs)
+            throws IOException {
+        String base = base(c);
+        if (base.isEmpty()) {
+            throw new IOException("no address");
+        }
+        HttpURLConnection http = (HttpURLConnection) new URL(base + path).openConnection();
+        try {
+            http.setRequestMethod(method);
+            http.setConnectTimeout(10_000);
+            http.setReadTimeout(readTimeoutMs);
+            http.setRequestProperty("X-Orbs", "1");
+            if (body != null) {
+                http.setDoOutput(true);
+                http.setRequestProperty("Content-Type", type);
+                http.setFixedLengthStreamingMode(body.length);
+                try (OutputStream out = http.getOutputStream()) {
+                    out.write(body);
+                }
+            }
+            int status = http.getResponseCode();
+            InputStream in = status >= 400 ? http.getErrorStream() : http.getInputStream();
+            return new Reply(status, in == null ? new byte[0] : readAll(in));
+        } finally {
+            http.disconnect();
+        }
+    }
+
+    static byte[] readAll(InputStream in) throws IOException {
+        try (InputStream input = in) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[16 * 1024];
+            int n;
+            while ((n = input.read(buffer)) > 0) {
+                out.write(buffer, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    /** The orb list; with a signature, only once it changed (or after about 25 s). */
+    static JSONObject orbs(Context c, String waitFor) throws Exception {
+        String path = "/api/orbs" + (waitFor == null || waitFor.isEmpty() ? "" : "?wait=" + enc(waitFor));
+        Reply reply = call(c, "GET", path, null, null, 45_000);
+        if (reply.status != 200) {
+            throw new IOException("HTTP " + reply.status);
+        }
+        return reply.json();
+    }
+
+    static JSONObject post(Context c, String path, byte[] body, String type, int readTimeoutMs) throws Exception {
+        Reply reply = call(c, "POST", path, body, type, readTimeoutMs);
+        try {
+            return reply.json();
+        } catch (Exception e) {
+            return new JSONObject().put("result", "failed");
+        }
+    }
+
+    /** What the computer said about a message, in words. */
+    static String describe(JSONObject reply) {
+        switch (reply.optString("result")) {
+            case "sent":
+                return "Sent";
+            case "note":
+                return "Kept as a note for your next prompt";
+            case "empty":
+                return "Nothing heard";
+            case "gone":
+                return "That orb is gone";
+            case "unsupported":
+                return "This session can't take messages";
+            case "attached":
+                return "Attached: it goes with your next prompt";
+            default:
+                return "Not sent";
+        }
+    }
+}

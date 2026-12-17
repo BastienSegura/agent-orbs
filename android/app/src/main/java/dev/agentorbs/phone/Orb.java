@@ -1,0 +1,84 @@
+package dev.agentorbs.phone;
+
+import android.graphics.Color;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** One orb as the computer describes it (GET /api/orbs). */
+final class Orb {
+    String id = "";
+    String title = "";
+    String state = "idle"; // new, working, waiting, idle
+    String summary = "";
+    String lastPrompt = "";
+    int staged;
+    boolean notes; // it works: what is sent waits as a note
+    final int[] colors = {0xFF0D7DFF, 0xFF47B8FF, 0xFFBDEDFF, 0xFFFAFCFA}; // deep, mid, light, cloud
+
+    static List<Orb> parse(JSONArray array) throws JSONException {
+        List<Orb> orbs = new ArrayList<>();
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject o = array.getJSONObject(i);
+            Orb orb = new Orb();
+            orb.id = o.optString("id");
+            orb.title = o.optString("title");
+            orb.state = o.optString("state", "idle");
+            orb.summary = o.optString("summary");
+            orb.lastPrompt = o.optString("lastPrompt");
+            orb.staged = o.optInt("staged");
+            orb.notes = o.optBoolean("notes");
+            JSONArray colors = o.optJSONArray("colors");
+            if (colors != null) {
+                for (int k = 0; k < Math.min(4, colors.length()); k++) {
+                    try {
+                        orb.colors[k] = Color.parseColor(colors.getString(k));
+                    } catch (IllegalArgumentException ignored) {
+                        // keep the default
+                    }
+                }
+            }
+            orbs.add(orb);
+        }
+        return orbs;
+    }
+
+    static Orb find(List<Orb> orbs, String id) {
+        for (Orb orb : orbs) {
+            if (orb.id.equals(id)) {
+                return orb;
+            }
+        }
+        return null;
+    }
+
+    boolean hasNews() {
+        return "new".equals(state) || "waiting".equals(state);
+    }
+
+    String stateLine() {
+        String label;
+        switch (state) {
+            case "new":
+                label = "New answer";
+                break;
+            case "working":
+                label = "Working…";
+                break;
+            case "waiting":
+                label = "Waiting for you";
+                break;
+            default:
+                label = "";
+        }
+        if (staged > 0) {
+            String waiting = staged + " waiting for your next prompt";
+            label = label.isEmpty() ? waiting : label + " · " + waiting;
+        }
+        return label;
+    }
+}
