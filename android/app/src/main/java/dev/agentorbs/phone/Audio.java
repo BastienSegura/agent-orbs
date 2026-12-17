@@ -1,0 +1,294 @@
+package dev.agentorbs.phone;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaPlayer;
+import android.media.MediaRecorder;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.WindowManager;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Hearing an orb and talking to it, as on the computer: one answer plays at a
+ * time; the microphone records 16 kHz mono for the computer's speech model,
+ * and sending hands the words to the orb's session (or keeps them as a note).
+ */
+final class Audio {
+    interface Listener {
+        /** what: "preparing", "playing", "stopped", or a problem in words. */
+        void onPlay(String id, String what);
+
+        void onRecord(String id, boolean on);
+
+        /** After a send: what happened, and the words the computer read. */
+        void onSent(String id, String message, String words);
+    }
+
+    static final int RATE = 16_000;
+    static final int ASK_MIC = 2;
+
+    private final Activity activity;
+    private final Listener listener;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService io = Executors.newFixedThreadPool(2);
+
+    private MediaPlayer player;
+    private String playingId;
+    private String fetchingId;
+
+    private AudioRecord recorder;
+    private Thread thread;
+    private volatile boolean recording;
+    private volatile int level;
+    private ByteArrayOutputStream pcm;
+    private long started;
+    private String recordingId;
+    private String sendingId;
+    private String wantMic; // an orb waiting for the microphone permission
+
+    Audio(Activity activity, Listener listener) {
+        this.activity = activity;
+        this.listener = listener;
+    }
+
+    String playing() {
+        return playingId;
+    }
+
+    String fetching() {
+        return fetchingId;
+    }
+
+    String recording() {
+        return recording ? recordingId : null;
+    }
+
+    String sending() {
+        return sendingId;
+    }
+
+    int level() {
+        return level;
+    }
+
+    long elapsedMs() {
+        return recording ? SystemClock.elapsedRealtime() - started : 0;
+    }
+
+    void release() {
+        if (recording) {
+            stopRecord(false);
+        }
+        stopPlay();
+        io.shutdownNow();
+    }
+
+    // hearing ---------------------------------------------------------------------
+    /** Plays the orb's latest answer; again while it plays: stops it. */
+    void play(String id) {
+        if (id.equals(playingId)) {
+            stopPlay();
+            return;
+        }
+        if (fetchingId != null || recording) {
+            return;
+        }
+        stopPlay();
+        fetchingId = id;
+        listener.onPlay(id, "preparing");
+        File wav = new File(activity.getCacheDir(), "answer.wav");
+        io.execute(() -> {
+            String problem = null;
+            try {
+                for (int i = 0; ; i++) { // the computer makes the voice if it hasn't yet
+                    Api.Reply reply = Api.call(activity, "GET", "/api/orbs/" + Api.enc(id) + "/audio", null, null, 30_000);
+                    if (reply.status == 200) {
+                        try (FileOutputStream out = new FileOutputStream(wav)) {
+                            out.write(reply.body);
+                        }
+                        break;
+                    }
+                    if (reply.status != 202 || i >= 90) {
+                        problem = "Nothing to hear yet";
+                        break;
+                    }
+                    Thread.sleep(1000);
+                }
+            } catch (Exception e) {
+                problem = "The laptop can't be reached";
+            }
+            String failed = problem;
+            ui.post(() -> {
+                fetchingId = null;
+                if (failed != null) {
+                    listener.onPlay(id, failed);
+                } else if (!recording) {
+                    start(id, wav);
+                }
+            });
+        });
+    }
+
+    private void start(String id, File wav) {
+        try {
+            player = new MediaPlayer();
+            player.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build());
+            player.setDataSource(wav.getPath());
+            player.setOnCompletionListener(p -> stopPlay());
+            player.prepare();
+            player.start();
+            playingId = id;
+            listener.onPlay(id, "playing");
+        } catch (Exception e) {
+            stopPlay();
+            listener.onPlay(id, "Could not play it");
+        }
+    }
+
+    void stopPlay() {
+        String id = playingId;
+        if (player != null) {
+            try {
+                player.release();
+            } catch (Exception ignored) {
+                // already gone
+            }
+            player = null;
+        }
+        playingId = null;
+        if (id != null) {
+            listener.onPlay(id, "stopped");
+        }
+    }
+
+    // talking ---------------------------------------------------------------------
+    /** Starts listening for this orb; false if the microphone isn't allowed yet. */
+    boolean startRecord(String id) {
+        if (recording || sendingId != null) {
+            return false;
+        }
+        if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            wantMic = id;
+            activity.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, ASK_MIC);
+            return false;
+        }
+        int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+        try {
+            recorder = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, RATE));
+            recorder.startRecording();
+        } catch (Exception e) {
+            listener.onSent(id, "The microphone can't be used", "");
+            return false;
+        }
+        stopPlay(); // talking stops the voice, as on the computer
+        pcm = new ByteArrayOutputStream();
+        recordingId = id;
+        recording = true;
+        started = SystemClock.elapsedRealtime();
+        AudioRecord source = recorder;
+        ByteArrayOutputStream sink = pcm;
+        thread = new Thread(() -> {
+            byte[] buffer = new byte[3200];
+            while (recording) {
+                int n = source.read(buffer, 0, buffer.length);
+                if (n > 0) {
+                    synchronized (sink) {
+                        sink.write(buffer, 0, n);
+                    }
+                    long sum = 0;
+                    for (int i = 0; i + 1 < n; i += 8) {
+                        int sample = (short) ((buffer[i] & 0xFF) | (buffer[i + 1] << 8));
+                        sum += (long) sample * sample;
+                    }
+                    double rms = Math.sqrt(sum / Math.max(1.0, n / 8.0)) / 32768.0;
+                    level = (int) Math.min(100, rms * 400);
+                }
+            }
+        }, "orb-mic");
+        thread.start();
+        activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        listener.onRecord(id, true);
+        return true;
+    }
+
+    /** From the activity's permission answer: start what was asked. */
+    void onPermission(int code, int[] results) {
+        if (code == ASK_MIC && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED && wantMic != null) {
+            String id = wantMic;
+            wantMic = null;
+            startRecord(id);
+        }
+    }
+
+    /** Stops listening; sends what was said, or drops it. */
+    void stopRecord(boolean send) {
+        if (!recording) {
+            return;
+        }
+        String id = recordingId;
+        recording = false;
+        try {
+            thread.join(500);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        try {
+            recorder.stop();
+        } catch (Exception ignored) {
+            // stopped already
+        }
+        recorder.release();
+        recorder = null;
+        level = 0;
+        activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        listener.onRecord(id, false);
+        if (!send) {
+            listener.onSent(id, "Cancelled", "");
+            return;
+        }
+        byte[] audio;
+        synchronized (pcm) {
+            audio = pcm.toByteArray();
+        }
+        if (audio.length < RATE * 2 * 0.4) {
+            listener.onSent(id, "Too short: nothing sent", "");
+            return;
+        }
+        sendingId = id;
+        io.execute(() -> {
+            String message;
+            String words = "";
+            try {
+                JSONObject reply = Api.post(activity, "/api/orbs/" + Api.enc(id) + "/say", audio,
+                        "application/octet-stream", 180_000);
+                words = reply.optString("text");
+                message = Api.describe(reply);
+            } catch (Exception e) {
+                message = "Not sent: the laptop can't be reached";
+            }
+            String shown = message;
+            String said = words;
+            ui.post(() -> {
+                sendingId = null;
+                listener.onSent(id, shown, said);
+            });
+        });
+    }
+}

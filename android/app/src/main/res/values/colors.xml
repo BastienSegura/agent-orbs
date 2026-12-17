@@ -8,4 +8,6 @@
     <color name="faint">#6F7684</color>
     <color name="coral">#FF6F8A</color>
     <color name="accent">#5B8CFF</color>
+    <color name="coral_text">#E03861</color>
+    <color name="grey_text">#737885</color>
 </resources>

@@ -11,44 +11,64 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
+import android.view.GestureDetector;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
-import android.widget.ListView;
+import android.widget.GridView;
 import android.widget.TextView;
 
 import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Every orb on the computer, the most recently active first. */
-public class MainActivity extends Activity {
+/**
+ * All the orbs at once, used like the orbs on the computer: tap to hear the
+ * answer (tap again to stop), hold to talk (it turns coral; let go and keep
+ * talking, then tap it to send), double tap to type or send a photo. A white
+ * card at the bottom says what is happening, like the orb's card on the
+ * computer.
+ */
+public class MainActivity extends Activity implements Audio.Listener {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Adapter adapter = new Adapter();
+    private final Runnable hideCard = () -> this.card.setVisibility(View.GONE);
+    private Audio audio;
+    private GridView grid;
     private TextView status;
+    private View card;
+    private TextView cardTitle, cardStatus, cardText, cardCancel;
     private boolean resumed;
-    private String shownSig = "";
     private int chain; // one polling loop at a time
+    private String shownSig = "";
+    private long sentAt; // the tap that sent is not also a tap to listen
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         setContentView(R.layout.activity_main);
+        audio = new Audio(this, this);
         status = findViewById(R.id.status);
-        ListView list = findViewById(R.id.list);
-        list.setAdapter(adapter);
-        list.setEmptyView(findViewById(R.id.empty));
-        list.setOnItemClickListener((parent, view, position, id) -> {
-            Orb orb = adapter.orbs.get(position);
-            startActivity(new Intent(this, OrbActivity.class).putExtra(OrbActivity.EXTRA_ID, orb.id));
-        });
+        grid = findViewById(R.id.grid);
+        grid.setAdapter(adapter);
+        grid.setEmptyView(findViewById(R.id.empty));
+        card = findViewById(R.id.card);
+        cardTitle = findViewById(R.id.card_title);
+        cardStatus = findViewById(R.id.card_status);
+        cardText = findViewById(R.id.card_text);
+        cardCancel = findViewById(R.id.card_cancel);
+        cardCancel.setOnClickListener(v -> audio.stopRecord(false));
         findViewById(R.id.settings).setOnClickListener(v -> settings());
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -66,20 +86,41 @@ public class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         poll(++chain);
+        tick();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         resumed = false;
+        if (audio.recording() != null) {
+            audio.stopRecord(true); // leaving the app ends the talk: what was said is sent
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (audio.recording() != null) {
+            audio.stopRecord(false);
+            return;
+        }
+        super.onBackPressed();
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        audio.release();
         io.shutdownNow();
     }
 
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        audio.onPermission(code, results);
+    }
+
+    // the orbs, every two seconds while the app is in front -----------------------
     private void poll(int mine) {
         if (!resumed || mine != chain || Api.base(this).isEmpty()) {
             return;
@@ -107,7 +148,130 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** The computer's address, and the battery setting the notifications need. */
+    /** The live part: who speaks, who listens, the timer and the voice level. */
+    private void tick() {
+        if (!resumed) {
+            return;
+        }
+        for (int i = 0; i < grid.getChildCount(); i++) {
+            View cell = grid.getChildAt(i);
+            Object id = cell.getTag();
+            if (id instanceof String) {
+                live(cell.findViewById(R.id.orb), (String) id);
+            }
+        }
+        String talking = audio.recording();
+        if (talking != null) {
+            long s = audio.elapsedMs() / 1000;
+            cardStatus.setText(String.format(Locale.ROOT, "Listening · %d:%02d · tap the orb to send", s / 60, s % 60));
+        }
+        ui.postDelayed(this::tick, 120);
+    }
+
+    private void live(OrbView view, String id) {
+        boolean busy = id.equals(audio.sending()) || id.equals(audio.fetching());
+        view.setLive(id.equals(audio.playing()), id.equals(audio.recording()), busy,
+                id.equals(audio.recording()) ? audio.level() : 0);
+    }
+
+    // gestures, as on the computer ------------------------------------------------
+    private void tap(Orb orb) {
+        if (SystemClock.elapsedRealtime() - sentAt < 800 || audio.recording() != null) {
+            return;
+        }
+        if (orb.id.equals(audio.playing())) {
+            audio.stopPlay();
+            return;
+        }
+        if ("working".equals(orb.state)) { // like on the computer: a working orb has nothing new to say
+            showCard(orb, "Working…", false, orb.lastPrompt, 4000);
+            return;
+        }
+        audio.play(orb.id);
+    }
+
+    private void hold(Orb orb, View cell) {
+        if (audio.recording() != null || audio.sending() != null) {
+            return;
+        }
+        cell.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        audio.startRecord(orb.id);
+    }
+
+    private void tapWhileTalking(Orb orb) {
+        if (orb.id.equals(audio.recording())) {
+            sentAt = SystemClock.elapsedRealtime();
+            audio.stopRecord(true);
+        }
+    }
+
+    private void open(Orb orb) {
+        if (audio.recording() == null) {
+            startActivity(new Intent(this, OrbActivity.class).putExtra(OrbActivity.EXTRA_ID, orb.id));
+        }
+    }
+
+    // the card ---------------------------------------------------------------------
+    private Orb orb(String id) {
+        Orb found = Orb.find(adapter.orbs, id);
+        if (found == null) {
+            found = new Orb();
+            found.id = id;
+        }
+        return found;
+    }
+
+    private void showCard(Orb orb, String line, boolean coral, String text, long hideAfterMs) {
+        ui.removeCallbacks(hideCard);
+        card.setVisibility(View.VISIBLE);
+        cardTitle.setText(orb.title);
+        cardStatus.setText(line);
+        cardStatus.setTextColor(getColor(coral ? R.color.coral_text : R.color.grey_text));
+        cardText.setText(text);
+        cardText.setVisibility(text == null || text.isEmpty() ? View.GONE : View.VISIBLE);
+        cardCancel.setVisibility(orb.id.equals(audio.recording()) ? View.VISIBLE : View.GONE);
+        if (hideAfterMs > 0) {
+            ui.postDelayed(hideCard, hideAfterMs);
+        }
+    }
+
+    @Override
+    public void onPlay(String id, String what) {
+        Orb orb = orb(id);
+        switch (what) {
+            case "preparing":
+                showCard(orb, "Preparing the voice…", false, "", 0);
+                break;
+            case "playing":
+                showCard(orb, "Speaking · tap the orb to stop", false, orb.summary, 0);
+                break;
+            case "stopped":
+                ui.postDelayed(hideCard, 1200);
+                break;
+            default:
+                showCard(orb, what, false, "", 3000);
+        }
+    }
+
+    @Override
+    public void onRecord(String id, boolean on) {
+        if (on) {
+            Orb orb = orb(id);
+            showCard(orb, "Listening · tap the orb to send", true,
+                    orb.notes ? "It is working: what you say waits as a note for your next prompt." : "", 0);
+        } else {
+            cardCancel.setVisibility(View.GONE);
+            cardStatus.setText("Reading it on the laptop…");
+            cardStatus.setTextColor(getColor(R.color.grey_text));
+        }
+    }
+
+    @Override
+    public void onSent(String id, String message, String words) {
+        showCard(orb(id), message, false, words == null || words.isEmpty() ? "" : "“" + words + "”", 5000);
+    }
+
+    // the computer's address --------------------------------------------------------
     private void settings() {
         EditText address = new EditText(this);
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -133,6 +297,7 @@ public class MainActivity extends Activity {
         dialog.show();
     }
 
+    // one cell per orb ----------------------------------------------------------------
     private final class Adapter extends BaseAdapter {
         List<Orb> orbs = new ArrayList<>();
 
@@ -157,22 +322,68 @@ public class MainActivity extends Activity {
         }
 
         @Override
-        public View getView(int position, View row, ViewGroup parent) {
-            if (row == null) {
-                row = getLayoutInflater().inflate(R.layout.row_orb, parent, false);
+        public View getView(int position, View cell, ViewGroup parent) {
+            if (cell == null) {
+                cell = getLayoutInflater().inflate(R.layout.cell_orb, parent, false);
+                View target = cell;
+                GestureDetector gestures = new GestureDetector(MainActivity.this,
+                        new GestureDetector.SimpleOnGestureListener() {
+                            private Orb current() {
+                                return Orb.find(orbs, String.valueOf(target.getTag()));
+                            }
+
+                            @Override
+                            public boolean onDown(MotionEvent e) {
+                                return true;
+                            }
+
+                            @Override
+                            public boolean onSingleTapUp(MotionEvent e) {
+                                Orb orb = current();
+                                if (orb != null && audio.recording() != null) {
+                                    tapWhileTalking(orb); // while listening, a tap sends at once
+                                }
+                                return true;
+                            }
+
+                            @Override
+                            public boolean onSingleTapConfirmed(MotionEvent e) {
+                                Orb orb = current();
+                                if (orb != null) {
+                                    tap(orb);
+                                }
+                                return true;
+                            }
+
+                            @Override
+                            public boolean onDoubleTap(MotionEvent e) {
+                                Orb orb = current();
+                                if (orb != null) {
+                                    open(orb);
+                                }
+                                return true;
+                            }
+
+                            @Override
+                            public void onLongPress(MotionEvent e) {
+                                Orb orb = current();
+                                if (orb != null) {
+                                    hold(orb, target);
+                                }
+                            }
+                        });
+                cell.setOnTouchListener((v, event) -> gestures.onTouchEvent(event));
             }
             Orb orb = orbs.get(position);
-            ((OrbView) row.findViewById(R.id.orb)).setOrb(orb);
-            ((TextView) row.findViewById(R.id.title)).setText(orb.title);
-            TextView state = row.findViewById(R.id.state);
+            cell.setTag(orb.id);
+            OrbView view = cell.findViewById(R.id.orb);
+            view.setOrb(orb);
+            live(view, orb.id);
+            ((TextView) cell.findViewById(R.id.title)).setText(orb.title);
+            TextView state = cell.findViewById(R.id.state);
             state.setText(orb.stateLine());
-            state.setVisibility(orb.stateLine().isEmpty() ? View.GONE : View.VISIBLE);
             state.setTextColor("new".equals(orb.state) ? orb.colors[2] : getColor(R.color.soft));
-            TextView summary = row.findViewById(R.id.summary);
-            String text = "working".equals(orb.state) ? orb.lastPrompt : orb.summary;
-            summary.setText(text);
-            summary.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
-            return row;
+            return cell;
         }
     }
 }

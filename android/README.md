@@ -6,8 +6,8 @@ It talks only to your computer's orb app, at its Tailscale address, so Tailscale
 
 ## What it does
 
-- **The list:** every orb on the computer in its colours, with its state and latest answer.
-- **An orb:** read its answer, **Listen** to it, answer by voice (tap to talk, tap to send; the computer reads it), by text, or with a photo, exactly like the web page.
+- **All your orbs at once,** used like on the computer: **tap** an orb to hear its answer (tap again to stop), **hold** it to talk (it turns coral and the phone buzzes; let go and keep talking, then **tap** it to send, or Cancel), **double tap** it to open its screen. A white card at the bottom says what is happening (preparing the voice, speaking, listening with a timer, sent, kept as a note), like the orb's card on the computer. The orbs breathe, send out ripples while an answer waits, turn an arc while they work, glow while they speak.
+- **An orb's screen** (double tap, or a notification): its whole answer, **Listen**, the microphone, typing, and a photo.
 - **Notifications:** a background link to the computer (Android shows it as a quiet "Orbs" notification) waits for changes; the computer answers as soon as an orb has a new answer or a question, and the app shows a notification with the orb's colour and its words. Tapping it opens that orb; hearing the answer anywhere (computer or phone) removes it.
 - **Settings** (the gear): the computer's address, and **Notifications in the background**, which asks Android not to put the app to sleep, so notifications keep coming when the phone is idle.
 

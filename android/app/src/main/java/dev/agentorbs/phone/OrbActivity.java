@@ -1,24 +1,15 @@
 package dev.agentorbs.phone;
 
-import android.Manifest;
 import android.app.Activity;
 import android.app.NotificationManager;
 import android.content.Intent;
-import android.content.pm.PackageManager;
-import android.media.AudioAttributes;
-import android.media.AudioFormat;
-import android.media.AudioRecord;
-import android.media.MediaPlayer;
-import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
-import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.ProgressBar;
@@ -27,9 +18,6 @@ import android.widget.Toast;
 
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -37,16 +25,15 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** One orb: its answer to read or hear, and three ways to answer it. */
-public class OrbActivity extends Activity {
+/** One orb, opened with a double tap or a notification: its whole answer, and typing or a photo. */
+public class OrbActivity extends Activity implements Audio.Listener {
     static final String EXTRA_ID = "orb";
-    private static final int RATE = 16_000; // what the computer's speech model reads
     private static final int PICK_PHOTO = 3;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final ExecutorService io = Executors.newFixedThreadPool(2);
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private Audio audio;
     private String id;
-    private Orb orb;
     private boolean resumed;
     private int chain;
 
@@ -56,21 +43,11 @@ public class OrbActivity extends Activity {
     private ProgressBar level;
     private EditText text;
 
-    private MediaPlayer player;
-    private boolean fetching;
-
-    private AudioRecord recorder;
-    private Thread recThread;
-    private volatile boolean recording;
-    private volatile int recLevel;
-    private ByteArrayOutputStream pcm;
-    private long recStarted;
-    private boolean sending;
-
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         setContentView(R.layout.activity_orb);
+        audio = new Audio(this, this);
         id = getIntent().getStringExtra(EXTRA_ID);
         orbView = findViewById(R.id.orb);
         title = findViewById(R.id.title);
@@ -85,18 +62,15 @@ public class OrbActivity extends Activity {
         text = findViewById(R.id.text);
 
         findViewById(R.id.back).setOnClickListener(v -> finish());
-        listen.setOnClickListener(v -> listen());
+        listen.setOnClickListener(v -> audio.play(id));
         mic.setOnClickListener(v -> {
-            if (sending) {
-                return;
-            }
-            if (recording) {
-                stopRec(true);
-            } else {
-                startRec();
+            if (audio.recording() != null) {
+                audio.stopRecord(true);
+            } else if (audio.sending() == null) {
+                audio.startRecord(id);
             }
         });
-        cancel.setOnClickListener(v -> stopRec(false));
+        cancel.setOnClickListener(v -> audio.stopRecord(false));
         findViewById(R.id.send).setOnClickListener(v -> sendText());
         findViewById(R.id.photo).setOnClickListener(v -> startActivityForResult(
                 new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), PICK_PHOTO));
@@ -127,29 +101,35 @@ public class OrbActivity extends Activity {
         super.onResume();
         resumed = true;
         poll(++chain);
+        tick();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         resumed = false;
+        if (audio.recording() != null) {
+            audio.stopRecord(true);
+        }
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (recording) {
-            stopRec(false);
-        }
-        stopPlayer();
+        audio.release();
         io.shutdownNow();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        audio.onPermission(code, results);
     }
 
     private void toast(String message) {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
-    // the orb's state, every two seconds while the screen shows it -------------
     private void poll(int mine) {
         if (!resumed || mine != chain) {
             return;
@@ -171,217 +151,68 @@ public class OrbActivity extends Activity {
             state.setText("This orb is gone");
             return;
         }
-        orb = found;
         orbView.setOrb(found);
         title.setText(found.title);
         String line = found.stateLine();
         state.setText(line.isEmpty() ? "Ready" : line);
-        if (!summary.getText().toString().equals(found.summary)) {
-            summary.setText(found.summary.isEmpty() ? "No answer yet." : found.summary);
+        String words = found.summary.isEmpty() ? "No answer yet." : found.summary;
+        if (!summary.getText().toString().equals(words)) {
+            summary.setText(words);
         }
         listen.setEnabled(!found.summary.isEmpty());
         listen.setAlpha(found.summary.isEmpty() ? 0.45f : 1f);
         hint.setText(found.notes ? "It is working: what you send waits as a note for your next prompt." : "");
     }
 
-    // listening: the computer makes the voice if it hasn't yet ------------------
-    private void listen() {
-        if (player != null) {
-            stopPlayer();
-            return;
-        }
-        if (fetching) {
-            return;
-        }
-        fetching = true;
-        listen.setText("Preparing the voice…");
-        io.execute(() -> {
-            String problem = null;
-            File wav = new File(getCacheDir(), "answer.wav");
-            try {
-                for (int i = 0; ; i++) {
-                    Api.Reply reply = Api.call(this, "GET", "/api/orbs/" + Api.enc(id) + "/audio", null, null, 30_000);
-                    if (reply.status == 200) {
-                        try (FileOutputStream out = new FileOutputStream(wav)) {
-                            out.write(reply.body);
-                        }
-                        break;
-                    }
-                    if (reply.status != 202 || i >= 90) {
-                        problem = "Nothing to play yet";
-                        break;
-                    }
-                    Thread.sleep(1000);
-                }
-            } catch (Exception e) {
-                problem = "The laptop can't be reached";
-            }
-            String failed = problem;
-            ui.post(() -> {
-                fetching = false;
-                if (failed != null) {
-                    listen.setText("▶  Listen");
-                    toast(failed);
-                } else {
-                    play(wav);
-                }
-            });
-        });
-    }
-
-    private void play(File wav) {
-        try {
-            player = new MediaPlayer();
-            player.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build());
-            player.setDataSource(wav.getPath());
-            player.setOnCompletionListener(p -> stopPlayer());
-            player.prepare();
-            player.start();
-            listen.setText("■  Stop");
-        } catch (Exception e) {
-            stopPlayer();
-            toast("Could not play it");
-        }
-    }
-
-    private void stopPlayer() {
-        if (player != null) {
-            try {
-                player.release();
-            } catch (Exception ignored) {
-                // already gone
-            }
-            player = null;
-        }
-        listen.setText("▶  Listen");
-    }
-
-    // talking: tap to start, tap again to send ----------------------------------
-    private void startRec() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 2);
-            return;
-        }
-        int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-        try {
-            recorder = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE,
-                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, RATE));
-            recorder.startRecording();
-        } catch (Exception e) {
-            toast("The microphone can't be used");
-            return;
-        }
-        stopPlayer();
-        pcm = new ByteArrayOutputStream();
-        recording = true;
-        recStarted = SystemClock.elapsedRealtime();
-        AudioRecord source = recorder;
-        ByteArrayOutputStream sink = pcm;
-        recThread = new Thread(() -> {
-            byte[] buffer = new byte[3200];
-            while (recording) {
-                int n = source.read(buffer, 0, buffer.length);
-                if (n > 0) {
-                    synchronized (sink) {
-                        sink.write(buffer, 0, n);
-                    }
-                    long sum = 0;
-                    for (int i = 0; i + 1 < n; i += 8) {
-                        int sample = (short) ((buffer[i] & 0xFF) | (buffer[i + 1] << 8));
-                        sum += (long) sample * sample;
-                    }
-                    double rms = Math.sqrt(sum / Math.max(1.0, n / 8.0)) / 32768.0;
-                    recLevel = (int) Math.min(100, rms * 400);
-                }
-            }
-        }, "orb-mic");
-        recThread.start();
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        mic.setBackgroundResource(R.drawable.bg_mic_on);
-        level.setVisibility(View.VISIBLE);
-        cancel.setVisibility(View.VISIBLE);
-        tick();
-    }
-
     private void tick() {
-        if (!recording) {
+        if (!resumed) {
             return;
         }
-        long s = (SystemClock.elapsedRealtime() - recStarted) / 1000;
-        rec.setText(String.format(Locale.ROOT, "%d:%02d · tap to send", s / 60, s % 60));
-        level.setProgress(recLevel);
-        ui.postDelayed(this::tick, 200);
-    }
-
-    private void stopRec(boolean send) {
-        if (!recording) {
-            return;
+        boolean talking = id.equals(audio.recording());
+        orbView.setLive(id.equals(audio.playing()), talking,
+                id.equals(audio.sending()) || id.equals(audio.fetching()), talking ? audio.level() : 0);
+        if (talking) {
+            long s = audio.elapsedMs() / 1000;
+            rec.setText(String.format(Locale.ROOT, "%d:%02d · tap to send", s / 60, s % 60));
+            level.setProgress(audio.level());
         }
-        recording = false;
-        try {
-            recThread.join(500);
-        } catch (InterruptedException ignored) {
-            Thread.currentThread().interrupt();
-        }
-        try {
-            recorder.stop();
-        } catch (Exception ignored) {
-            // stopped already
-        }
-        recorder.release();
-        recorder = null;
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        mic.setBackgroundResource(R.drawable.bg_mic);
-        level.setVisibility(View.GONE);
-        cancel.setVisibility(View.GONE);
-        rec.setText("Tap to talk");
-        if (!send) {
-            toast("Cancelled");
-            return;
-        }
-        byte[] audio;
-        synchronized (pcm) {
-            audio = pcm.toByteArray();
-        }
-        if (audio.length < RATE * 2 * 0.4) {
-            toast("Too short: nothing sent");
-            return;
-        }
-        sending = true;
-        mic.setAlpha(0.5f);
-        rec.setText("Reading it on the laptop…");
-        io.execute(() -> {
-            String message;
-            try {
-                JSONObject reply = Api.post(this, "/api/orbs/" + Api.enc(id) + "/say", audio,
-                        "application/octet-stream", 180_000);
-                String said = reply.optString("text");
-                message = Api.describe(reply) + (said.isEmpty() ? "" : ": “" + said + "”");
-            } catch (Exception e) {
-                message = "Not sent: the laptop can't be reached";
-            }
-            String shown = message;
-            ui.post(() -> {
-                sending = false;
-                mic.setAlpha(1f);
-                rec.setText("Tap to talk");
-                toast(shown);
-            });
-        });
+        ui.postDelayed(this::tick, 120);
     }
 
     @Override
-    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(code, permissions, results);
-        if (code == 2 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
-            startRec();
+    public void onPlay(String orbId, String what) {
+        switch (what) {
+            case "preparing":
+                listen.setText("Preparing the voice…");
+                break;
+            case "playing":
+                listen.setText("■  Stop");
+                break;
+            case "stopped":
+                listen.setText("▶  Listen");
+                break;
+            default:
+                listen.setText("▶  Listen");
+                toast(what);
         }
     }
 
-    // typing ---------------------------------------------------------------------
+    @Override
+    public void onRecord(String orbId, boolean on) {
+        mic.setBackgroundResource(on ? R.drawable.bg_mic_on : R.drawable.bg_mic);
+        level.setVisibility(on ? View.VISIBLE : View.GONE);
+        cancel.setVisibility(on ? View.VISIBLE : View.GONE);
+        rec.setText(on ? "0:00 · tap to send" : "Reading it on the laptop…");
+        mic.setAlpha(on ? 1f : 0.5f);
+    }
+
+    @Override
+    public void onSent(String orbId, String message, String words) {
+        mic.setAlpha(1f);
+        rec.setText("Tap to talk");
+        toast(message + (words == null || words.isEmpty() ? "" : ": “" + words + "”"));
+    }
+
     private void sendText() {
         String message = text.getText().toString().trim();
         if (message.isEmpty()) {
@@ -409,7 +240,6 @@ public class OrbActivity extends Activity {
         });
     }
 
-    // a photo: it waits for the next prompt, like a file dropped on the orb -------
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
