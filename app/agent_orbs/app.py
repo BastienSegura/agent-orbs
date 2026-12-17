@@ -272,6 +272,13 @@ class Manager(QObject):
         self._refresh(session.id)
 
     HISTORY_KEEP = 40
+    _NOTICES = re.compile(r"<(system-reminder|task-notification)>.*?</\1>", re.DOTALL)
+
+    @classmethod
+    def clean_prompt(cls, text: str) -> str:
+        """A prompt as I wrote it: without the notices the agent's app adds to it
+        (a turn another session's event started may hold nothing else)."""
+        return cls._NOTICES.sub("", text).strip()
 
     def _record_history(self, session: Session) -> None:
         """Each finished exchange (my prompt, the spoken answer, the written
@@ -283,7 +290,7 @@ class Manager(QObject):
         entry = {
             "id": session.reply_id,
             # seen while the next turn runs (the app started meanwhile): its prompt isn't known
-            "prompt": "" if session.working else session.last_prompt[:2000],
+            "prompt": "" if session.working else self.clean_prompt(session.last_prompt)[:2000],
             "spoken": spoken or fallback_text(session.reply_text),
             "reply": session.reply_text[:8000],
         }
@@ -1083,7 +1090,7 @@ class Manager(QObject):
                 "colors": [c.name() for c in orb.stops],
                 "state": state,
                 "summary": item.text if item else str(self.state.get(sid).get("lastSpoken", "")),
-                "lastPrompt": session.last_prompt[:2000],
+                "lastPrompt": self.clean_prompt(session.last_prompt)[:2000],
                 "staged": self.note_count(sid),
                 "notes": self._takes_note(session),
                 "active": int(float(self.state.get(sid).get("active", 0))),  # epoch s: the list's time
@@ -1583,7 +1590,7 @@ class Manager(QObject):
                 return f"Approval needed to {session.waiting_detail}."
             return "The agent is waiting for you."
         if session.working:
-            return session.last_prompt
+            return self.clean_prompt(session.last_prompt)
         if orb.mode == "idle" and (held or now - orb.hover_since >= 1.5):
             return self.state.get(orb.sid).get("lastSpoken", "")
         return ""

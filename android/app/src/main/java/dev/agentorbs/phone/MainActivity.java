@@ -40,6 +40,7 @@ import java.util.concurrent.Executors;
  * happening during a quick talk.
  */
 public class MainActivity extends Activity implements Audio.Listener {
+    static final String EXTRA_OPEN = "open"; // an orb whose chat opens at once (from a chat panel)
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Adapter adapter = new Adapter();
@@ -81,6 +82,22 @@ public class MainActivity extends Activity implements Audio.Listener {
             settings();
         } else {
             WatchService.start(this);
+        }
+        openAsked(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        openAsked(intent);
+    }
+
+    /** Opened from a chat panel's button: straight to that orb's chat, the list behind it. */
+    private void openAsked(Intent intent) {
+        String orbId = intent == null ? null : intent.getStringExtra(EXTRA_OPEN);
+        if (orbId != null) {
+            intent.removeExtra(EXTRA_OPEN);
+            startActivity(new Intent(this, OrbActivity.class).putExtra(OrbActivity.EXTRA_ID, orbId));
         }
     }
 

@@ -45,10 +45,11 @@ import java.util.concurrent.Executors;
 
 /**
  * An orb's chat. Its recent exchanges (your messages, its answers to read or
- * hear), and a composer like a chat app's: type, attach a photo, or hold the
- * mic to record a voice message (slide left to cancel, slide up to lock it
- * hands-free, let go to send). Your voice messages stay on the phone, to hear
- * again, with the words the computer understood underneath.
+ * hear), and a composer like a chat app's: type, attach a photo, or record a
+ * voice message: tap the mic, talk, tap send (or Cancel); or hold the mic and
+ * let go to send (slide left to cancel, slide up to keep it going). Your voice
+ * messages stay on the phone, to hear again, with the words the computer
+ * understood underneath.
  */
 public class OrbActivity extends Activity implements Audio.Listener {
     static final String EXTRA_ID = "orb";
@@ -209,7 +210,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
         if (code == Audio.ASK_MIC && results.length > 0) {
-            Toast.makeText(this, "Now hold the mic to record", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Now tap the mic to record", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -255,12 +256,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
                         slide.setTranslationX(0);
                         stopRecording(false);
                     } else if (dy < -dp(80)) { // slid up: hands-free until Send
-                        locked = true;
-                        v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
-                        slide.setTranslationX(0);
-                        slide.setText("Locked · talk freely");
-                        cancel.setVisibility(View.VISIBLE);
-                        composeButtons();
+                        lock(v);
                     }
                     return true;
                 case MotionEvent.ACTION_UP:
@@ -269,17 +265,26 @@ public class OrbActivity extends Activity implements Audio.Listener {
                     if (gestureDone || locked || audio.recording() == null) {
                         return true;
                     }
-                    if (System.currentTimeMillis() - downAt < 450) { // a tap, not a hold
-                        stopRecording(false);
-                        toast("Hold the mic to record a voice message");
+                    if (System.currentTimeMillis() - downAt < 450) { // a tap: it keeps recording until Send
+                        lock(v);
                     } else {
-                        stopRecording(true);
+                        stopRecording(true); // held and let go: sent
                     }
                     return true;
                 default:
                     return true;
             }
         });
+    }
+
+    /** Recording hands-free: Send ends it, Cancel drops it. */
+    private void lock(View v) {
+        locked = true;
+        v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+        slide.setTranslationX(0);
+        slide.setText("Recording · tap ➤ to send");
+        cancel.setVisibility(View.VISIBLE);
+        composeButtons();
     }
 
     /** Ends the recording; a sent voice message shows at once, its words when the computer has read them. */
@@ -450,7 +455,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         } else if (history.length() == 0 && !orb.summary.isEmpty()) {
             thread.addView(answer(null, orb.summary, "", 0)); // before the history began
         } else if (thread.getChildCount() == 0) {
-            thread.addView(note("No messages yet. Hold the mic to send a voice message."));
+            thread.addView(note("No messages yet. Tap the mic to send a voice message."));
         }
     }
 

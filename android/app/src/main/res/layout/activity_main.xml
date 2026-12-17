@@ -49,7 +49,7 @@
         android:paddingStart="20dp"
         android:paddingEnd="20dp"
         android:paddingBottom="6dp"
-        android:text="Tap to open the chat · hold to talk"
+        android:text="Tap to open the chat · hold to talk at once"
         android:textColor="@color/faint"
         android:textSize="12sp" />
 
