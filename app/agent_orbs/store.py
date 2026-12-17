@@ -27,6 +27,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "wake": 0.65,  # seconds a sleeping sound device gets before the first sound
     "theme": "clouds",  # clouds, spiral, or random (per orb)
     "palette": "classic",  # classic or executive
+    "phone": {"enabled": False, "port": 8787},  # the phone web app (docs/phone.md)
     "controller": True,  # the Xbox button drives the orbs (Windows)
 }
 

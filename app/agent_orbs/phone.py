@@ -1,0 +1,328 @@
+"""Talk to the orbs from a phone: a small web app the orb app serves.
+
+The laptop stays open; the phone shows every orb, plays its spoken answer,
+records what you say (the laptop transcribes it with Parakeet) or takes typed
+text and photos, and hands them to the right session, or keeps them as notes
+while it works, exactly as the orb itself would.
+
+- It listens on 127.0.0.1 only (config "phone": {"enabled", "port"}). A
+  private network carries it to the phone: with Tailscale, `tailscale serve`
+  gives it an https address that only your own devices can open.
+- Every API call needs a token. A phone gets one by pairing: "Pair a phone…"
+  in an orb's menu shows a six-digit code, valid five minutes. Tokens are kept
+  hashed in phone.json; deleting that file unpairs every phone.
+- Requests are answered by worker threads, but everything that touches the
+  orbs runs on the Qt thread: a request queues a job and waits for it.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import io
+import json
+import logging
+import queue
+import re
+import secrets
+import threading
+import time
+import wave
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable
+from urllib.parse import unquote
+
+import numpy as np
+
+from . import paths
+from .stt import RATE as STT_RATE
+from .stt import find_pause, normalize
+
+if TYPE_CHECKING:
+    from .app import Manager
+
+log = logging.getLogger("orbs.phone")
+
+WEB = Path(__file__).with_name("phone_web")
+TOKENS = paths.ROOT / "phone.json"
+CODE_S = 300  # a pairing code lasts five minutes
+CODE_TRIES = 5
+MAX_BODY = 24 * 1024 * 1024  # about 12 minutes of speech, or a large photo
+JOB_TIMEOUT_S = 15.0
+ONE_PASS_S = 85.0  # longer recordings are read in pieces cut at pauses
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+class Pairing:
+    """Six-digit codes for the laptop's screen, long tokens for the phone."""
+
+    def __init__(self, path: Path = TOKENS) -> None:
+        self.path = path
+        self.code: str | None = None
+        self.code_until = 0.0
+        self.tries = 0
+        self._lock = threading.Lock()
+        self._hashes: list[str] = []
+        self._mtime = -1.0
+
+    def new_code(self) -> str:
+        with self._lock:
+            self.code = f"{secrets.randbelow(1_000_000):06d}"
+            self.code_until = time.time() + CODE_S
+            self.tries = 0
+            return self.code
+
+    def redeem(self, code: str) -> str | None:
+        """The code shown on the laptop, once: a token for this phone."""
+        with self._lock:
+            if self.code is None or time.time() > self.code_until:
+                return None
+            self.tries += 1
+            if not hmac.compare_digest(code.strip(), self.code):
+                if self.tries >= CODE_TRIES:
+                    self.code = None  # too many guesses: show a new code
+                return None
+            self.code = None
+        return self.add_token()
+
+    def add_token(self) -> str:
+        token = secrets.token_urlsafe(32)
+        with self._lock:
+            hashes = self._load()
+            hashes.append(_hash(token))
+            self.path.write_text(json.dumps({"tokens": hashes}), encoding="utf-8")
+            self._mtime = -1.0
+        return token
+
+    def check(self, token: str) -> bool:
+        if not token:
+            return False
+        digest = _hash(token)
+        with self._lock:
+            return any(hmac.compare_digest(digest, known) for known in self._load())
+
+    def _load(self) -> list[str]:
+        try:
+            mtime = self.path.stat().st_mtime
+        except OSError:
+            self._hashes, self._mtime = [], -1.0
+            return self._hashes
+        if mtime != self._mtime:
+            try:
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+                self._hashes = [str(h) for h in data.get("tokens", [])]
+            except (OSError, ValueError):
+                self._hashes = []
+            self._mtime = mtime
+        return list(self._hashes)
+
+
+def wav_bytes(samples: np.ndarray, rate: int) -> bytes:
+    pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2")
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm.tobytes())
+    return out.getvalue()
+
+
+def transcribe_long(read: Callable[[np.ndarray], str], audio: np.ndarray) -> str:
+    """One pass when it fits, else pieces of at most a minute cut at pauses."""
+    if len(audio) <= ONE_PASS_S * STT_RATE:
+        return normalize(read(audio))
+    texts, start, piece = [], 0, int(60 * STT_RATE)
+    while start < len(audio):
+        window = audio[start : start + piece]
+        cut = len(window)
+        if start + piece < len(audio):
+            cut = find_pause(window, not_before=int(30 * STT_RATE)) or len(window)
+        texts.append(read(window[:cut]))
+        start += cut
+    return normalize(" ".join(t for t in texts if t))
+
+
+class PhoneServer:
+    def __init__(self, manager: "Manager", port: int) -> None:
+        self.manager = manager
+        self.port = port
+        self.pairing = Pairing()
+        self.jobs: queue.Queue = queue.Queue()
+        self.icons: dict[str, bytes] = {}
+        self._httpd: ThreadingHTTPServer | None = None
+
+    # life ----------------------------------------------------------------------
+    def start(self) -> bool:
+        try:
+            self._httpd = ThreadingHTTPServer(("127.0.0.1", self.port), _handler(self))
+        except OSError as err:
+            log.warning("phone server not started on port %d: %s", self.port, err)
+            return False
+        self._httpd.daemon_threads = True
+        self.port = self._httpd.server_address[1]
+        threading.Thread(target=self._httpd.serve_forever, name="phone", daemon=True).start()
+        log.info("phone server on 127.0.0.1:%d", self.port)
+        return True
+
+    def stop(self) -> None:
+        if self._httpd is not None:
+            self._httpd.shutdown()
+            self._httpd.server_close()
+            self._httpd = None
+
+    # the Qt thread runs what touches the orbs -----------------------------------
+    def call(self, fn: Callable, *args: Any, timeout: float = JOB_TIMEOUT_S) -> Any:
+        done = threading.Event()
+        box: dict = {}
+        self.jobs.put((fn, args, done, box))
+        if not done.wait(timeout):
+            raise TimeoutError("the orb app is busy")
+        if "error" in box:
+            raise box["error"]
+        return box.get("value")
+
+    def run_jobs(self) -> None:
+        """From the Qt thread's tick."""
+        while True:
+            try:
+                fn, args, done, box = self.jobs.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                box["value"] = fn(*args)
+            except Exception as err:  # noqa: BLE001  (handed back to the request)
+                log.exception("phone job")
+                box["error"] = err
+            done.set()
+
+
+def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
+    manager = server.manager
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "AgentOrbs"
+        sys_version = ""
+
+        def log_message(self, fmt: str, *args) -> None:  # quiet: one line per error only
+            pass
+
+        # replies -----------------------------------------------------------
+        def _send(self, status: int, body: bytes, kind: str, extra: dict | None = None) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            for key, value in (extra or {}).items():
+                self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, status: int, value: Any) -> None:
+            self._send(status, json.dumps(value).encode(), "application/json")
+
+        # checks ------------------------------------------------------------
+        def _host_ok(self) -> bool:
+            """Only the names this server is meant to be reached by: no other
+            site can point its own name at it (DNS rebinding)."""
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+            allowed = manager.config.data.get("phone", {}).get("hosts", [])
+            return host in ("localhost", "127.0.0.1", "::1") or host.endswith(".ts.net") or host in allowed
+
+        def _authorized(self) -> bool:
+            auth = self.headers.get("Authorization") or ""
+            token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+            return server.pairing.check(token)
+
+        def _body(self) -> bytes:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > MAX_BODY:
+                raise ValueError("too large")
+            return self.rfile.read(length) if length else b""
+
+        # routes ------------------------------------------------------------
+        def do_GET(self) -> None:  # noqa: N802
+            if not self._host_ok():
+                return self._json(403, {"error": "host"})
+            path = self.path.split("?", 1)[0].split("#", 1)[0]
+            static = {
+                "/": ("index.html", "text/html; charset=utf-8"),
+                "/index.html": ("index.html", "text/html; charset=utf-8"),
+                "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+                "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+            }
+            if path in static:
+                name, kind = static[path]
+                return self._send(200, (WEB / name).read_bytes(), kind)
+            if path in ("/icon-192.png", "/icon-512.png"):
+                icon = server.icons.get(path)
+                if icon is None:
+                    size = 192 if "192" in path else 512
+                    icon = server.icons[path] = server.call(manager.phone_icon, size)
+                return self._send(200, icon, "image/png")
+            if not path.startswith("/api/"):
+                return self._json(404, {"error": "not found"})
+            if not self._authorized():
+                return self._json(401, {"error": "pair this phone first"})
+            if path == "/api/orbs":
+                return self._json(200, {"orbs": server.call(manager.phone_orbs)})
+            match = re.fullmatch(r"/api/orbs/([^/]+)/audio", path)
+            if match:
+                state, wav = server.call(manager.phone_audio, unquote(match.group(1)))
+                if state == "ready":
+                    return self._send(200, wav, "audio/wav")
+                return self._json(202 if state == "pending" else 404, {"state": state})
+            return self._json(404, {"error": "not found"})
+
+        def do_POST(self) -> None:  # noqa: N802
+            if not self._host_ok():
+                return self._json(403, {"error": "host"})
+            path = self.path.split("?", 1)[0]
+            try:
+                body = self._body()
+            except ValueError:
+                return self._json(413, {"error": "too large"})
+            if path == "/api/pair":
+                try:
+                    code = str(json.loads(body or b"{}").get("code", ""))
+                except ValueError:
+                    code = ""
+                token = server.pairing.redeem(code)
+                if token is None:
+                    return self._json(403, {"error": "wrong or expired code"})
+                log.info("a phone was paired")
+                return self._json(200, {"token": token})
+            if not self._authorized():
+                return self._json(401, {"error": "pair this phone first"})
+            match = re.fullmatch(r"/api/orbs/([^/]+)/(say|text|photo)", path)
+            if not match:
+                return self._json(404, {"error": "not found"})
+            sid, what = unquote(match.group(1)), match.group(2)
+            try:
+                if what == "say":  # 16 kHz mono, 16-bit: the phone resamples
+                    audio = np.frombuffer(body[: len(body) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+                    started = time.monotonic()
+                    text = transcribe_long(manager.transcriber.text, audio)
+                    log.info("phone speech for %s: %.1f s read in %.1f s", sid, len(audio) / STT_RATE,
+                             time.monotonic() - started)
+                    result = server.call(manager.phone_deliver, sid, text, len(audio) / STT_RATE)
+                    return self._json(200, {"result": result, "text": text})
+                if what == "text":
+                    text = str(json.loads(body or b"{}").get("text", ""))
+                    return self._json(200, {"result": server.call(manager.phone_deliver, sid, text, 0.0)})
+                kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                ext = {"image/png": "png", "image/webp": "webp", "image/gif": "gif"}.get(kind, "jpg")
+                ok = server.call(manager.phone_attach, sid, body, ext)
+                return self._json(200 if ok else 409, {"result": "attached" if ok else "refused"})
+            except TimeoutError:
+                return self._json(503, {"error": "the orb app is busy"})
+            except Exception:  # noqa: BLE001
+                log.exception("phone %s for %s", what, sid)
+                return self._json(500, {"error": "failed"})
+
+    return Handler

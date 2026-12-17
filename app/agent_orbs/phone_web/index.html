@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<title>Orbs</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #181b22; --panel2: #20242d; --line: #2a2f3a;
+    --text: #eef0f4; --soft: #a3a9b6; --faint: #6f7684; --coral: #ff6f8a; --ok: #7fd4a0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body { min-height: 100dvh; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+  [hidden] { display: none !important; }
+
+  header { display: flex; align-items: baseline; justify-content: space-between; padding: 22px 20px 10px; }
+  header h1 { margin: 0; font-size: 26px; font-weight: 650; letter-spacing: -0.01em; }
+  header .link { font-size: 13px; color: var(--faint); }
+  header .link.down { color: var(--coral); }
+
+  #list { padding: 4px 12px 40px; display: flex; flex-direction: column; gap: 8px; }
+  .row { display: flex; gap: 14px; align-items: center; width: 100%; text-align: left;
+         padding: 14px 14px; border-radius: 18px; background: var(--panel); }
+  .row:active { background: var(--panel2); }
+  .row .text { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+  .row .title { font-size: 17px; font-weight: 600; }
+  .row .state { font-size: 13px; color: var(--soft); }
+  .row .summary { font-size: 14px; color: var(--soft); display: -webkit-box; -webkit-line-clamp: 2;
+                  -webkit-box-orient: vertical; overflow: hidden; }
+  .empty { color: var(--faint); text-align: center; padding: 60px 24px; line-height: 1.5; }
+
+  .orb { position: relative; flex: none; width: 46px; height: 46px; border-radius: 50%; }
+  .orb.big { width: 92px; height: 92px; }
+  .orb.working::after { content: ""; position: absolute; inset: -5px; border-radius: 50%;
+                        border: 2px solid transparent; border-top-color: currentColor; animation: spin 1.3s linear infinite; }
+  .orb.new { animation: breathe 2.2s ease-in-out infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes breathe { 50% { transform: scale(1.07); } }
+
+  #detail { position: fixed; inset: 0; background: var(--bg); display: flex; flex-direction: column;
+            padding: calc(env(safe-area-inset-top) + 10px) 18px calc(env(safe-area-inset-bottom) + 16px); overflow-y: auto; }
+  #detail .top { display: flex; align-items: center; gap: 10px; }
+  #back { font-size: 16px; color: var(--soft); padding: 8px 6px; }
+  #detail .head { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: 8px 0 14px; }
+  #d-title { font-size: 22px; font-weight: 650; text-align: center; }
+  #d-state { font-size: 14px; color: var(--soft); text-align: center; }
+  #d-summary { background: var(--panel); border-radius: 16px; padding: 14px 16px; font-size: 16px; line-height: 1.45;
+               white-space: pre-wrap; user-select: text; max-height: 34dvh; overflow-y: auto; }
+  #d-summary.none { color: var(--faint); }
+  .actions { display: flex; gap: 10px; margin: 14px 0 6px; }
+  .pill { flex: 1; padding: 14px; border-radius: 14px; background: var(--panel2); font-size: 16px; font-weight: 600; }
+  .pill:disabled { opacity: 0.45; }
+  #d-hint { font-size: 13px; color: var(--soft); text-align: center; min-height: 18px; margin: 4px 0; }
+  #d-staged { font-size: 13px; color: var(--soft); text-align: center; }
+
+  .talk { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: 16px 0 12px; }
+  #mic { width: 96px; height: 96px; border-radius: 50%; background: var(--panel2); display: grid; place-items: center;
+         box-shadow: 0 0 0 0 rgba(255, 111, 138, 0.0); transition: background 0.2s; }
+  #mic svg { width: 40px; height: 40px; fill: var(--text); }
+  #mic.on { background: var(--coral); }
+  #mic.busy { opacity: 0.5; }
+  #rec-line { display: flex; align-items: center; gap: 14px; font-size: 15px; color: var(--soft); min-height: 24px; }
+  #level { width: 120px; height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; }
+  #level i { display: block; height: 100%; width: 0; background: var(--coral); }
+  #cancel { color: var(--soft); font-size: 15px; padding: 6px 10px; }
+
+  .compose { display: flex; gap: 8px; align-items: flex-end; margin-top: auto; padding-top: 10px; }
+  #text { flex: 1; min-height: 46px; max-height: 140px; resize: none; border: 0; outline: none; border-radius: 14px;
+          background: var(--panel); color: var(--text); font: inherit; font-size: 16px; padding: 12px 14px; }
+  .icon-btn { width: 46px; height: 46px; border-radius: 14px; background: var(--panel2); display: grid; place-items: center; flex: none; }
+  .icon-btn svg { width: 22px; height: 22px; fill: var(--text); }
+
+  #pair { padding: 40px 24px; display: flex; flex-direction: column; gap: 16px; align-items: stretch; max-width: 420px; margin: 0 auto; }
+  #pair p { color: var(--soft); line-height: 1.5; margin: 0; }
+  #code { font-size: 30px; letter-spacing: 0.3em; text-align: center; padding: 14px; border-radius: 14px; border: 0;
+          background: var(--panel); color: var(--text); outline: none; }
+  #pair-go { padding: 15px; border-radius: 14px; background: #3d6fff; font-size: 17px; font-weight: 600; }
+
+  #toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 24px); transform: translateX(-50%);
+           background: #2b303b; color: var(--text); padding: 11px 16px; border-radius: 12px; font-size: 14px;
+           max-width: 88vw; opacity: 0; transition: opacity 0.25s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<section id="pair" hidden>
+  <h1 style="margin:0;font-size:26px">Pair this phone</h1>
+  <p>On the laptop, right-click any orb and choose <b>Pair a phone…</b>. Enter the six-digit code it shows.</p>
+  <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000">
+  <button id="pair-go">Pair</button>
+</section>
+
+<div id="home" hidden>
+  <header><h1>Orbs</h1><span class="link" id="link">connecting…</span></header>
+  <main id="list"></main>
+</div>
+
+<section id="detail" hidden>
+  <div class="top"><button id="back">‹ Orbs</button></div>
+  <div class="head">
+    <span class="orb big" id="d-orb"></span>
+    <div id="d-title"></div>
+    <div id="d-state"></div>
+  </div>
+  <div id="d-summary"></div>
+  <div class="actions">
+    <button class="pill" id="listen">▶ Listen</button>
+  </div>
+  <div id="d-staged"></div>
+  <div class="talk">
+    <button id="mic" aria-label="Talk">
+      <svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
+    </button>
+    <div id="rec-line"><span id="rec-text">Tap to talk</span><span id="level" hidden><i></i></span><button id="cancel" hidden>Cancel</button></div>
+  </div>
+  <div id="d-hint"></div>
+  <div class="compose">
+    <button class="icon-btn" id="photo-btn" aria-label="Attach a photo">
+      <svg viewBox="0 0 24 24"><path d="M9 3 7.17 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.17L15 3H9zm3 15a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-2a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></svg>
+    </button>
+    <input id="photo" type="file" accept="image/*" hidden>
+    <textarea id="text" rows="1" placeholder="Type a reply…"></textarea>
+    <button class="icon-btn" id="send" aria-label="Send">
+      <svg viewBox="0 0 24 24"><path d="M3 20.5 21 12 3 3.5V10l12 2-12 2z"/></svg>
+    </button>
+  </div>
+</section>
+
+<div id="toast"></div>
+
+<script>
+'use strict'
+const $ = sel => document.querySelector(sel)
+const sleep = ms => new Promise(done => setTimeout(done, ms))
+const STATE = { new: 'New answer', working: 'Working…', waiting: 'Waiting for you', idle: '' }
+
+let token = localStorage.getItem('orbs-token') || ''
+const fromLink = new URLSearchParams(location.hash.slice(1)).get('token')
+if (fromLink) { token = fromLink; localStorage.setItem('orbs-token', token); history.replaceState(null, '', '/') }
+
+let orbs = []
+let openId = null
+let lastStates = {}
+let player = new Audio()
+let playingId = null
+
+function toast(text, ms = 2600) {
+  const el = $('#toast')
+  el.textContent = text
+  el.classList.add('show')
+  clearTimeout(toast.timer)
+  toast.timer = setTimeout(() => el.classList.remove('show'), ms)
+}
+
+async function api(path, options = {}) {
+  const headers = { ...(options.headers || {}), Authorization: 'Bearer ' + token }
+  const res = await fetch(path, { ...options, headers })
+  if (res.status === 401) { forget(); throw new Error('unpaired') }
+  return res
+}
+
+function forget() {
+  token = ''
+  localStorage.removeItem('orbs-token')
+  show('pair')
+}
+
+function show(which) {
+  $('#pair').hidden = which !== 'pair'
+  $('#home').hidden = which === 'pair'
+  $('#detail').hidden = which !== 'detail'
+}
+
+// the orb's own colours, as the laptop paints them
+function paintOrb(el, o) {
+  const [deep, mid, light, cloud] = o.colors
+  el.style.background = `radial-gradient(circle at 34% 30%, ${cloud} 0%, ${light} 22%, ${mid} 55%, ${deep} 100%)`
+  el.style.boxShadow = `0 0 22px ${mid}55`
+  el.style.color = light
+  el.classList.toggle('working', o.state === 'working')
+  el.classList.toggle('new', o.state === 'new' || o.state === 'waiting')
+}
+
+function stateLine(o) {
+  const parts = []
+  if (STATE[o.state]) parts.push(STATE[o.state])
+  if (o.staged) parts.push(`${o.staged} waiting for your next prompt`)
+  return parts.join(' · ')
+}
+
+function renderList() {
+  const list = $('#list')
+  list.replaceChildren()
+  if (!orbs.length) {
+    const empty = document.createElement('div')
+    empty.className = 'empty'
+    empty.textContent = 'No orbs right now. Give a session an orb on the laptop with $orb.'
+    list.append(empty)
+    return
+  }
+  for (const o of orbs) {
+    const row = document.createElement('button')
+    row.className = 'row'
+    const dot = document.createElement('span')
+    dot.className = 'orb'
+    paintOrb(dot, o)
+    const text = document.createElement('span')
+    text.className = 'text'
+    const title = document.createElement('span')
+    title.className = 'title'
+    title.textContent = o.title
+    const state = document.createElement('span')
+    state.className = 'state'
+    state.textContent = stateLine(o)
+    if (o.state === 'new') state.style.color = o.colors[2]
+    const summary = document.createElement('span')
+    summary.className = 'summary'
+    summary.textContent = o.state === 'working' ? o.lastPrompt : o.summary
+    text.append(title)
+    if (state.textContent) text.append(state)
+    if (summary.textContent) text.append(summary)
+    row.append(dot, text)
+    row.onclick = () => openOrb(o.id)
+    list.append(row)
+  }
+}
+
+function renderDetail() {
+  const o = orbs.find(x => x.id === openId)
+  if (!o) return
+  paintOrb($('#d-orb'), o)
+  $('#d-title').textContent = o.title
+  $('#d-state').textContent = stateLine(o) || 'Ready'
+  const summary = $('#d-summary')
+  summary.textContent = o.summary || 'No answer yet.'
+  summary.classList.toggle('none', !o.summary)
+  $('#listen').disabled = !o.summary
+  $('#d-hint').textContent = o.notes ? 'It is working: what you send waits as a note for your next prompt.' : ''
+  $('#d-staged').textContent = ''
+}
+
+async function refresh() {
+  if (!token) return
+  try {
+    const res = await api('/api/orbs')
+    const data = await res.json()
+    const signature = JSON.stringify(data.orbs || [])
+    const changed = signature !== refresh.last
+    refresh.last = signature
+    orbs = data.orbs || []
+    $('#link').textContent = 'connected'
+    $('#link').classList.remove('down')
+    for (const o of orbs) {
+      if (o.state === 'new' && lastStates[o.id] && lastStates[o.id] !== 'new') {
+        if (navigator.vibrate) navigator.vibrate([60, 90, 60])
+        if (openId !== o.id) toast(`New answer from ${o.title}`)
+      }
+      lastStates[o.id] = o.state
+    }
+    if (changed) { // redrawn only when something changed: a tap is never lost
+      renderList()
+      if (openId) renderDetail()
+    }
+  } catch (err) {
+    if (err.message !== 'unpaired') {
+      $('#link').textContent = 'laptop unreachable'
+      $('#link').classList.add('down')
+    }
+  }
+}
+
+function openOrb(id) {
+  openId = id
+  $('#text').value = localStorage.getItem('draft-' + id) || ''
+  renderDetail()
+  show('detail')
+}
+
+$('#back').onclick = () => { if (rec) stopRec(false); openId = null; show('home') }
+$('#text').oninput = () => { if (openId) localStorage.setItem('draft-' + openId, $('#text').value) }
+
+// listening: the laptop makes the voice if it hasn't yet
+$('#listen').onclick = async () => {
+  if (playingId) { player.pause(); playingId = null; $('#listen').textContent = '▶ Listen'; return }
+  const id = openId
+  $('#listen').textContent = 'Preparing the voice…'
+  try {
+    for (let i = 0; i < 90; i++) {
+      const res = await api(`/api/orbs/${encodeURIComponent(id)}/audio`)
+      if (res.status === 200) {
+        const blob = await res.blob()
+        player.src = URL.createObjectURL(blob)
+        playingId = id
+        $('#listen').textContent = '■ Stop'
+        await player.play()
+        return
+      }
+      if (res.status !== 202) { toast('Nothing to play yet'); break }
+      await sleep(1000)
+    }
+  } catch (err) {
+    toast('Could not play it')
+  }
+  $('#listen').textContent = '▶ Listen'
+}
+player.onended = () => { playingId = null; $('#listen').textContent = '▶ Listen'; refresh() }
+
+// talking: tap to start, tap again to send; the laptop reads it with Parakeet
+let rec = null
+let wakeLock = null
+
+async function startRec() {
+  let stream
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    })
+  } catch (err) {
+    toast('The microphone is not allowed')
+    return
+  }
+  const ctx = new AudioContext({ sampleRate: 16000 })
+  const source = ctx.createMediaStreamSource(stream)
+  const node = ctx.createScriptProcessor(4096, 1, 1)
+  const chunks = []
+  node.onaudioprocess = event => {
+    const data = event.inputBuffer.getChannelData(0)
+    chunks.push(new Float32Array(data))
+    let sum = 0
+    for (let i = 0; i < data.length; i += 8) sum += data[i] * data[i]
+    $('#level i').style.width = Math.min(100, Math.sqrt(sum / (data.length / 8)) * 400) + '%'
+  }
+  source.connect(node)
+  node.connect(ctx.destination) // silent: the processor writes nothing out
+  rec = { stream, ctx, source, node, chunks, started: Date.now(), id: openId }
+  if (player && playingId) { player.pause(); playingId = null; $('#listen').textContent = '▶ Listen' }
+  try { wakeLock = await navigator.wakeLock?.request('screen') } catch {}
+  $('#mic').classList.add('on')
+  $('#level').hidden = false
+  $('#cancel').hidden = false
+  rec.timer = setInterval(() => {
+    const s = Math.floor((Date.now() - rec.started) / 1000)
+    $('#rec-text').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} · tap to send`
+  }, 250)
+}
+
+function resample(input, from, to) {
+  if (from === to) return input
+  const out = new Float32Array(Math.floor(input.length * to / from))
+  const step = from / to
+  for (let i = 0; i < out.length; i++) {
+    const x = i * step, j = Math.floor(x), f = x - j
+    out[i] = (input[j] || 0) * (1 - f) + (input[j + 1] || 0) * f
+  }
+  return out
+}
+
+async function stopRec(send) {
+  const r = rec
+  rec = null
+  clearInterval(r.timer)
+  r.node.disconnect()
+  r.source.disconnect()
+  r.stream.getTracks().forEach(t => t.stop())
+  const rate = r.ctx.sampleRate
+  r.ctx.close()
+  try { await wakeLock?.release() } catch {}
+  $('#mic').classList.remove('on')
+  $('#level').hidden = true
+  $('#cancel').hidden = true
+  $('#rec-text').textContent = 'Tap to talk'
+  if (!send) { toast('Cancelled'); return }
+  let total = 0
+  for (const c of r.chunks) total += c.length
+  let pcm = new Float32Array(total)
+  let at = 0
+  for (const c of r.chunks) { pcm.set(c, at); at += c.length }
+  pcm = resample(pcm, rate, 16000)
+  if (pcm.length < 16000 * 0.4) { toast('Too short: nothing sent'); return }
+  const ints = new Int16Array(pcm.length)
+  for (let i = 0; i < pcm.length; i++) ints[i] = Math.max(-1, Math.min(1, pcm[i])) * 32767
+  $('#mic').classList.add('busy')
+  $('#rec-text').textContent = 'Reading it on the laptop…'
+  try {
+    const res = await api(`/api/orbs/${encodeURIComponent(r.id)}/say`, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: ints.buffer,
+    })
+    const data = await res.json()
+    report(data, data.text)
+  } catch (err) {
+    toast('Not sent: the laptop did not answer')
+  }
+  $('#mic').classList.remove('busy')
+  $('#rec-text').textContent = 'Tap to talk'
+  refresh()
+}
+
+function report(data, text) {
+  const said = text ? `: “${text.length > 80 ? text.slice(0, 79) + '…' : text}”` : ''
+  const words = { sent: 'Sent', note: 'Kept as a note for your next prompt', empty: 'Nothing heard',
+                  gone: 'That orb is gone', unsupported: 'This session cannot take messages' }
+  toast((words[data.result] || 'Failed') + (data.result === 'sent' || data.result === 'note' ? said : ''), 4000)
+}
+
+$('#mic').onclick = () => {
+  if ($('#mic').classList.contains('busy')) return
+  if (rec) stopRec(true)
+  else startRec()
+}
+$('#cancel').onclick = () => { if (rec) stopRec(false) }
+
+// typing (the phone's own keyboard dictation works here too)
+$('#send').onclick = async () => {
+  const text = $('#text').value.trim()
+  if (!text || !openId) return
+  try {
+    const res = await api(`/api/orbs/${encodeURIComponent(openId)}/text`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }),
+    })
+    const data = await res.json()
+    report(data, '')
+    if (data.result === 'sent' || data.result === 'note') {
+      $('#text').value = ''
+      localStorage.removeItem('draft-' + openId)
+    }
+  } catch (err) {
+    toast('Not sent: the laptop did not answer')
+  }
+  refresh()
+}
+
+// photos: they wait for the next prompt, like a file dropped on the orb
+$('#photo-btn').onclick = () => $('#photo').click()
+$('#photo').onchange = async () => {
+  const file = $('#photo').files[0]
+  $('#photo').value = ''
+  if (!file || !openId) return
+  try {
+    const res = await api(`/api/orbs/${encodeURIComponent(openId)}/photo`, {
+      method: 'POST', headers: { 'Content-Type': file.type || 'image/jpeg' }, body: file,
+    })
+    toast(res.ok ? 'Photo attached: it goes with your next prompt' : 'This session cannot take photos')
+  } catch (err) {
+    toast('Not sent: the laptop did not answer')
+  }
+  refresh()
+}
+
+// pairing
+$('#pair-go').onclick = async () => {
+  const code = $('#code').value.replace(/\D/g, '')
+  const res = await fetch('/api/pair', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+  })
+  if (!res.ok) { toast('Wrong or expired code'); return }
+  token = (await res.json()).token
+  localStorage.setItem('orbs-token', token)
+  show('home')
+  refresh()
+}
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh() })
+if (token) { show('home'); refresh() } else show('pair')
+setInterval(() => { if (!document.hidden) refresh() }, 2000)
+</script>
+</body>
+</html>

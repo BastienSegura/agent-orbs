@@ -32,8 +32,10 @@ from .clouds import djb2_seed
 from .orb import Card, Orb
 from .pad import Pad, Taps
 from .padmenu import PadMenu, Row
+from .phone import PhoneServer, wav_bytes
 from .replybox import ReplyBox
 from .speech import CHIMES, Speaker, alert, fallback_text, make_chime
+from .speech import RATE as SPEECH_RATE
 from .store import AppState, Config, Session, SessionFolder, read_json, write_json
 from .stt import Dictation, Transcriber
 
@@ -127,6 +129,13 @@ class Manager(QObject):
         self.pad_menu = PadMenu(self)
         self.reply_box = ReplyBox(self)
         self._clean_attachments()
+        self.phone: PhoneServer | None = None
+        phone = self.config.data.get("phone") or {}
+        if phone.get("enabled"):
+            self.phone = PhoneServer(self, int(phone.get("port", 8787)))
+            if not self.phone.start():
+                self.phone = None
+        self._pair_box = None
         self.taps = Taps()
         self.pad_sel: str | None = None  # the orb chosen in the controller menu
         self.pad_until = 0.0  # the menu closes then
@@ -159,6 +168,7 @@ class Manager(QObject):
         if screens is not None:
             screens.aboutToQuit.connect(self.pad.stop)  # no motor left running
             screens.aboutToQuit.connect(self.reply_box._keep_draft)
+            screens.aboutToQuit.connect(lambda: self.phone and self.phone.stop())
         if screens is not None:  # a screen plugged in or out: bring every orb back
             for signal in (screens.screenAdded, screens.screenRemoved, screens.primaryScreenChanged):
                 signal.connect(lambda *_: QTimer.singleShot(800, self._rehome))
@@ -204,6 +214,8 @@ class Manager(QObject):
             self._voice_ended(voice)
         for kind, slot in self.pad.poll(now):
             self._on_pad(kind, slot, now)
+        if self.phone is not None:
+            self.phone.run_jobs()
         self._pad_menu_tick(now)
         self._check_click_away()
         for orb in list(self.orbs.values()):
@@ -840,11 +852,14 @@ class Manager(QObject):
         self._note(sid, "Kept for your next prompt", GRAY_TEXT, 3)
         log.info("note kept for %s", sid)
 
-    @staticmethod
-    def _write_note(sid: str, item: dict) -> None:
+    _last_note = 0  # note names keep their order, even several within a millisecond
+
+    @classmethod
+    def _write_note(cls, sid: str, item: dict) -> None:
         folder = paths.NOTES / sid
         folder.mkdir(parents=True, exist_ok=True)
-        now = int(time.time() * 1000)
+        now = max(int(time.time() * 1000), cls._last_note + 1)
+        cls._last_note = now
         write_json(folder / f"{now}-{uuid.uuid4().hex[:6]}.json", {**item, "at": now})
 
     def note_count(self, sid: str) -> int:
@@ -1010,6 +1025,151 @@ class Manager(QObject):
             self.state.set(sid, draft=text)
             self.state.save()
 
+    # the phone (phone.py): what it asks runs here, on the Qt thread -------------
+    def phone_orbs(self) -> list[dict]:
+        out = []
+        for sid in self._pad_order():  # the most recently active first
+            orb, session = self.orbs[sid], self.folder.sessions.get(sid)
+            if session is None:
+                continue
+            item = self.item_for(session)
+            new = item is not None and item.key != self.state.get(sid).get("heard")
+            if session.waiting:
+                state = "waiting"
+            elif session.working:
+                state = "working"
+            else:
+                state = "new" if new else "idle"
+            out.append({
+                "id": sid,
+                "title": self._title(sid),
+                "colors": [c.name() for c in orb.stops],
+                "state": state,
+                "summary": item.text if item else str(self.state.get(sid).get("lastSpoken", "")),
+                "lastPrompt": session.last_prompt[:300],
+                "staged": self.note_count(sid),
+                "notes": self._takes_note(session),
+            })
+        return out
+
+    def phone_audio(self, sid: str) -> tuple[str, bytes | None]:
+        """The answer's voice: ready (WAV), pending (being made), or none."""
+        session = self.folder.sessions.get(sid)
+        if session is None or sid not in self.orbs:
+            return "none", None
+        item = self.item_for(session)
+        if item is None:
+            last = self.state.get(sid).get("lastSpoken")
+            item = self._item("replay", last) if last else None
+        if item is None:
+            return "none", None
+        samples = self.audio.get(sid, {}).get(item.render_key)
+        if samples is None:
+            if self.render_failed.get(sid) == item.render_key:
+                return "none", None
+            self._ensure_audio(sid, item)
+            return "pending", None
+        if item.key != "replay":  # heard on the phone counts as heard
+            now = time.time()
+            self.state.set(sid, heard=item.key, lastSpoken=item.text, seen=now, listened=now)
+            self.state.save()
+            self._refresh(sid)
+        log.info("phone: played %s", sid)
+        return "ready", wav_bytes(samples, SPEECH_RATE)
+
+    def phone_deliver(self, sid: str, text: str, seconds: float) -> str:
+        """Like dictation: sent at once, or a note while the session works."""
+        text = text.strip()
+        session = self.folder.sessions.get(sid)
+        if session is None or sid not in self.orbs:
+            return "gone"
+        if not text:
+            return "empty"
+        if session.dictation != "inbox":
+            return "unsupported"
+        if seconds:
+            self._log_transcript(sid, text, seconds)
+        result = "note" if self._takes_note(session) else "sent"
+        log.info("phone: %s for %s", result, sid)
+        self._deliver(sid, text)
+        return result
+
+    def phone_attach(self, sid: str, data: bytes, ext: str) -> bool:
+        if not data or not self.can_stage(sid):
+            return False
+        folder = paths.ATTACHMENTS / sid
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"photo-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:4]}.{ext}"
+        path.write_bytes(data)
+        self._write_note(sid, {"kind": "file", "path": str(path), "image": True, "text": f"Attached image: {path}"})
+        self._note(sid, "Photo attached · goes with your next prompt", GRAY_TEXT, 2.5)
+        log.info("phone: photo for %s", sid)
+        return True
+
+    @staticmethod
+    def phone_icon(size: int) -> bytes:
+        """The home-screen icon: one orb on the app's dark background."""
+        from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+        from PySide6.QtGui import QPainter, QRadialGradient
+
+        image = QImage(size, size, QImage.Format.Format_ARGB32)
+        image.fill(QColor("#0f1115"))
+        p = QPainter(image)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        deep, mid, light, cloud = look.palette("blue")
+        c, r = size / 2, size * 0.30
+        glow = QRadialGradient(QPointF(c, c), r * 1.6)
+        glow.setColorAt(0.55, QColor(mid.red(), mid.green(), mid.blue(), 120))
+        glow.setColorAt(1.0, QColor(mid.red(), mid.green(), mid.blue(), 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(glow)
+        p.drawEllipse(QPointF(c, c), r * 1.6, r * 1.6)
+        body = QRadialGradient(QPointF(c - r * 0.32, c - r * 0.4), r * 1.35)
+        for at, colour in ((0.0, cloud), (0.22, light), (0.55, mid), (1.0, deep)):
+            body.setColorAt(at, colour)
+        p.setBrush(body)
+        p.drawEllipse(QPointF(c, c), r, r)
+        p.end()
+        data = QByteArray()
+        buffer = QBuffer(data)
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        image.save(buffer, "PNG")
+        return bytes(data.data())
+
+    def pair_phone(self) -> None:
+        """A six-digit code for five minutes, to type on the phone."""
+        from PySide6.QtWidgets import QMessageBox
+
+        if self.phone is None:
+            return
+        code = self.phone.pairing.new_code()
+        address = self._phone_address()
+        box = QMessageBox()
+        box.setWindowTitle("Pair a phone")
+        box.setText(f"On your phone, open\n{address}\n\nand enter this code within five minutes:\n\n{code[:3]} {code[3:]}")
+        box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.show()
+        self._pair_box = box
+        log.info("phone: pairing code shown")
+
+    def _phone_address(self) -> str:
+        """This laptop's https name in its Tailscale network, if Tailscale runs."""
+        import json as _json
+        import shutil
+        import subprocess
+
+        exe = shutil.which("tailscale") or r"C:\Program Files\Tailscale\tailscale.exe"
+        try:
+            out = subprocess.run([exe, "status", "--json"], capture_output=True, text=True, timeout=4,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            name = str(_json.loads(out.stdout).get("Self", {}).get("DNSName", "")).rstrip(".")
+            if name:
+                return f"https://{name}"
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        return "this laptop's Tailscale address (https://<laptop>.<network>.ts.net)"
+
     def orb_clicked(self, orb: Orb) -> None:
         self._play_or_stop(orb, delay_ms=350)  # the delay tells a click from a hold
 
@@ -1081,6 +1241,8 @@ class Manager(QObject):
         menu.addSeparator()
 
         reply_act = menu.addAction("Type reply…")
+        pair_act = menu.addAction("Pair a phone…")
+        pair_act.setVisible(self.phone is not None)
         rename_act = menu.addAction("Rename…")
         colour_act = menu.addAction("Change colour")
         open_act = menu.addAction("Open session")
@@ -1139,6 +1301,8 @@ class Manager(QObject):
             log.info("auto speak for %s: %s", sid, auto_act.isChecked())
         elif chosen is reply_act:
             self.open_reply(orb)
+        elif chosen is pair_act:
+            self.pair_phone()
         elif chosen is rename_act:
             name = self._ask_name(orb)
             if name is not None:

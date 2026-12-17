@@ -1,0 +1,43 @@
+# Agent orbs on your phone
+
+Leave the computer on and talk to your orbs from your phone: see every orb and its state, hear its answer in the same voice, and answer it by voice, text or photo. What you send goes to the right session, exactly as if you had talked to the orb: at once, or as a note for your next prompt while the session works.
+
+The orb app serves a small web app that installs on the phone's home screen. It listens on the computer itself only (`127.0.0.1`); a private network carries it to the phone. Nothing is opened to the internet.
+
+## Set up (once)
+
+1. **Turn it on.** In the data folder's `config.json`: `"phone": {"enabled": true, "port": 8787}`, then restart the orb app.
+2. **A private network between the computer and the phone.** Install [Tailscale](https://tailscale.com) on both and sign in with the same account. On the computer, run:
+
+   ```
+   tailscale serve --bg 8787
+   ```
+
+   It gives the orb app an `https://<computer>.<network>.ts.net` address that only your own devices can open (the first time, Tailscale may ask you to allow HTTPS certificates for your network). The microphone needs that https address.
+3. **Pair the phone.** On the phone, open that address in Chrome. On the computer, right-click any orb → **Pair a phone…**: it shows a six-digit code for five minutes. Type it on the phone. Five wrong tries end the code.
+4. **Install it.** In Chrome's menu, **Add to home screen** (or **Install app**): it opens like an app, called Orbs.
+5. **Keep the computer awake** while you're away: no sleep when plugged in.
+
+To unpair every phone, delete `phone.json` in the data folder.
+
+## Use
+
+- **The list:** every orb with its colours and state (new answer, working, waiting for you), the most recently active first, with its latest answer, or your last prompt while it works. The phone buzzes when an answer arrives while the app is open.
+- **Tap an orb:** its answer to read, **Listen** to hear it (the computer makes the voice if it hasn't yet; hearing it on the phone counts as heard), and three ways to answer:
+  - **the microphone:** tap to talk, tap again to send (Cancel to drop it). The phone records; the computer reads it with the same speech model as dictation, so the words never leave your network;
+  - **typing**, with the phone keyboard's own dictation if you like; drafts are kept per orb on the phone;
+  - **a photo**, which waits for your next prompt like a file dropped on the orb.
+- While the session works, what you send waits as a note for your next prompt; the orb says so.
+
+## How it is built
+
+`app/agent_orbs/phone.py` and `app/agent_orbs/phone_web/`. The server runs in the orb app on worker threads; anything that touches the orbs is queued to the Qt thread. Every API call needs the token the phone got by pairing (kept hashed in `phone.json`), and only the names `localhost`, `127.0.0.1` and `*.ts.net` are answered, so no web page can reach it through another name. The phone sends speech as 16 kHz, 16-bit mono audio; recordings longer than 85 s are read in pieces of at most a minute cut at pauses.
+
+| Request | What it does |
+| --- | --- |
+| `POST /api/pair` `{"code"}` | The six-digit code, once: `{"token"}`. |
+| `GET /api/orbs` | Every orb: id, title, four colours, state, latest answer, last prompt, how much waits for the next prompt. |
+| `GET /api/orbs/<id>/audio` | The answer as WAV (200), still being made (202), or nothing (404). |
+| `POST /api/orbs/<id>/say` | Speech; answers `{"result": "sent" | "note" | …, "text"}`. |
+| `POST /api/orbs/<id>/text` | `{"text"}`, the same way. |
+| `POST /api/orbs/<id>/photo` | An image, kept for the next prompt. |

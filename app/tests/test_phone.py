@@ -1,0 +1,166 @@
+"""The phone web app's server: pairing, the orb list, voice, typed text and photos."""
+
+import json
+import threading
+import urllib.error
+import urllib.request
+
+import numpy as np
+import pytest
+
+from agent_orbs import paths, phone
+from agent_orbs.phone import Pairing, PhoneServer, transcribe_long
+from agent_orbs.stt import RATE
+from test_dictation import flush, manager  # noqa: F401  (the fixture)
+from test_manager import write_session
+
+
+@pytest.fixture()
+def server(manager, monkeypatch, tmp_path):
+    monkeypatch.setattr(phone, "TOKENS", tmp_path / "phone.json")
+    srv = PhoneServer(manager, 0)
+    srv.pairing = Pairing(tmp_path / "phone.json")
+    assert srv.start()
+    manager.phone = srv
+    yield srv
+    srv.stop()
+    manager.phone = None
+
+
+def ask(srv, method, path, body=None, token=None, kind="application/json", host=None):
+    """A request from another thread, while this one runs the Qt side's jobs."""
+    box = {}
+
+    def go():
+        req = urllib.request.Request(f"http://127.0.0.1:{srv.port}{path}", data=body, method=method)
+        req.add_header("Content-Type", kind)
+        if token:
+            req.add_header("Authorization", f"Bearer {token}")
+        if host:
+            req.add_header("Host", host)
+        try:
+            with urllib.request.urlopen(req, timeout=20) as res:
+                box["status"], box["body"], box["type"] = res.status, res.read(), res.headers.get("Content-Type")
+        except urllib.error.HTTPError as err:
+            box["status"], box["body"], box["type"] = err.code, err.read(), err.headers.get("Content-Type")
+
+    thread = threading.Thread(target=go)
+    thread.start()
+    while thread.is_alive():
+        srv.run_jobs()
+        flush()
+        thread.join(0.01)
+    return box["status"], box["body"], box["type"]
+
+
+def paired(srv):
+    code = srv.pairing.new_code()
+    status, body, _ = ask(srv, "POST", "/api/pair", json.dumps({"code": code}).encode())
+    assert status == 200
+    return json.loads(body)["token"]
+
+
+def test_pairing_a_code_once_and_the_api_needs_the_token(server):
+    assert ask(server, "GET", "/api/orbs")[0] == 401
+    code = server.pairing.new_code()
+    assert ask(server, "POST", "/api/pair", json.dumps({"code": "000000" if code != "000000" else "111111"}).encode())[0] == 403
+    token = paired(server)
+    assert ask(server, "GET", "/api/orbs", token=token)[0] == 200
+    assert ask(server, "GET", "/api/orbs", token="forged")[0] == 401
+    assert ask(server, "POST", "/api/pair", json.dumps({"code": code}).encode())[0] == 403  # used up
+
+
+def test_five_wrong_codes_end_the_code(server):
+    code = server.pairing.new_code()
+    wrong = "123456" if code != "123456" else "654321"
+    for _ in range(5):
+        ask(server, "POST", "/api/pair", json.dumps({"code": wrong}).encode())
+    assert ask(server, "POST", "/api/pair", json.dumps({"code": code}).encode())[0] == 403
+
+
+def test_other_host_names_are_refused(server):
+    token = paired(server)
+    assert ask(server, "GET", "/api/orbs", token=token, host="evil.example")[0] == 403
+    assert ask(server, "GET", "/api/orbs", token=token, host="laptop.tail1234.ts.net")[0] == 200
+
+
+def test_the_page_its_manifest_and_icon(server):
+    status, body, kind = ask(server, "GET", "/")
+    assert status == 200 and b"<title>Orbs</title>" in body and kind.startswith("text/html")
+    assert ask(server, "GET", "/manifest.webmanifest")[0] == 200
+    status, body, kind = ask(server, "GET", "/icon-192.png")
+    assert status == 200 and body[:4] == b"\x89PNG"
+
+
+def test_the_orb_list(server, manager):
+    write_session("p1", title="WoW add-ons", working=False, notes=True, replyId="t1",
+                  spoken={"turnId": "t1", "text": "The bags are sorted."})
+    manager._poll()
+    flush()
+    token = paired(server)
+    orbs = json.loads(ask(server, "GET", "/api/orbs", token=token)[1])["orbs"]
+    mine = next(o for o in orbs if o["id"] == "p1")
+    assert mine["title"] == "WoW add-ons" and mine["state"] == "new" and mine["summary"] == "The bags are sorted."
+    assert len(mine["colors"]) == 4 and mine["colors"][0].startswith("#")
+
+
+def test_audio_is_made_on_demand_then_played_and_heard(server, manager):
+    write_session("p1", working=False, notes=True, replyId="t1", spoken={"turnId": "t1", "text": "Done."})
+    manager._poll()
+    flush()
+    token = paired(server)
+    item = manager.item_for(manager.folder.sessions["p1"])
+    manager.audio.pop("p1", None)
+    status, _body, _ = ask(server, "GET", "/api/orbs/p1/audio", token=token)
+    assert status == 202  # being made
+    manager.audio.setdefault("p1", {})[item.render_key] = np.zeros(2400, dtype=np.float32)
+    status, body, kind = ask(server, "GET", "/api/orbs/p1/audio", token=token)
+    assert status == 200 and kind == "audio/wav" and body[:4] == b"RIFF"
+    assert manager.state.get("p1")["heard"] == "t1"
+
+
+def test_speech_and_text_go_like_dictation(server, manager, monkeypatch):
+    write_session("p1", working=False, notes=True)
+    manager._poll()
+    flush()
+    (paths.INBOX / "p1.json").unlink(missing_ok=True)
+    manager.clear_notes("p1")
+    token = paired(server)
+    monkeypatch.setattr(manager.transcriber, "text", lambda audio: "check the dollar orb bank")
+    pcm = (np.zeros(RATE, dtype=np.int16)).tobytes()
+    status, body, _ = ask(server, "POST", "/api/orbs/p1/say", pcm, token=token, kind="application/octet-stream")
+    data = json.loads(body)
+    assert status == 200 and data == {"result": "sent", "text": "check the $orb bank"}
+    assert "check the $orb bank" in (paths.INBOX / "p1.json").read_text(encoding="utf-8")
+    (paths.INBOX / "p1.json").unlink()
+    write_session("p1", working=True, notes=True)  # it works now: a note
+    manager._poll()
+    status, body, _ = ask(server, "POST", "/api/orbs/p1/text", json.dumps({"text": "and the reagents"}).encode(),
+                          token=token)
+    assert json.loads(body)["result"] == "note" and manager.note_count("p1") == 1
+
+
+def test_a_photo_waits_for_the_next_prompt(server, manager):
+    write_session("p1", working=False, notes=True)
+    manager._poll()
+    flush()
+    manager.clear_notes("p1")
+    token = paired(server)
+    status, body, _ = ask(server, "POST", "/api/orbs/p1/photo", b"\xff\xd8\xff fake jpeg", token=token, kind="image/jpeg")
+    assert status == 200
+    (_path, item), = manager.staged("p1")
+    assert item["kind"] == "file" and item["image"] and item["path"].endswith(".jpg")
+
+
+def test_long_speech_is_read_in_pieces_cut_at_pauses():
+    voice = np.sin(np.linspace(0, 4000, RATE * 20)).astype(np.float32) * 0.3
+    pause = np.zeros(RATE, dtype=np.float32)
+    audio = np.concatenate([voice, voice, pause, voice, voice, pause, voice, voice])  # 2 min 2 s
+    pieces = []
+
+    def read(chunk):
+        pieces.append(len(chunk) / RATE)
+        return f"part{len(pieces)}"
+
+    assert transcribe_long(read, audio) == "part1 part2 part3"
+    assert all(p <= 60 for p in pieces) and abs(sum(pieces) - len(audio) / RATE) < 0.01
