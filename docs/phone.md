@@ -51,3 +51,4 @@ A small native app does the same, plus a **notification when an orb has a new an
 | `POST /api/orbs/<id>/text` | `{"text"}`, the same way. |
 | `POST /api/orbs/<id>/photo` | An image, kept for the next prompt. |
 | `POST /api/crash` | The Android app's last crash (its version, the phone, the error), sent at its next start; kept in the data folder's `logs/phone-crashes.log`. |
+| `POST /api/phone-log` | The Android app at each start: its version, and why Android stopped it before (with the time, and whether it was in use); kept in the data folder's `logs/phone.log`. |

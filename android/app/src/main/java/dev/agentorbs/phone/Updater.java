@@ -5,6 +5,8 @@ import android.app.PendingIntent;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
+import java.io.File;
+import java.io.FileOutputStream;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -21,6 +23,8 @@ import java.io.OutputStream;
  * hands it to Android's installer, which asks once to confirm.
  */
 final class Updater {
+    private static volatile boolean busy; // one update at a time, whatever the taps
+
     private Updater() {
     }
 
@@ -43,6 +47,19 @@ final class Updater {
         return name.isEmpty() ? "a new version" : name;
     }
 
+    /** The version inside a downloaded app, or 0 if it can't be read. */
+    private static long versionOf(Activity a, byte[] apk) {
+        File file = new File(a.getCacheDir(), "update.apk");
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            out.write(apk);
+        } catch (Exception e) {
+            return 0;
+        }
+        PackageInfo info = a.getPackageManager().getPackageArchiveInfo(file.getPath(), 0);
+        file.delete();
+        return info == null ? 0 : info.getLongVersionCode();
+    }
+
     static void update(Activity a) {
         if (!a.getPackageManager().canRequestPackageInstalls()) { // once: allow Orbs to install its updates
             Toast.makeText(a, "Allow Orbs to install updates, then tap Update again", Toast.LENGTH_LONG).show();
@@ -50,6 +67,11 @@ final class Updater {
                     Uri.parse("package:" + a.getPackageName())));
             return;
         }
+        if (busy) {
+            Toast.makeText(a, "The update is on its way", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        busy = true;
         Toast.makeText(a, "Downloading the new version…", Toast.LENGTH_SHORT).show();
         Handler ui = new Handler(Looper.getMainLooper());
         new Thread(() -> {
@@ -58,6 +80,13 @@ final class Updater {
                 Api.Reply reply = Api.call(a, "GET", "/orbs.apk", null, null, 120_000);
                 if (reply.status != 200) {
                     throw new IllegalStateException("HTTP " + reply.status);
+                }
+                long offered = versionOf(a, reply.body); // never an older or the same version
+                if (offered <= installed(a)) {
+                    long mine = installed(a);
+                    ui.post(() -> Toast.makeText(a, offered <= 0 ? "The download was damaged: try again"
+                            : "Already up to date (version " + mine + ")", Toast.LENGTH_LONG).show());
+                    return;
                 }
                 PackageInstaller installer = a.getPackageManager().getPackageInstaller();
                 PackageInstaller.SessionParams params =
@@ -76,6 +105,8 @@ final class Updater {
                 }
             } catch (Exception e) {
                 problem = e.getMessage();
+            } finally {
+                busy = false;
             }
             if (problem != null) {
                 ui.post(() -> { // the installer can't: the browser downloads it instead

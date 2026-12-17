@@ -263,6 +263,15 @@ def test_a_crash_report_from_the_phone_is_kept_in_the_logs(server):
     assert ask(server, "POST", "/api/crash", report, kind="text/plain")[0] == 401  # only from a known phone
 
 
+def test_the_phone_app_says_when_it_starts_and_why_it_last_stopped(server):
+    token = paired(server)
+    text = "started 0.14 (was 0.13)\nstopped 22:14:03: user requested (stop dev.agentorbs.phone due to installPackageLI)"
+    status, body, _ = ask(server, "POST", "/api/phone-log", text.encode(), token=token, kind="text/plain")
+    assert status == 200 and json.loads(body)["result"] == "kept"
+    assert "installPackageLI" in (paths.LOGS / "phone.log").read_text(encoding="utf-8")
+    assert ask(server, "POST", "/api/phone-log", b"x", kind="text/plain")[0] == 401  # only from a known phone
+
+
 def test_the_phone_fetches_a_voice_ahead_then_says_it_was_heard(server, manager):
     write_session("v1", working=False, notes=True, replyId="t1", spoken={"turnId": "t1", "text": "Ready, sir."})
     manager._poll()

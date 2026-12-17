@@ -104,7 +104,7 @@ final class Audio {
             stopRecord(false);
         }
         stopPlay();
-        io.shutdownNow();
+        io.shutdown(); // a message on its way still goes (the screen turned, the chat closed)
     }
 
     // hearing ---------------------------------------------------------------------

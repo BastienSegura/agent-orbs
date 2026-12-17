@@ -20,6 +20,7 @@
 
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"
             android:exported="true"
             android:launchMode="singleTop">
             <intent-filter>
@@ -30,6 +31,7 @@
 
         <activity
             android:name=".PanelActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"
             android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity="dev.agentorbs.phone.panel"
@@ -38,6 +40,7 @@
 
         <activity
             android:name=".OrbActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 

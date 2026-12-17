@@ -412,6 +412,11 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                     fh.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')}\n{report}\n")
                 log.warning("phone: the Android app crashed; report in phone-crashes.log")
                 return self._json(200, {"result": "kept"})
+            if path == "/api/phone-log":  # the Android app's starts and why it last stopped, to find out later
+                lines = body.decode("utf-8", "replace")[:20000].strip()
+                with open(paths.LOGS / "phone.log", "a", encoding="utf-8") as fh:
+                    fh.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')}\n{lines}\n")
+                return self._json(200, {"result": "kept"})
             match = re.fullmatch(r"/api/orbs/([^/]+)/(heard|read)", path)
             if match:
                 voice = str(json.loads(body or b"{}").get("voice", ""))

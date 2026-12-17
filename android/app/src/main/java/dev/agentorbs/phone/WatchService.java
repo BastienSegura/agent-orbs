@@ -42,6 +42,7 @@ public class WatchService extends Service {
     private static final String WATCH = "watch";
     private static final String ANSWERS = "answers";
     private static final int WATCH_ID = 1;
+    private static final long VOICE_WAIT_MS = 60_000; // a new answer's notification waits this long for its voice, at most
 
     static final String FLOATS = "dev.agentorbs.phone.FLOATS";
     static final String PANEL = "dev.agentorbs.phone.PANEL";
@@ -54,6 +55,7 @@ public class WatchService extends Service {
     private final LinkedBlockingQueue<String> toSpeak = new LinkedBlockingQueue<>(); // "orb id|voice"
     private final java.util.concurrent.ExecutorService fetcher = java.util.concurrent.Executors.newSingleThreadExecutor();
     private volatile Map<String, Orb> current = new HashMap<>();
+    private final Map<String, String> announced = new HashMap<>(); // orb id → the voice its notification is for
 
     static void start(Context c) {
         if (Api.base(c).isEmpty()) {
@@ -191,6 +193,11 @@ public class WatchService extends Service {
                 JSONObject reply = Api.orbs(this, sig);
                 sig = reply.optString("sig");
                 List<Orb> orbs = Orb.parse(reply.getJSONArray("orbs"));
+                Map<String, Orb> byId = new HashMap<>();
+                for (Orb orb : orbs) {
+                    byId.put(orb.id, orb);
+                }
+                current = byId; // before the voices are fetched: they check it
                 Map<String, String> now = new HashMap<>();
                 for (Orb orb : orbs) {
                     now.put(orb.id, orb.state);
@@ -199,7 +206,10 @@ public class WatchService extends Service {
                         fetchAhead(orb, false); // already new when the link started: its voice comes too, quietly
                     }
                     if (last != null && orb.hasNews() && !orb.state.equals(before)) {
-                        if (!orb.id.equals(chatOpen)) { // its chat is open: you see it come
+                        if ("new".equals(orb.state) && !orb.voice.isEmpty()) {
+                            Orb first = orb; // told once its voice is on the phone, so a tap plays at once
+                            main.postDelayed(() -> announce(first, false), VOICE_WAIT_MS); // or later without it
+                        } else if (!orb.id.equals(chatOpen)) { // a question: at once (its chat open: you see it)
                             notifyOrb(orb, false);
                         }
                         fetchAhead(orb, true);
@@ -208,11 +218,6 @@ public class WatchService extends Service {
                     }
                 }
                 last = now;
-                Map<String, Orb> byId = new HashMap<>();
-                for (Orb orb : orbs) {
-                    byId.put(orb.id, orb);
-                }
-                current = byId;
                 List<Orb> latest = orbs;
                 main.post(() -> floats.update(latest));
                 update(orbs.isEmpty() ? "No orbs right now" : "Listening for " + orbs.size()
@@ -253,8 +258,8 @@ public class WatchService extends Service {
             if (!announce) {
                 return;
             }
-            if (ready && stillNew && !reading) {
-                notifyOrb(now, true); // the same notification, quietly: the voice is ready
+            if (ready) {
+                announce(orb, true);
             }
             if ((stillNew || (same && reading)) && Api.autospeak(this, orb.id)) {
                 String token = orb.id + "|" + (ready ? orb.voice : "");
@@ -355,6 +360,24 @@ public class WatchService extends Service {
         if (nm != null) {
             nm.notify(WATCH_ID, watchNotification(text));
         }
+    }
+
+    /**
+     * A new answer's notification, once: when its voice is on the phone, or
+     * after VOICE_WAIT_MS without it (then "Voice ready" comes quietly later).
+     * Not if it was read or heard meanwhile, or its chat is open.
+     */
+    private synchronized void announce(Orb orb, boolean voiceReady) {
+        Orb now = current.get(orb.id);
+        if (now == null || !"new".equals(now.state) || !orb.voice.equals(now.voice) || orb.id.equals(chatOpen)) {
+            return;
+        }
+        String told = announced.get(orb.id);
+        if ((orb.voice + "|ready").equals(told) || (!voiceReady && orb.voice.equals(told))) {
+            return; // said already
+        }
+        announced.put(orb.id, voiceReady ? orb.voice + "|ready" : orb.voice);
+        notifyOrb(now, voiceReady && orb.voice.equals(told)); // "Voice ready" only as the quiet second word
     }
 
     private void notifyOrb(Orb orb, boolean voiceReady) {

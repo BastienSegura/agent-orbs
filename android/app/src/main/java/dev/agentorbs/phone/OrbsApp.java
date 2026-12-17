@@ -1,8 +1,12 @@
 package dev.agentorbs.phone;
 
+import android.app.ActivityManager;
 import android.app.Application;
+import android.app.ApplicationExitInfo;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.os.Build;
+import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -10,11 +14,18 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * The app as a whole. If it ever crashes, what went wrong is kept on the
  * phone and sent to the computer's orb app at the next start (its logs,
- * phone-crashes.log), so a crash can be understood and fixed.
+ * phone-crashes.log), so a crash can be understood and fixed. Each start
+ * also tells the computer (logs, phone.log) its version and why Android
+ * stopped the app before (an update, the system, a crash), and says so on
+ * screen when the version changed.
  */
 public class OrbsApp extends Application {
     @Override
@@ -49,6 +60,75 @@ public class OrbsApp extends Application {
                     // sent at a later start
                 }
             }, "orb-crash-report").start();
+        }
+        reportStart();
+    }
+
+    private void reportStart() {
+        SharedPreferences prefs = Api.prefs(this);
+        long code = versionCode();
+        long before = prefs.getLong("last-version", 0);
+        if (before != 0 && before != code) {
+            String name = version().split(" ")[0];
+            Toast.makeText(this, before < code ? "Orbs updated to " + name
+                    : "Orbs went back to " + name + " (was version " + before + ")", Toast.LENGTH_LONG).show();
+        }
+        prefs.edit().putLong("last-version", code).apply();
+        if (Api.base(this).isEmpty()) {
+            return;
+        }
+        StringBuilder text = new StringBuilder("started " + version());
+        if (before != 0 && before != code) {
+            text.append(", was version ").append(before);
+        }
+        long seen = prefs.getLong("exits-seen", 0);
+        long newest = seen;
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                List<ApplicationExitInfo> exits = getSystemService(ActivityManager.class)
+                        .getHistoricalProcessExitReasons(null, 0, 10);
+                SimpleDateFormat at = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT);
+                for (int i = exits.size() - 1; i >= 0; i--) { // oldest first
+                    ApplicationExitInfo e = exits.get(i);
+                    if (e.getTimestamp() <= seen) {
+                        continue;
+                    }
+                    newest = Math.max(newest, e.getTimestamp());
+                    text.append("\nstopped ").append(at.format(new Date(e.getTimestamp())))
+                            .append(": ").append(reason(e.getReason()))
+                            .append(e.getDescription() == null ? "" : " (" + e.getDescription() + ")")
+                            .append(", ").append(e.getImportance() <= 125 ? "in use" : "in the background");
+                }
+            } catch (Exception ignored) {
+                // not told: the start alone is reported
+            }
+        }
+        byte[] body = text.toString().getBytes(StandardCharsets.UTF_8);
+        long mark = newest;
+        new Thread(() -> {
+            try {
+                if (Api.call(this, "POST", "/api/phone-log", body, "text/plain; charset=utf-8", 20_000).status == 200) {
+                    prefs.edit().putLong("exits-seen", mark).apply();
+                }
+            } catch (Exception ignored) {
+                // told at a later start
+            }
+        }, "orb-phone-log").start();
+    }
+
+    private static String reason(int code) {
+        String[] names = {"unknown", "exited by itself", "signalled", "low memory", "crash", "native crash",
+                "not responding", "failed to start", "permission changed", "too many resources",
+                "user requested", "user stopped", "dependency died", "other", "frozen",
+                "package state changed", "package updated"};
+        return code >= 0 && code < names.length ? names[code] : "reason " + code;
+    }
+
+    long versionCode() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode();
+        } catch (Exception e) {
+            return 0;
         }
     }
 
