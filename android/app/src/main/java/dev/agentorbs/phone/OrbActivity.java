@@ -55,6 +55,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
     static final String EXTRA_ID = "orb";
     private static final int PICK_PHOTO = 3;
     private static final int KEEP_SENT = 30;
+    private static final long WORDS_SHOWN_MS = 5000;
+    private final Set<Long> unfolded = new HashSet<>(); // voice messages whose words were opened
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -383,6 +385,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 try {
                     if (words != null) {
                         m.put("text", words);
+                        m.put("wordsAt", System.currentTimeMillis());
                     }
                     m.put("result", result);
                 } catch (Exception ignored) {
@@ -552,10 +555,29 @@ public class OrbActivity extends Activity implements Audio.Listener {
         box.addView(pill, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         String words = m.optString("text");
+        long at = m.optLong("at");
         if (!words.isEmpty()) {
-            TextView said = small("“" + words + "”", Gravity.END);
-            said.setTextIsSelectable(true);
-            box.addView(said);
+            // the words show a few seconds after sending (to catch a mishearing), then fold away
+            boolean fresh = System.currentTimeMillis() - m.optLong("wordsAt") < WORDS_SHOWN_MS;
+            if (fresh || unfolded.contains(at)) {
+                TextView said = small("“" + words + "”", Gravity.END);
+                said.setTextIsSelectable(!fresh);
+                if (!fresh) {
+                    said.setOnClickListener(v -> {
+                        unfolded.remove(at);
+                        redraw();
+                    });
+                }
+                box.addView(said);
+            } else {
+                TextView show = small("Show text", Gravity.END);
+                show.setTextColor(orb != null ? orb.colors[2] : getColor(R.color.soft));
+                show.setOnClickListener(v -> {
+                    unfolded.add(at);
+                    redraw();
+                });
+                box.addView(show);
+            }
         }
         String status = status(m);
         if (!status.isEmpty()) {
@@ -805,6 +827,10 @@ public class OrbActivity extends Activity implements Audio.Listener {
             update(at, words == null ? "" : words, result(message));
             shown = "";
             redraw();
+            ui.postDelayed(() -> { // then the words fold away
+                shown = "";
+                redraw();
+            }, WORDS_SHOWN_MS + 200);
         }
         if (!"Sent".equals(message) && !message.startsWith("Kept as a note")) {
             toast(message);
