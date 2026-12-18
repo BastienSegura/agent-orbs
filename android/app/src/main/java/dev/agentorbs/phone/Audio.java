@@ -51,14 +51,17 @@ final class Audio {
     private String playingId;
     private String fetchingId;
 
-    private AudioRecord recorder;
-    private Thread thread;
-    private volatile boolean recording;
-    private volatile int level;
-    private ByteArrayOutputStream pcm;
-    private long started;
-    private String recordingId;
-    private String sendingId;
+    // One recording for the whole app, whichever screen started it: it goes on while you move
+    // around the app (or leave it), and any screen can show it, send it or drop it.
+    static final long MAX_RECORDING_MS = 10 * 60_000; // then it is sent, should it be forgotten
+    private static AudioRecord recorder;
+    private static Thread thread;
+    private static volatile boolean recording;
+    private static volatile int level;
+    private static ByteArrayOutputStream pcm;
+    private static long started;
+    private static String recordingId;
+    private static String sendingId;
     private String wantMic; // an orb waiting for the microphone permission
     // the last voice message, kept on the phone to hear it again in the chat
     File lastClip;
@@ -99,10 +102,8 @@ final class Audio {
         return recording ? SystemClock.elapsedRealtime() - started : 0;
     }
 
+    /** The screen closes: its playing stops; a recording goes on (another screen sends it). */
     void release() {
-        if (recording) {
-            stopRecord(false);
-        }
         stopPlay();
         io.shutdown(); // a message on its way still goes (the screen turned, the chat closed)
     }
@@ -146,7 +147,7 @@ final class Audio {
         listener.onPlay(key, "preparing");
         File wav = new File(context.getCacheDir(), "answer" + (activity == null ? "-float" : "") + ".wav");
         String path = "/api/orbs/" + Api.enc(id) + (entry == null ? "" : "/history/" + Api.enc(entry)) + "/audio";
-        io.execute(() -> {
+        Tasks.run(io, () -> {
             String problem = null;
             try {
                 for (int i = 0; ; i++) { // the computer makes the voice if it hasn't yet
@@ -247,6 +248,10 @@ final class Audio {
         thread = new Thread(() -> {
             byte[] buffer = new byte[1600]; // 50 ms: the live wave follows the voice closely
             while (recording) {
+                if (SystemClock.elapsedRealtime() - started > MAX_RECORDING_MS) {
+                    ui.post(() -> stopRecord(true, "limit"));
+                    break;
+                }
                 int n = source.read(buffer, 0, buffer.length);
                 if (n > 0) {
                     synchronized (sink) {
@@ -268,6 +273,18 @@ final class Audio {
         }
         listener.onRecord(id, true);
         return true;
+    }
+
+    /** A screen in front keeps itself on while a recording runs, whoever started it. */
+    void holdScreen() {
+        if (activity == null) {
+            return;
+        }
+        if (recording) {
+            activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
     }
 
     /** From the activity's permission answer: start what was asked. */
@@ -324,6 +341,14 @@ final class Audio {
 
     /** Stops listening; sends what was said, or drops it. */
     void stopRecord(boolean send) {
+        stopRecord(send, "");
+    }
+
+    /**
+     * why: what ended it (button, released, left, tap, …), told to the
+     * computer with the recording, so a message cut short can be traced.
+     */
+    void stopRecord(boolean send, String why) {
         if (!recording) {
             return;
         }
@@ -360,11 +385,12 @@ final class Audio {
         }
         keepClip(audio);
         sendingId = id;
-        io.execute(() -> {
+        Tasks.run(io, () -> {
             String message;
             String words = "";
             try {
-                JSONObject reply = Api.post(context, "/api/orbs/" + Api.enc(id) + "/say", audio,
+                JSONObject reply = Api.post(context, "/api/orbs/" + Api.enc(id) + "/say"
+                                + (why == null || why.isEmpty() ? "" : "?end=" + Api.enc(why)), audio,
                         "application/octet-stream", 180_000);
                 words = reply.optString("text");
                 message = Api.describe(reply);

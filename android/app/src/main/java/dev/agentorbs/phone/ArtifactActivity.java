@@ -136,7 +136,7 @@ public class ArtifactActivity extends Activity {
             }
         }
         message("Loading…");
-        io.execute(() -> { // from a notification: the id alone
+        Tasks.run(io, () -> { // from a notification: the id alone
             try {
                 List<Artifact> all = Artifact.list(this, null);
                 for (Artifact a : all) {
@@ -249,7 +249,7 @@ public class ArtifactActivity extends Activity {
     private void fetch(java.util.function.Consumer<File> then) {
         message("Downloading…");
         TextView status = (TextView) body.getChildAt(0);
-        io.execute(() -> {
+        Tasks.run(io, () -> {
             try {
                 File file = artifact.download(this, (done, total) -> {
                     if (total > 0) {
@@ -444,7 +444,7 @@ public class ArtifactActivity extends Activity {
             scroll.addView(pages);
             body.addView(scroll);
             int width = getResources().getDisplayMetrics().widthPixels;
-            io.execute(() -> {
+            Tasks.run(io, () -> {
                 try (ParcelFileDescriptor fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
                      PdfRenderer pdf = new PdfRenderer(fd)) {
                     int count = Math.min(PDF_PAGES, pdf.getPageCount());
@@ -544,7 +544,7 @@ public class ArtifactActivity extends Activity {
         if (!(local.isFile() && local.length() == artifact.size)) {
             Toast.makeText(this, "Downloading…", Toast.LENGTH_SHORT).show();
         }
-        io.execute(() -> {
+        Tasks.run(io, () -> {
             try {
                 File file = artifact.download(this, null);
                 ui.post(() -> {

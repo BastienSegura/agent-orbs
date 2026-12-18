@@ -151,6 +151,27 @@ def test_speech_and_text_go_like_dictation(server, manager, monkeypatch):
     assert json.loads(body)["result"] == "note" and manager.note_count("p1") == 1
 
 
+def test_a_voice_message_is_traced_where_it_ended_and_kept(server, manager, monkeypatch, caplog):
+    write_session("p2", working=False, notes=True)
+    manager._poll()
+    flush()
+    token = paired(server)
+    monkeypatch.setattr(manager.transcriber, "text", lambda audio: "take the bags")
+    t = np.arange(RATE * 3) / RATE  # 2 s of voice, then 1 s of nothing
+    voice = np.where(t < 2, np.sin(2 * np.pi * 220 * t) * 8000, 0).astype(np.int16).tobytes()
+    with caplog.at_level("INFO", logger="orbs.phone"):
+        status, body, _ = ask(server, "POST", "/api/orbs/p2/say?end=released", voice, token=token,
+                              kind="application/octet-stream")
+    assert status == 200 and json.loads(body)["text"] == "take the bags"
+    line = next(r.getMessage() for r in caplog.records if "phone speech for p2" in r.getMessage())
+    assert "ended by released" in line and "voice 0.0-2.0 s" in line and "silent tail 1.0 s" in line and "3 words" in line
+    kept = sorted((paths.LOGS / "phone-audio").glob("*-p2.wav"))
+    assert kept and kept[-1].stat().st_size > RATE * 2 * 3
+    from agent_orbs.phone import voice_profile
+    assert voice_profile(np.zeros(RATE, dtype=np.float32)) == "no voice"
+    (paths.INBOX / "p2.json").unlink(missing_ok=True)
+
+
 def test_a_photo_waits_for_the_next_prompt(server, manager):
     write_session("p1", working=False, notes=True)
     manager._poll()

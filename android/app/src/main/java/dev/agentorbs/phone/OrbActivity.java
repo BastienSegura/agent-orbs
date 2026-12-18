@@ -115,10 +115,10 @@ public class OrbActivity extends Activity implements Audio.Listener {
 
         findViewById(R.id.back).setOnClickListener(v -> finish());
         holdToRecord();
-        cancel.setOnClickListener(v -> stopRecording(false));
+        cancel.setOnClickListener(v -> stopRecording(false, "cancel"));
         send.setOnClickListener(v -> {
             if (audio.recording() != null) {
-                stopRecording(true); // locked: the send button ends it
+                stopRecording(true, "button"); // locked: the send button ends it
             } else {
                 sendText();
             }
@@ -190,9 +190,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
         if (id.equals(WatchService.chatOpen)) {
             WatchService.chatOpen = null;
         }
-        if (audio.recording() != null) {
-            stopRecording(true);
-        }
+        // a recording goes on while you move around the app: the list, another chat or the
+        // floating orb shows it, and sends it
         stopClip();
         if (!(this instanceof PanelActivity)) {
             WatchService.appInFront(this, false);
@@ -254,7 +253,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
                     if (dx < -dp(110)) { // slid left: dropped
                         gestureDone = true;
                         slide.setTranslationX(0);
-                        stopRecording(false);
+                        stopRecording(false, "slid");
                     } else if (dy < -dp(80)) { // slid up: hands-free until Send
                         lock(v);
                     }
@@ -265,10 +264,12 @@ public class OrbActivity extends Activity implements Audio.Listener {
                     if (gestureDone || locked || audio.recording() == null) {
                         return true;
                     }
-                    if (System.currentTimeMillis() - downAt < 450) { // a tap: it keeps recording until Send
+                    // a tap, or the gesture taken away by the system (not your finger lifting): it keeps
+                    // recording until Send, never sent cut short
+                    if (event.getActionMasked() == MotionEvent.ACTION_CANCEL || System.currentTimeMillis() - downAt < 450) {
                         lock(v);
                     } else {
-                        stopRecording(true); // held and let go: sent
+                        stopRecording(true, "released"); // held and let go: sent
                     }
                     return true;
                 default:
@@ -288,10 +289,10 @@ public class OrbActivity extends Activity implements Audio.Listener {
     }
 
     /** Ends the recording; a sent voice message shows at once, its words when the computer has read them. */
-    private void stopRecording(boolean sendIt) {
+    private void stopRecording(boolean sendIt, String why) {
         locked = false;
         audio.lastClip = null;
-        audio.stopRecord(sendIt);
+        audio.stopRecord(sendIt, why);
         if (sendIt && audio.lastClip != null) {
             pendingAt = System.currentTimeMillis();
             try {
@@ -315,7 +316,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         if (!resumed || mine != chain) {
             return;
         }
-        io.execute(() -> {
+        Tasks.run(io, () -> {
             try {
                 List<Orb> orbs = Orb.parse(Api.orbs(this, null).getJSONArray("orbs"));
                 Orb found = Orb.find(orbs, id);
@@ -857,6 +858,11 @@ public class OrbActivity extends Activity implements Audio.Listener {
             return;
         }
         boolean talking = id.equals(audio.recording());
+        audio.holdScreen();
+        if (talking && recbar.getVisibility() != View.VISIBLE) { // started elsewhere, or before leaving the chat
+            onRecord(id, true);
+            lock(mic);
+        }
         String playing = audio.playing();
         orbView.setLive(playing != null && playing.startsWith(id), talking,
                 id.equals(audio.sending()) || (audio.fetching() != null && audio.fetching().startsWith(id)),
@@ -943,7 +949,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         text.setText("");
         shown = "";
         redraw();
-        io.execute(() -> {
+        Tasks.run(io, () -> {
             String result;
             try {
                 byte[] body = new JSONObject().put("text", message).toString().getBytes(StandardCharsets.UTF_8);
@@ -975,7 +981,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         Uri uri = data.getData();
         String type = getContentResolver().getType(uri);
         long at = System.currentTimeMillis();
-        io.execute(() -> {
+        Tasks.run(io, () -> {
             String done;
             try (InputStream in = getContentResolver().openInputStream(uri)) {
                 byte[] image = Api.readAll(in);

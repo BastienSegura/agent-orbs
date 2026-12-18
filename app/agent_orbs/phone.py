@@ -152,6 +152,47 @@ def silent(audio: np.ndarray) -> bool:
     return rms < 0.003 and float(np.max(np.abs(audio))) < 0.05
 
 
+KEEP_RECORDINGS = 10  # the last voice messages, kept on the computer to trace one cut short
+
+
+def voice_profile(audio: np.ndarray) -> str:
+    """Where the voice is in a recording, in words for the log: a message cut
+    short shows whether the voice went on (the reading lost it) or stopped (the
+    recording ended, or the microphone went quiet)."""
+    frame = STT_RATE // 20  # 50 ms
+    count = len(audio) // frame
+    if count == 0:
+        return "empty"
+    rms = np.sqrt(np.mean(audio[: count * frame].astype(np.float64).reshape(count, frame) ** 2, axis=1))
+    floor = float(np.percentile(rms, 20))
+    voiced = rms > max(0.006, floor * 3)
+    if not voiced.any():
+        return "no voice"
+    where = np.flatnonzero(voiced)
+    first, last = where[0] / 20, (where[-1] + 1) / 20
+    gaps = np.diff(where)
+    pause = float(gaps.max() - 1) / 20 if len(gaps) else 0.0
+    return (f"voice {first:.1f}-{last:.1f} s ({voiced.sum() / 20:.1f} s voiced), longest pause {pause:.1f} s, "
+            f"silent tail {len(audio) / STT_RATE - last:.1f} s")
+
+
+def keep_recording(audio: np.ndarray, sid: str) -> None:
+    """The last KEEP_RECORDINGS voice messages, as WAV in logs/phone-audio."""
+    folder = paths.LOGS / "phone-audio"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        name = f"{time.strftime('%Y%m%d-%H%M%S')}-{sid[:8]}.wav"
+        with wave.open(str(folder / name), "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(STT_RATE)
+            out.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
+        for old in sorted(folder.glob("*.wav"))[:-KEEP_RECORDINGS]:
+            old.unlink(missing_ok=True)
+    except OSError:
+        log.warning("phone recording not kept")
+
+
 def transcribe_long(read: Callable[[np.ndarray], str], audio: np.ndarray) -> str:
     """One pass when it fits, else pieces of at most a minute cut at pauses."""
     if len(audio) <= ONE_PASS_S * STT_RATE:
@@ -499,10 +540,14 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
             try:
                 if what == "say":  # 16 kHz mono, 16-bit: the phone resamples
                     audio = np.frombuffer(body[: len(body) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+                    query = dict(p.split("=", 1) for p in (self.path.split("?", 1)[1] if "?" in self.path else "").split("&") if "=" in p)
+                    ended = re.sub(r"[^a-z-]", "", unquote(query.get("end", "")).lower())[:20] or "?"
                     started = time.monotonic()
                     text = "" if silent(audio) else transcribe_long(manager.transcriber.text, audio)
-                    log.info("phone speech for %s: %.1f s read in %.1f s", sid, len(audio) / STT_RATE,
-                             time.monotonic() - started)
+                    log.info("phone speech for %s: %.1f s read in %.1f s; ended by %s; %s; %d words", sid,
+                             len(audio) / STT_RATE, time.monotonic() - started, ended, voice_profile(audio),
+                             len(text.split()))
+                    keep_recording(audio, sid)
                     result = server.call(manager.phone_deliver, sid, text, len(audio) / STT_RATE)
                     return self._json(200, {"result": result, "text": text})
                 if what == "text":

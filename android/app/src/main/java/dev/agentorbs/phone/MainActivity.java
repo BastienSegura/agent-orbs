@@ -125,9 +125,7 @@ public class MainActivity extends Activity implements Audio.Listener {
         super.onPause();
         resumed = false;
         WatchService.appInFront(this, false);
-        if (audio.recording() != null) {
-            audio.stopRecord(true); // leaving the app ends the talk: what was said is sent
-        }
+        // a recording goes on while you move around the app (a chat, an orb's profile, …)
     }
 
     @Override
@@ -157,7 +155,7 @@ public class MainActivity extends Activity implements Audio.Listener {
         if (!resumed || mine != chain || Api.base(this).isEmpty()) {
             return;
         }
-        io.execute(() -> {
+        Tasks.run(io, () -> {
             try {
                 JSONObject reply = Api.orbs(this, null);
                 List<Orb> orbs = Orb.parse(reply.getJSONArray("orbs"));
@@ -202,6 +200,10 @@ public class MainActivity extends Activity implements Audio.Listener {
             }
         }
         String talking = audio.recording();
+        audio.holdScreen();
+        if (talking != null && cardWave.getVisibility() != View.VISIBLE) { // started in a chat
+            onRecord(talking, true);
+        }
         if (talking != null) {
             long s = audio.elapsedMs() / 1000;
             cardStatus.setText(String.format(Locale.ROOT, "Listening · %d:%02d · tap the orb to send", s / 60, s % 60));
@@ -242,7 +244,7 @@ public class MainActivity extends Activity implements Audio.Listener {
     private void tapWhileTalking(Orb orb) {
         if (orb.id.equals(audio.recording())) {
             sentAt = SystemClock.elapsedRealtime();
-            audio.stopRecord(true);
+            audio.stopRecord(true, "tap");
         }
     }
 

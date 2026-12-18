@@ -1,12 +1,17 @@
 package dev.agentorbs.phone;
 
 import android.animation.ValueAnimator;
+import android.app.Notification;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
@@ -52,6 +57,8 @@ final class Floats implements Audio.Listener {
     private String expanded; // the orb whose chat is open: the orbs line up at the top
     private boolean hidden; // the app's own screens are in front
     private String topId; // the orb drawn in front, for the window order
+    private long outSince; // when the app's screens left the front (0: one is in front)
+    private String noticeFor; // the orb the recording notification is about
     private int stackX, stackY;
 
     Floats(Context context) {
@@ -221,6 +228,7 @@ final class Floats implements Audio.Listener {
     /** The app's own screens are in front: step aside (but stay for a chat panel). */
     void hide(boolean hide) {
         hidden = hide;
+        outSince = hide ? 0 : SystemClock.elapsedRealtime();
         for (Bubble bubble : bubbles.values()) {
             if (hide) {
                 bubble.say(null, false, 0);
@@ -255,7 +263,54 @@ final class Floats implements Audio.Listener {
                 bubble.say(String.format(Locale.ROOT, "Listening %d:%02d · tap to send", s / 60, s % 60), true, 0);
             }
         }
-        ui.postDelayed(this::tick, bubbles.isEmpty() ? 1000 : 150);
+        // a recording goes on outside the app: a notification says so, to send or drop it
+        boolean away = !hidden && outSince > 0 && SystemClock.elapsedRealtime() - outSince > 1500;
+        recordingNotice(talking != null && away ? talking : null);
+        ui.postDelayed(this::tick, bubbles.isEmpty() && talking == null ? 1000 : 150);
+    }
+
+    /** The recording notification's Send or Cancel. */
+    void endRecording(boolean send) {
+        if (audio.recording() != null) {
+            audio.stopRecord(send, "notification");
+        }
+        recordingNotice(null);
+    }
+
+    private void recordingNotice(String orbId) {
+        if (orbId == null ? noticeFor == null : orbId.equals(noticeFor)) {
+            return;
+        }
+        noticeFor = orbId;
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm == null) {
+            return;
+        }
+        if (orbId == null) {
+            nm.cancel(WatchService.RECORDING_ID);
+            return;
+        }
+        Orb orb = orbs == null ? null : Orb.find(orbs, orbId);
+        String title = orb == null || orb.title.isEmpty() ? "an orb" : orb.title;
+        int flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent open = PendingIntent.getActivity(context, 7, new Intent(context, OrbActivity.class)
+                .putExtra(OrbActivity.EXTRA_ID, orbId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), flags);
+        PendingIntent send = PendingIntent.getService(context, 8,
+                new Intent(context, WatchService.class).setAction(WatchService.REC_SEND), flags);
+        PendingIntent drop = PendingIntent.getService(context, 9,
+                new Intent(context, WatchService.class).setAction(WatchService.REC_CANCEL), flags);
+        Notification n = new Notification.Builder(context, WatchService.RECORDING)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("Recording for " + title)
+                .setContentText("Still listening · Send when you're done")
+                .setWhen(System.currentTimeMillis() - audio.elapsedMs())
+                .setUsesChronometer(true)
+                .setOngoing(true)
+                .setContentIntent(open)
+                .addAction(new Notification.Action.Builder(null, "Send", send).build())
+                .addAction(new Notification.Action.Builder(null, "Cancel", drop).build())
+                .build();
+        nm.notify(WatchService.RECORDING_ID, n);
     }
 
     // what the orb says next to it ---------------------------------------------------
@@ -545,7 +600,7 @@ final class Floats implements Audio.Listener {
                 @Override
                 public boolean onSingleTapUp(MotionEvent e) {
                     if (orb.id.equals(audio.recording())) {
-                        audio.stopRecord(true); // while listening, a tap sends at once
+                        audio.stopRecord(true, "bubble"); // while listening, a tap sends at once
                     } else if (audio.recording() == null && audio.sending() == null) {
                         audio.stopPlay();
                         if (orb.id.equals(PanelActivity.openId())) {

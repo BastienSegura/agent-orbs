@@ -99,7 +99,7 @@ public class ArtifactsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         WatchService.appInFront(this, true);
-        io.execute(() -> {
+        Tasks.run(io, () -> {
             try {
                 List<Artifact> found = Artifact.list(this, null);
                 ui.post(() -> show(found));
@@ -288,7 +288,7 @@ public class ArtifactsActivity extends Activity {
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
             box.addView(image, new FrameLayout.LayoutParams(px, px));
             try {
-                io.execute(() -> {
+                Tasks.run(io, () -> {
                     Bitmap bitmap = a.thumb(c);
                     if (bitmap != null) {
                         ui.post(() -> {

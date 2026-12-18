@@ -47,6 +47,10 @@ public class WatchService extends Service {
     static final String FLOATS = "dev.agentorbs.phone.FLOATS";
     static final String PANEL = "dev.agentorbs.phone.PANEL";
     static final String FRONT = "dev.agentorbs.phone.FRONT";
+    static final String REC_SEND = "dev.agentorbs.phone.REC_SEND"; // the recording notification's buttons
+    static final String REC_CANCEL = "dev.agentorbs.phone.REC_CANCEL";
+    static final String RECORDING = "recording";
+    static final int RECORDING_ID = 2;
     private volatile boolean running;
     private Thread thread;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -128,6 +132,7 @@ public class WatchService extends Service {
         answers.setDescription("An orb has a new answer or waits for you");
         nm.createNotificationChannel(watch);
         nm.createNotificationChannel(answers);
+        nm.createNotificationChannel(new NotificationChannel(RECORDING, "Recording a message", NotificationManager.IMPORTANCE_LOW));
         floats = new Floats(this);
     }
 
@@ -152,6 +157,10 @@ public class WatchService extends Service {
         if (intent != null && FRONT.equals(intent.getAction())) {
             boolean front = intent.getBooleanExtra("front", false);
             main.post(() -> floats.hide(front));
+        }
+        if (intent != null && (REC_SEND.equals(intent.getAction()) || REC_CANCEL.equals(intent.getAction()))) {
+            boolean send = REC_SEND.equals(intent.getAction());
+            main.post(() -> floats.endRecording(send));
         }
         if (intent != null && PANEL.equals(intent.getAction())) {
             String orbId = intent.getStringExtra("orb");

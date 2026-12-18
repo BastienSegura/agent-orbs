@@ -132,7 +132,7 @@ public class ProfileActivity extends Activity {
         if (!resumed || mine != chain) {
             return;
         }
-        io.execute(() -> {
+        Tasks.run(io, () -> {
             try {
                 List<Orb> orbs = Orb.parse(Api.orbs(this, null).getJSONArray("orbs"));
                 Orb found = Orb.find(orbs, id);
@@ -268,7 +268,7 @@ public class ProfileActivity extends Activity {
     }
 
     private void send(String what, String key, String value) {
-        io.execute(() -> {
+        Tasks.run(io, () -> {
             String result;
             try {
                 JSONObject body = new JSONObject();
