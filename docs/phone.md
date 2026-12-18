@@ -52,7 +52,7 @@ A small native app does the same, plus a **notification when an orb has a new an
 | `GET /api/artifacts/<artifact>/thumb` | An image's small JPEG preview. |
 | `POST /api/orbs/<id>/read` | `{"voice"}`: the Android app opened the orb's chat; that answer is read, which counts as heard (if it's still the current one), as in the laptop's reply box. |
 | `GET /api/orbs/<id>/history?limit=N` | The latest N exchanges only, with `total` (how many there are) and `before` (when the one just before them was, epoch s; 0 if none): the Android app pages its chat this way. |
-| `GET /api/orbs/<id>/history` | The orb's recent exchanges, oldest first: `{"id", "at", "prompt", "spoken", "reply"}` each (the last 40, kept in the data folder's `history/` from when the orb app first saw each answer). |
+| `GET /api/orbs/<id>/history` | The orb's recent exchanges, oldest first: `{"id", "at", "prompt", "spoken", "reply"}` each (`prompt` empty for a turn the user didn't start, such as a task's notice) (the last 40, kept in the data folder's `history/` from when the orb app first saw each answer). |
 | `GET /api/orbs/<id>/history/<entry>/audio` | An older answer's voice, the same way (hearing an old answer doesn't change what's new). |
 | `POST /api/orbs/<id>/say` | Speech; answers `{"result": "sent" | "note" | …, "text"}`. `?end=` says what ended the recording (button, released, tap, bubble, notification, limit): the log line also says where the voice is in it (first and last voiced second, longest pause, silent tail) and how many words were read, and the last ten recordings are kept in the data folder's `logs/phone-audio`, to trace a message cut short. |
 | `POST /api/orbs/<id>/text` | `{"text"}`, the same way. |

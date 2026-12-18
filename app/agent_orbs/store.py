@@ -62,6 +62,7 @@ class Session:
     waiting_options: list = field(default_factory=list)
     waiting_detail: str = ""  # for a permission: what it wants to do
     last_prompt: str = ""
+    prompt_at: int = 0  # when the user sent it (epoch ms); 0: the bridge doesn't say
     reply_id: str | None = None
     reply_text: str = ""
     spoken_id: str | None = None  # turn the spoken version belongs to
@@ -90,6 +91,7 @@ class Session:
             waiting_options=[str(o) for o in (waiting.get("options") or [])] if waiting else [],
             waiting_detail=str(waiting.get("detail") or "") if waiting else "",
             last_prompt=str(data.get("lastPrompt") or ""),
+            prompt_at=int(data.get("promptAt") or 0),
             reply_id=data.get("replyId"),
             reply_text=str(data.get("replyText") or ""),
             spoken_id=spoken.get("turnId"),

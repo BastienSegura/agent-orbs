@@ -292,6 +292,53 @@ def test_the_next_turn_s_spoken_version_never_replaces_the_last_answer_s(server,
     assert [(i["id"], i["spoken"]) for i in items] == [("t2", "The bank is sorted too."), ("t3", "The attic is next, sir.")]
 
 
+def test_a_turn_i_did_not_start_shows_no_message_of_mine(server, manager):
+    """A task's notice or a timer can start a turn: the session's last prompt is
+    still the one already answered. That answer has no message of mine, and
+    while such a turn runs the phone shows none either."""
+    for f in ("p1", "p2"):
+        (paths.HISTORY / f"{f}.json").unlink(missing_ok=True)
+    token = paired(server)
+    # a bridge that says when each prompt came
+    write_session("p1", working=False, lastPrompt="Screenshots every 30 s", promptAt=1000, replyId="t1",
+                  replyText="Running.", spoken={"turnId": "t1", "text": "It's running, sir."})
+    manager._poll()
+    write_session("p1", working=True, lastPrompt="Screenshots every 30 s", promptAt=1000, replyId="t1",
+                  replyText="Running.", spoken={"turnId": "t1", "text": "It's running, sir."})
+    manager._poll()
+    orb = next(o for o in json.loads(ask(server, "GET", "/api/orbs", token=token)[1])["orbs"] if o["id"] == "p1")
+    assert orb["lastPrompt"] == ""  # working, but not on a new message of mine
+    write_session("p1", working=False, lastPrompt="Screenshots every 30 s", promptAt=1000, replyId="t2",
+                  replyText="Sent.", spoken={"turnId": "t2", "text": "The first one went out, sir."})
+    manager._poll()
+    write_session("p1", working=False, lastPrompt="Screenshots every 30 s", promptAt=1000, replyId="t3",
+                  replyText="Sent again.", spoken={"turnId": "t3", "text": "The second one went out, sir."})
+    manager._poll()
+    write_session("p1", working=True, lastPrompt="Screenshots every 30 s", promptAt=2000, replyId="t3",
+                  replyText="Sent again.", spoken={"turnId": "t3", "text": "The second one went out, sir."})
+    manager._poll()
+    orb = next(o for o in json.loads(ask(server, "GET", "/api/orbs", token=token)[1])["orbs"] if o["id"] == "p1")
+    assert orb["lastPrompt"] == "Screenshots every 30 s"  # the same words, sent again: a new message
+    write_session("p1", working=False, lastPrompt="Screenshots every 30 s", promptAt=2000, replyId="t4",
+                  replyText="Again.", spoken={"turnId": "t4", "text": "Done again, sir."})
+    manager._poll()
+    items = json.loads(ask(server, "GET", "/api/orbs/p1/history", token=token)[1])["items"]
+    assert [(i["id"], i["prompt"]) for i in items] == [
+        ("t1", "Screenshots every 30 s"), ("t2", ""), ("t3", ""), ("t4", "Screenshots every 30 s")]
+    # a bridge that doesn't: by the words
+    write_session("p2", working=False, lastPrompt="Watch the build", replyId="u1", replyText="Watching.",
+                  spoken={"turnId": "u1", "text": "Watching it, sir."})
+    manager._poll()
+    write_session("p2", working=False, lastPrompt="Watch the build", replyId="u2", replyText="It passed.",
+                  spoken={"turnId": "u2", "text": "It passed, sir."})
+    manager._poll()
+    write_session("p2", working=False, lastPrompt="Watch the build", replyId="u2", replyText="It passed.",
+                  spoken={"turnId": "u2", "text": "The build passed, sir."})  # its spoken version, later
+    manager._poll()
+    items = json.loads(ask(server, "GET", "/api/orbs/p2/history", token=token)[1])["items"]
+    assert [(i["id"], i["prompt"]) for i in items] == [("u1", "Watch the build"), ("u2", "")]
+
+
 def test_notices_added_to_a_prompt_are_not_shown(manager):
     text = "<system-reminder>\nThe session finished a turn.\n</system-reminder>\nAnd the bank?\n<task-notification>x</task-notification>"
     assert manager.clean_prompt(text) == "And the bank?"

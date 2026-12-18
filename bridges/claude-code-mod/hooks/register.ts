@@ -61,6 +61,7 @@ const S = {
   working: false,
   turnId: undefined as string | undefined,
   lastPrompt: '',
+  promptAt: 0, // when the user's last prompt came: a turn a task or a timer starts keeps it
   replyId: undefined as string | undefined,
   replyText: '',
   spoken: undefined as Spoken | undefined,
@@ -192,6 +193,7 @@ async function save($: Engine): Promise<void> {
     working: S.working,
     waiting: S.waiting ?? null,
     lastPrompt: S.lastPrompt.slice(0, 600),
+    promptAt: S.promptAt || null,
     replyId: S.replyId ?? null,
     replyText: S.replyText.slice(0, 12_000),
     spoken: S.spoken ?? null,
@@ -360,6 +362,7 @@ async function restore($: Engine): Promise<void> {
   if (!saved) return
   if (typeof saved.title === 'string' && saved.title !== S.name) S.modelTitle = saved.title
   if (typeof saved.lastPrompt === 'string') S.lastPrompt = saved.lastPrompt
+  if (typeof saved.promptAt === 'number') S.promptAt = saved.promptAt
   if (typeof saved.replyId === 'string') S.replyId = saved.replyId
   if (typeof saved.replyText === 'string') S.replyText = saved.replyText
   const spoken = saved.spoken as Partial<Spoken> | null | undefined
@@ -436,6 +439,7 @@ async function pollInbox($: Engine): Promise<void> {
     await $.fs.remove(path)
     if (!text) return
     S.lastPrompt = text
+    S.promptAt = await $.clock.now()
     const prompt = withNotes(await takeNotes($), text)
     $.prompt
       .submit({ text: prompt, asUser: true })
@@ -477,6 +481,7 @@ export const register: Register = on => {
     let prompt = e
     if (byUser) {
       S.lastPrompt = text.trim()
+      S.promptAt = await $.clock.now()
       if (!orb && typeof e.text === 'string') {
         const notes = await takeNotes($)
         if (notes.length) prompt = { ...e, text: withNotes(notes, e.text) }

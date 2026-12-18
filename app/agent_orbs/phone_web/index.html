@@ -226,7 +226,7 @@ function renderList() {
     if (o.state === 'new') state.style.color = o.colors[2]
     const summary = document.createElement('span')
     summary.className = 'summary'
-    summary.textContent = o.state === 'working' ? o.lastPrompt : o.summary
+    summary.textContent = o.state === 'working' && o.lastPrompt ? o.lastPrompt : o.summary
     text.append(title)
     if (state.textContent) text.append(state)
     if (summary.textContent) text.append(summary)

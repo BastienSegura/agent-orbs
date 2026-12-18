@@ -142,6 +142,7 @@ class Manager(QObject):
                 self.phone = None
         self._pair_box = None
         self._history_seen: dict[str, tuple] = {}
+        self._history_items: dict[str, list] = {}  # session -> its history, as last read or written
         self._spoken_for: dict[str, dict[str, str]] = {}  # session -> turn -> its spoken version (_known_spoken)
         self.taps = Taps()
         self.pad_sel: str | None = None  # the orb chosen in the controller menu
@@ -306,15 +307,21 @@ class Manager(QObject):
             "spoken": spoken or fallback_text(session.reply_text),  # no spoken version ever: the reply, cut
             "reply": session.reply_text[:8000],
         }
+        if not session.working and session.prompt_at:
+            entry["promptAt"] = session.prompt_at
         mark = (session.reply_id, entry["spoken"])
         if self._history_seen.get(session.id) == mark:
             return
         self._history_seen[session.id] = mark
         path = paths.HISTORY / f"{session.id}.json"
         items = (read_json(path) or {}).get("items", []) if path.exists() else []
+        if entry["prompt"] and self._answered_before(session, entry["prompt"], items, session.reply_id):
+            entry["prompt"] = ""  # a turn a task's notice or a timer started: no new message of mine
         if items and items[-1].get("id") == session.reply_id:
             if not entry["prompt"]:
                 entry["prompt"] = items[-1].get("prompt", "")  # known from before: kept
+            if "promptAt" not in entry and "promptAt" in items[-1]:
+                entry["promptAt"] = items[-1]["promptAt"]
             if all(items[-1].get(k) == v for k, v in entry.items()):
                 return
             entry["at"] = items[-1].get("at", int(time.time()))
@@ -324,6 +331,39 @@ class Manager(QObject):
             items.append(entry)
         paths.HISTORY.mkdir(parents=True, exist_ok=True)
         write_json(path, {"items": items[-self.HISTORY_KEEP:]})
+        self._history_items[session.id] = items[-self.HISTORY_KEEP:]
+
+    @staticmethod
+    def _answered_before(session: Session, prompt: str, items: list, skip_id: str | None = None) -> bool:
+        """The session's last prompt is the one an earlier answer already
+        answered: the turn under way was started by something else (a task's
+        notice, a timer), not by a new message of mine. By the prompt's time
+        when the bridge gives it, else by its words."""
+        earlier = [i for i in items if i.get("id") != skip_id]
+        if session.prompt_at:
+            for i in reversed(earlier):
+                if i.get("promptAt"):
+                    return i["promptAt"] == session.prompt_at
+                if i.get("prompt"):
+                    break  # recorded before prompts had a time: by the words
+        for i in reversed(earlier):
+            if i.get("prompt"):
+                return i["prompt"] == prompt
+        return False
+
+    def _history_of(self, sid: str) -> list:
+        if sid not in self._history_items:
+            path = paths.HISTORY / f"{sid}.json"
+            self._history_items[sid] = (read_json(path) or {}).get("items", []) if path.exists() else []
+        return self._history_items[sid]
+
+    def phone_prompt(self, session: Session) -> str:
+        """What the phone shows as my message while the session works: nothing
+        when that turn wasn't started by a new message of mine."""
+        prompt = self.clean_prompt(session.last_prompt)[:2000]
+        if session.working and prompt and self._answered_before(session, prompt, self._history_of(session.id)):
+            return ""
+        return prompt
 
     def _track_activity(self, session: Session) -> None:
         """When the session last did something (a prompt, a reply, a question),
@@ -1150,7 +1190,7 @@ class Manager(QObject):
                 "colors": [c.name() for c in orb.stops],
                 "state": state,
                 "summary": item.text if item else str(self.state.get(sid).get("lastSpoken", "")),
-                "lastPrompt": self.clean_prompt(session.last_prompt)[:2000],
+                "lastPrompt": self.phone_prompt(session),
                 "staged": self.note_count(sid),
                 "notes": self._takes_note(session),
                 "active": int(float(self.state.get(sid).get("active", 0))),  # epoch s: the list's time
