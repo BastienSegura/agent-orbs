@@ -14,7 +14,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
-import android.text.util.Linkify;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -737,6 +736,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         });
         playButtons.add(play);
         TextView words = bubbleText(spoken, getColor(R.color.text));
+        words.setTextIsSelectable(false); // a tap opens it to read (selectable text takes the first tap); select there
         words.setPadding(0, dp(10), dp(14), dp(10));
         words.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.74));
         bubble.addView(play);
@@ -746,18 +746,16 @@ public class OrbActivity extends Activity implements Audio.Listener {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(dp(6), dp(2), 0, 0);
+        // a tap on the answer opens it to read: the whole written reply, full screen
+        View.OnClickListener read = v -> AnswerActivity.open(this, id, viaOrb ? null : entry,
+                orb != null ? orb.title : "", orb != null ? orb.colors : null, spoken, reply == null ? "" : reply, at,
+                viaOrb ? orb.voice : null);
+        bubble.setOnClickListener(read);
+        words.setOnClickListener(read);
         boolean longer = reply != null && !reply.trim().isEmpty() && !reply.trim().equals(spoken.trim());
         if (longer) {
             TextView full = link("Full answer");
-            full.setOnClickListener(v -> {
-                boolean showing = Boolean.TRUE.equals(words.getTag());
-                words.setAutoLinkMask(0); // keeps the links of the Markdown as they are
-                words.setText(showing ? spoken : Markdown.render(reply, getResources().getDisplayMetrics().density,
-                        orb != null ? orb.colors[2] : getColor(R.color.accent), getColor(R.color.soft)));
-                words.setAutoLinkMask(Linkify.WEB_URLS); // a tap on a link opens it, the text stays selectable
-                words.setTag(!showing);
-                full.setText(showing ? "Full answer" : "Short answer");
-            });
+            full.setOnClickListener(read);
             row.addView(full);
         }
         if (at > 0) {
