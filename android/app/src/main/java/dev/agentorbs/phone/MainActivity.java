@@ -46,6 +46,7 @@ import java.util.concurrent.Executors;
  * happening during a quick talk.
  */
 public class MainActivity extends Activity implements Audio.Listener {
+    private int applied; // the appearance this screen was drawn with
     static final String EXTRA_OPEN = "open"; // an orb whose chat opens at once (from a chat panel)
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -66,6 +67,7 @@ public class MainActivity extends Activity implements Audio.Listener {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        applied = Look.apply(this); // the chosen appearance, before anything is drawn
         setContentView(R.layout.activity_main);
         audio = new Audio(this, this);
         status = findViewById(R.id.status);
@@ -114,6 +116,7 @@ public class MainActivity extends Activity implements Audio.Listener {
     @Override
     protected void onResume() {
         super.onResume();
+        Look.refresh(this, applied);
         resumed = true;
         shownSig = ""; // back from an orb's screen: its auto speak may have changed
         poll(++chain);
@@ -346,11 +349,29 @@ public class MainActivity extends Activity implements Audio.Listener {
         String base = Api.base(this);
         address.setText(base.isEmpty() ? "https://" : base);
         address.setSelection(address.getText().length());
+        // the appearance: dark, light, or as the phone is set
+        int now = java.util.Arrays.asList(Look.IDS).indexOf(Look.chosen(this));
+        TextView look = new TextView(this);
+        look.setText("Appearance · " + Look.NAMES[Math.max(0, now)]);
+        look.setTextSize(15);
+        look.setTextColor(themed(R.attr.oText));
+        look.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        look.setBackgroundResource(R.drawable.bg_pill);
+        float density = getResources().getDisplayMetrics().density;
+        look.setPadding((int) (16 * density), 0, (int) (16 * density), 0);
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setPadding((int) (20 * density), 0, (int) (20 * density), 0);
+        box.addView(address);
+        android.widget.LinearLayout.LayoutParams lookLp = new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, (int) (48 * density));
+        lookLp.topMargin = (int) (16 * density);
+        box.addView(look, lookLp);
         AlertDialog.Builder dialog = new AlertDialog.Builder(this)
                 .setTitle("Settings")
                 .setMessage("Orbs " + ((OrbsApp) getApplication()).version()
                         + "\n\nThe computer's address (its Tailscale address, like https://laptop.tail1234.ts.net):")
-                .setView(address)
+                .setView(box)
                 .setNegativeButton("Update the app", (d, w) -> Updater.update(this))
                 .setPositiveButton("Save", (d, w) -> {
                     Api.setBase(this, address.getText().toString());
@@ -364,7 +385,16 @@ public class MainActivity extends Activity implements Audio.Listener {
                     new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                             Uri.parse("package:" + getPackageName()))));
         }
-        dialog.show();
+        AlertDialog shown = dialog.show();
+        look.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("Appearance")
+                .setSingleChoiceItems(Look.NAMES, Math.max(0, now), (d, which) -> {
+                    Look.choose(this, Look.IDS[which]);
+                    d.dismiss();
+                    shown.dismiss();
+                    recreate(); // drawn again in it; the other screens follow when they come back
+                })
+                .show());
     }
 
     // one cell per orb ----------------------------------------------------------------
@@ -444,7 +474,7 @@ public class MainActivity extends Activity implements Audio.Listener {
             boolean news = orb.hasNews();
             TextView time = cell.findViewById(R.id.time);
             time.setText(when(orb.active));
-            time.setTextColor(news ? orb.colors[1] : getColor(R.color.faint));
+            time.setTextColor(news ? orb.colors[1] : themed(R.attr.oFaint));
             TextView summary = cell.findViewById(R.id.summary);
             CharSequence preview; // like a chat app: "You: …" when you spoke last, else its answer
             if ("working".equals(orb.state) && !orb.lastPrompt.isEmpty()) {
@@ -457,7 +487,7 @@ public class MainActivity extends Activity implements Audio.Listener {
                 preview = "No messages yet";
             }
             summary.setText(preview);
-            summary.setTextColor(news ? getColor(R.color.text) : getColor(R.color.soft));
+            summary.setTextColor(news ? themed(R.attr.oText) : themed(R.attr.oSoft));
             View unread = cell.findViewById(R.id.unread); // not read yet: a dot in the orb's colour
             unread.setVisibility(news ? View.VISIBLE : View.GONE);
             if (news) {
@@ -479,8 +509,19 @@ public class MainActivity extends Activity implements Audio.Listener {
             }
             state.setText(line);
             state.setVisibility(line.isEmpty() ? View.GONE : View.VISIBLE);
-            state.setTextColor(news ? orb.colors[2] : getColor(R.color.faint));
+            state.setTextColor(news ? Look.orbText(MainActivity.this, orb.colors) : themed(R.attr.oFaint));
             return cell;
         }
+    }
+
+    /** A colour of the appearance in use (Look). */
+    private int themed(int attr) {
+        return Look.color(this, attr);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        Look.refresh(this, applied);
     }
 }

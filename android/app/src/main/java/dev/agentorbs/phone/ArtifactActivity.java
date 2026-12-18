@@ -52,6 +52,7 @@ import java.util.concurrent.Executors;
  * any other file opens in another app. "Open with" and "Share" for all.
  */
 public class ArtifactActivity extends Activity {
+    private int applied; // the appearance this screen was drawn with
     static final String EXTRA_ID = "artifact";
     static final String EXTRA_JSON = "json";
     private static final long TEXT_MAX = 2L * 1024 * 1024;
@@ -92,27 +93,28 @@ public class ArtifactActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        applied = Look.apply(this); // the chosen appearance, before anything is drawn
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFitsSystemWindows(true);
-        root.setBackgroundColor(getColor(R.color.bg));
+        root.setBackgroundColor(themed(R.attr.oBg));
 
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(4), dp(6), dp(10), dp(6));
-        TextView back = text("‹", 30, getColor(R.color.soft));
+        TextView back = text("‹", 30, themed(R.attr.oSoft));
         back.setGravity(Gravity.CENTER);
         back.setOnClickListener(v -> finish());
         bar.addView(back, new LinearLayout.LayoutParams(dp(40), dp(48)));
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
-        TextView name = text("", 17, getColor(R.color.text));
+        TextView name = text("", 17, themed(R.attr.oText));
         name.setTypeface(Typeface.DEFAULT_BOLD);
         name.setSingleLine();
         name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         name.setId(View.generateViewId());
         titles.addView(name);
-        sub = text("", 12, getColor(R.color.faint));
+        sub = text("", 12, themed(R.attr.oFaint));
         sub.setSingleLine();
         sub.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(sub);
@@ -155,6 +157,7 @@ public class ArtifactActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        Look.refresh(this, applied);
         WatchService.appInFront(this, true);
     }
 
@@ -195,7 +198,7 @@ public class ArtifactActivity extends Activity {
     }
 
     private View pill(String label, View.OnClickListener click) {
-        TextView t = text(label, 13, getColor(R.color.text));
+        TextView t = text(label, 13, themed(R.attr.oText));
         t.setBackgroundResource(R.drawable.bg_pill);
         t.setGravity(Gravity.CENTER);
         t.setPadding(dp(12), 0, dp(12), 0);
@@ -208,7 +211,7 @@ public class ArtifactActivity extends Activity {
 
     private void message(String words) {
         body.removeAllViews();
-        TextView t = text(words, 15, getColor(R.color.soft));
+        TextView t = text(words, 15, themed(R.attr.oSoft));
         t.setGravity(Gravity.CENTER);
         t.setPadding(dp(32), dp(32), dp(32), dp(32));
         body.addView(t, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -310,7 +313,7 @@ public class ArtifactActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(36);
         box.addView(seek, lp);
-        clock = text("0:00", 14, getColor(R.color.soft));
+        clock = text("0:00", 14, themed(R.attr.oSoft));
         clock.setGravity(Gravity.CENTER);
         box.addView(clock);
         body.addView(box, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -468,7 +471,7 @@ public class ArtifactActivity extends Activity {
                     }
                     if (pdf.getPageCount() > count) {
                         int more = pdf.getPageCount() - count;
-                        ui.post(() -> pages.addView(text("… and " + more + " more pages: Open with to see them all", 14, getColor(R.color.soft))));
+                        ui.post(() -> pages.addView(text("… and " + more + " more pages: Open with to see them all", 14, themed(R.attr.oSoft))));
                     }
                 } catch (Exception e) {
                     ui.post(this::showFile);
@@ -489,14 +492,13 @@ public class ArtifactActivity extends Activity {
             }
             body.removeAllViews();
             ScrollView scroll = new ScrollView(this);
-            TextView t = text("", 15, getColor(R.color.text));
+            TextView t = text("", 15, themed(R.attr.oText));
             t.setTextIsSelectable(true);
             t.setLineSpacing(0, 1.12f);
             t.setPadding(dp(18), dp(12), dp(18), dp(28));
             String lower = artifact.name.toLowerCase(Locale.ROOT);
             if (lower.endsWith(".md") || lower.endsWith(".markdown")) {
-                t.setText(Markdown.render(words, getResources().getDisplayMetrics().density,
-                        artifact.colors[2], getColor(R.color.soft)));
+                t.setText(Markdown.render(this, words, Look.orbText(this, artifact.colors)));
                 t.setAutoLinkMask(Linkify.WEB_URLS);
             } else {
                 t.setText(words);
@@ -518,14 +520,14 @@ public class ArtifactActivity extends Activity {
         box.setGravity(Gravity.CENTER);
         box.setPadding(dp(32), 0, dp(32), 0);
         box.addView(ArtifactsActivity.preview(this, artifact, dp(110), io, ui), new LinearLayout.LayoutParams(dp(110), dp(110)));
-        TextView name = text(artifact.name, 17, getColor(R.color.text));
+        TextView name = text(artifact.name, 17, themed(R.attr.oText));
         name.setGravity(Gravity.CENTER);
         name.setPadding(0, dp(16), 0, dp(4));
         box.addView(name);
-        TextView hint = text(Artifact.size(artifact.size) + " · this phone shows it with another app", 13, getColor(R.color.faint));
+        TextView hint = text(Artifact.size(artifact.size) + " · this phone shows it with another app", 13, themed(R.attr.oFaint));
         hint.setGravity(Gravity.CENTER);
         box.addView(hint);
-        TextView open = text("Open with…", 15, getColor(R.color.text));
+        TextView open = text("Open with…", 15, themed(R.attr.oText));
         open.setBackgroundResource(R.drawable.bg_pill);
         open.setGravity(Gravity.CENTER);
         open.setOnClickListener(v -> handOver(false));
@@ -559,5 +561,16 @@ public class ArtifactActivity extends Activity {
                 ui.post(() -> Toast.makeText(this, "The laptop can't be reached", Toast.LENGTH_LONG).show());
             }
         });
+    }
+
+    /** A colour of the appearance in use (Look). */
+    private int themed(int attr) {
+        return Look.color(this, attr);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        Look.refresh(this, applied);
     }
 }

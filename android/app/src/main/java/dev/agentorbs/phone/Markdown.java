@@ -41,18 +41,21 @@ final class Markdown {
     private final float density;
     private final int accent;
     private final int soft;
-    private final int codeBg = 0xFF262B36;
-    private final int codeText = 0xFFE3E7EE;
+    private final int codeBg;
+    private final int codeText;
 
-    private Markdown(float density, int accent, int soft) {
+    private Markdown(float density, int accent, int soft, int codeBg, int codeText) {
         this.density = density;
         this.accent = accent;
         this.soft = soft;
+        this.codeBg = codeBg;
+        this.codeText = codeText;
     }
 
-    /** Styled text for this Markdown; accent colours links, soft the quieter parts. */
-    static CharSequence render(String md, float density, int accent, int soft) {
-        return new Markdown(density, accent, soft).blocks(md == null ? "" : md);
+    /** Styled text for this Markdown in the appearance in use; accent colours links. */
+    static CharSequence render(android.content.Context c, String md, int accent) {
+        return new Markdown(c.getResources().getDisplayMetrics().density, accent, Look.color(c, R.attr.oSoft),
+                Look.color(c, R.attr.oCodeBg), Look.color(c, R.attr.oCodeText)).blocks(md == null ? "" : md);
     }
 
     private int dp(float value) {

@@ -40,6 +40,7 @@ import java.util.concurrent.Executors;
  * too; the switches are this phone's.
  */
 public class ProfileActivity extends Activity {
+    private int applied; // the appearance this screen was drawn with
     static final String EXTRA_ID = "orb";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -65,6 +66,7 @@ public class ProfileActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        applied = Look.apply(this); // the chosen appearance, before anything is drawn
         setContentView(R.layout.activity_profile);
         id = getIntent().getStringExtra(EXTRA_ID);
         orbView = findViewById(R.id.orb);
@@ -105,6 +107,7 @@ public class ProfileActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        Look.refresh(this, applied);
         resumed = true;
         poll(++chain);
         WatchService.appInFront(this, true); // the floating orbs step aside, as in the chat
@@ -217,11 +220,11 @@ public class ProfileActivity extends Activity {
         words.setOrientation(LinearLayout.VERTICAL);
         TextView name = new TextView(this);
         name.setText(label);
-        name.setTextColor(getColor(R.color.text));
+        name.setTextColor(themed(R.attr.oText));
         name.setTextSize(16);
         TextView sub = new TextView(this);
         sub.setText(hint);
-        sub.setTextColor(getColor(R.color.faint));
+        sub.setTextColor(themed(R.attr.oFaint));
         sub.setTextSize(13);
         words.addView(name);
         words.addView(sub);
@@ -319,7 +322,7 @@ public class ProfileActivity extends Activity {
             ball.setGradientCenter(0.35f, 0.3f);
             boolean chosen = name.equals(orb.palette);
             if (chosen) {
-                ball.setStroke(dp(3), getColor(R.color.text));
+                ball.setStroke(dp(3), themed(R.attr.oText));
             }
             dot.setBackground(ball);
             dot.setContentDescription(name);
@@ -343,5 +346,16 @@ public class ProfileActivity extends Activity {
         } catch (Exception e) {
             return 0xFF47B8FF;
         }
+    }
+
+    /** A colour of the appearance in use (Look). */
+    private int themed(int attr) {
+        return Look.color(this, attr);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        Look.refresh(this, applied);
     }
 }

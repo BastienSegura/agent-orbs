@@ -1,3 +1,3 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="22dp" android:height="22dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="@color/text" android:pathData="M3,20.5L21,12 3,3.5V10l12,2 -12,2z" />
+    <path android:fillColor="?attr/oText" android:pathData="M3,20.5L21,12 3,3.5V10l12,2 -12,2z" />
 </vector>

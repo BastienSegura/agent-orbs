@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Orbs" parent="android:Theme.Material.NoActionBar">
+        <!-- dark by default; Look.apply lays the chosen appearance over it -->
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@color/bg</item>
         <item name="android:navigationBarColor">@color/bg</item>
@@ -8,6 +9,25 @@
         <item name="android:colorPrimary">@color/bg</item>
         <item name="android:textColorPrimary">@color/text</item>
         <item name="android:textColorSecondary">@color/soft</item>
+        <item name="oBg">#0F1115</item>
+        <item name="oPanel">#181B22</item>
+        <item name="oPanel2">#20242D</item>
+        <item name="oText">#EEF0F4</item>
+        <item name="oSoft">#A3A9B6</item>
+        <item name="oFaint">#6F7684</item>
+        <item name="oAccent">#5B8CFF</item>
+        <item name="oCoral">#FF6F8A</item>
+        <item name="oCoralText">#E03861</item>
+        <item name="oGreyText">#737885</item>
+        <item name="oBubbleMe">#2A3245</item>
+        <item name="oRipple">#22FFFFFF</item>
+        <item name="oUpdateBg">#1F2A44</item>
+        <item name="oUpdateText">#CFE0FF</item>
+        <item name="oCodeBg">#262B36</item>
+        <item name="oCodeText">#E3E7EE</item>
+        <item name="oChipOn">#2E3442</item>
+        <item name="oCardStroke">#00000000</item>
+        <item name="oLight">false</item>
     </style>
 
     <!-- an orb's chat over another app, opened from a floating orb -->
@@ -27,9 +47,88 @@
         <item name="android:layout_marginTop">22dp</item>
         <item name="android:layout_marginBottom">6dp</item>
         <item name="android:paddingStart">4dp</item>
-        <item name="android:textColor">@color/faint</item>
+        <item name="android:textColor">?attr/oFaint</item>
         <item name="android:textSize">13sp</item>
         <item name="android:textAllCaps">true</item>
         <item name="android:letterSpacing">0.06</item>
+    </style>
+
+    <!-- dark appearance: the colours, and the system bars to match -->
+    <style name="Palette.Dark" parent="">
+        <item name="oBg">#0F1115</item>
+        <item name="oPanel">#181B22</item>
+        <item name="oPanel2">#20242D</item>
+        <item name="oText">#EEF0F4</item>
+        <item name="oSoft">#A3A9B6</item>
+        <item name="oFaint">#6F7684</item>
+        <item name="oAccent">#5B8CFF</item>
+        <item name="oCoral">#FF6F8A</item>
+        <item name="oCoralText">#E03861</item>
+        <item name="oGreyText">#737885</item>
+        <item name="oBubbleMe">#2A3245</item>
+        <item name="oRipple">#22FFFFFF</item>
+        <item name="oUpdateBg">#1F2A44</item>
+        <item name="oUpdateText">#CFE0FF</item>
+        <item name="oCodeBg">#262B36</item>
+        <item name="oCodeText">#E3E7EE</item>
+        <item name="oChipOn">#2E3442</item>
+        <item name="oCardStroke">#00000000</item>
+        <item name="oLight">false</item>
+        <item name="android:alertDialogTheme">@style/Dialog.Dark</item>
+        <item name="android:windowBackground">#0F1115</item>
+        <item name="android:statusBarColor">#0F1115</item>
+        <item name="android:navigationBarColor">#0F1115</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorAccent">#5B8CFF</item>
+        <item name="android:textColorPrimary">#EEF0F4</item>
+        <item name="android:textColorSecondary">#A3A9B6</item>
+        <item name="android:colorForeground">#FFFFFF</item>
+        <item name="android:colorControlNormal">#A3A9B6</item>
+        <item name="android:textColorHint">#6F7684</item>
+    </style>
+
+    <!-- light appearance: the colours, and the system bars to match -->
+    <style name="Palette.Light" parent="">
+        <item name="oBg">#F3F4F7</item>
+        <item name="oPanel">#FFFFFF</item>
+        <item name="oPanel2">#E7EAF0</item>
+        <item name="oText">#15171C</item>
+        <item name="oSoft">#4E5564</item>
+        <item name="oFaint">#858B99</item>
+        <item name="oAccent">#3D6FF0</item>
+        <item name="oCoral">#E8546F</item>
+        <item name="oCoralText">#C82E55</item>
+        <item name="oGreyText">#737885</item>
+        <item name="oBubbleMe">#DCE6FA</item>
+        <item name="oRipple">#1F000000</item>
+        <item name="oUpdateBg">#E1E9FB</item>
+        <item name="oUpdateText">#1D3A80</item>
+        <item name="oCodeBg">#E9ECF2</item>
+        <item name="oCodeText">#1E2430</item>
+        <item name="oChipOn">#DCE3F0</item>
+        <item name="oCardStroke">#DDE1E8</item>
+        <item name="oLight">true</item>
+        <item name="android:alertDialogTheme">@style/Dialog.Light</item>
+        <item name="android:windowBackground">#F3F4F7</item>
+        <item name="android:statusBarColor">#F3F4F7</item>
+        <item name="android:navigationBarColor">#F3F4F7</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">#3D6FF0</item>
+        <item name="android:textColorPrimary">#15171C</item>
+        <item name="android:textColorSecondary">#4E5564</item>
+        <item name="android:colorForeground">#000000</item>
+        <item name="android:colorControlNormal">#858B99</item>
+        <item name="android:textColorHint">#858B99</item>
+    </style>
+
+    <!-- dialogs in each appearance, with its accent on the buttons -->
+    <style name="Dialog.Dark" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#5B8CFF</item>
+    </style>
+
+    <style name="Dialog.Light" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#3D6FF0</item>
     </style>
 </resources>

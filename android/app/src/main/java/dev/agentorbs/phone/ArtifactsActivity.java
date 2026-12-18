@@ -38,6 +38,7 @@ import java.util.concurrent.Executors;
  * its files, newest first. A filter per orb; a tap opens one.
  */
 public class ArtifactsActivity extends Activity {
+    private int applied; // the appearance this screen was drawn with
     static final String EXTRA_ORB = "orb"; // opened on one orb's artifacts
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -55,20 +56,21 @@ public class ArtifactsActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        applied = Look.apply(this); // the chosen appearance, before anything is drawn
         filter = getIntent().getStringExtra(EXTRA_ORB) == null ? "" : getIntent().getStringExtra(EXTRA_ORB);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFitsSystemWindows(true);
-        root.setBackgroundColor(getColor(R.color.bg));
+        root.setBackgroundColor(themed(R.attr.oBg));
 
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(4), dp(10), dp(16), dp(4));
-        TextView back = text("‹", 30, R.color.soft);
+        TextView back = text("‹", 30, R.attr.oSoft);
         back.setGravity(Gravity.CENTER);
         back.setOnClickListener(v -> finish());
         bar.addView(back, new LinearLayout.LayoutParams(dp(40), dp(48)));
-        TextView title = text("Artifacts", 26, R.color.text);
+        TextView title = text("Artifacts", 26, R.attr.oText);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         bar.addView(title);
         root.addView(bar);
@@ -87,7 +89,7 @@ public class ArtifactsActivity extends Activity {
         list.setPadding(dp(12), 0, dp(12), dp(24));
         scroll.addView(list);
         body.addView(scroll);
-        empty = text("Loading…", 15, R.color.faint);
+        empty = text("Loading…", 15, R.attr.oFaint);
         empty.setGravity(Gravity.CENTER);
         empty.setPadding(dp(32), dp(32), dp(32), dp(32));
         body.addView(empty, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -98,6 +100,7 @@ public class ArtifactsActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        Look.refresh(this, applied);
         WatchService.appInFront(this, true);
         Tasks.run(io, () -> {
             try {
@@ -129,7 +132,7 @@ public class ArtifactsActivity extends Activity {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(sp);
-        t.setTextColor(getColor(color));
+        t.setTextColor(themed(color));
         return t;
     }
 
@@ -160,7 +163,7 @@ public class ArtifactsActivity extends Activity {
     }
 
     private View chip(String label, int colour, String orb) {
-        TextView t = text((colour != 0 ? "● " : "") + label, 14, R.color.text);
+        TextView t = text((colour != 0 ? "● " : "") + label, 14, R.attr.oText);
         if (colour != 0) {
             android.text.SpannableString s = new android.text.SpannableString(t.getText());
             s.setSpan(new android.text.style.ForegroundColorSpan(colour), 0, 1, 0);
@@ -169,9 +172,9 @@ public class ArtifactsActivity extends Activity {
         boolean on = orb.equals(filter);
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(16));
-        bg.setColor(on ? 0xFF2E3442 : getColor(R.color.panel));
+        bg.setColor(on ? themed(R.attr.oChipOn) : themed(R.attr.oPanel));
         if (on) {
-            bg.setStroke(dp(1), getColor(R.color.soft));
+            bg.setStroke(dp(1), themed(R.attr.oSoft));
         }
         t.setBackground(bg);
         t.setPadding(dp(14), dp(7), dp(14), dp(7));
@@ -201,7 +204,7 @@ public class ArtifactsActivity extends Activity {
             shown++;
         }
         for (Map.Entry<String, Map<String, List<Artifact>>> day : days.entrySet()) {
-            TextView header = text(day.getKey().toUpperCase(Locale.ROOT), 12, R.color.faint);
+            TextView header = text(day.getKey().toUpperCase(Locale.ROOT), 12, R.attr.oFaint);
             header.setLetterSpacing(0.06f);
             header.setPadding(dp(6), dp(18), 0, dp(2));
             list.addView(header);
@@ -236,7 +239,7 @@ public class ArtifactsActivity extends Activity {
     private View orbHeader(Artifact a) {
         android.text.SpannableString s = new android.text.SpannableString("● " + (a.title.isEmpty() ? "An orb" : a.title));
         s.setSpan(new android.text.style.ForegroundColorSpan(a.colors[1]), 0, 1, 0);
-        TextView t = text("", 15, R.color.text);
+        TextView t = text("", 15, R.attr.oText);
         t.setText(s);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setPadding(dp(8), dp(10), 0, dp(2));
@@ -253,19 +256,19 @@ public class ArtifactsActivity extends Activity {
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
         words.setPadding(dp(12), 0, 0, 0);
-        TextView name = text(a.name, 15, R.color.text);
+        TextView name = text(a.name, 15, R.attr.oText);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         name.setSingleLine();
         name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         words.addView(name);
         if (!a.caption.isEmpty()) {
-            TextView caption = text(a.caption, 13, R.color.soft);
+            TextView caption = text(a.caption, 13, R.attr.oSoft);
             caption.setMaxLines(2);
             caption.setEllipsize(TextUtils.TruncateAt.END);
             words.addView(caption);
         }
         String when = new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(a.at));
-        words.addView(text(when + " · " + Artifact.size(a.size), 12, R.color.faint));
+        words.addView(text(when + " · " + Artifact.size(a.size), 12, R.attr.oFaint));
         row.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         row.setOnClickListener(v -> ArtifactActivity.open(this, a));
         return row;
@@ -302,5 +305,16 @@ public class ArtifactsActivity extends Activity {
             }
         }
         return box;
+    }
+
+    /** A colour of the appearance in use (Look). */
+    private int themed(int attr) {
+        return Look.color(this, attr);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        Look.refresh(this, applied);
     }
 }

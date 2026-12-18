@@ -2,7 +2,7 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg"
+    android:background="?attr/oBg"
     android:fitsSystemWindows="true">
 
     <LinearLayout
@@ -21,7 +21,7 @@
             android:layout_marginTop="6dp"
             android:gravity="center"
             android:text="‹"
-            android:textColor="@color/soft"
+            android:textColor="?attr/oSoft"
             android:textSize="30sp" />
 
         <dev.agentorbs.phone.OrbView
@@ -36,7 +36,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:gravity="center"
-            android:textColor="@color/text"
+            android:textColor="?attr/oText"
             android:textSize="24sp"
             android:textStyle="bold" />
 
@@ -46,7 +46,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:gravity="center"
-            android:textColor="@color/soft"
+            android:textColor="?attr/oSoft"
             android:textSize="14sp" />
 
         <TextView
@@ -55,7 +55,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:gravity="center"
-            android:textColor="@color/faint"
+            android:textColor="?attr/oFaint"
             android:textSize="13sp" />
 
         <TextView
@@ -69,7 +69,7 @@
             android:paddingStart="18dp"
             android:paddingEnd="18dp"
             android:text="Rename"
-            android:textColor="@color/text"
+            android:textColor="?attr/oText"
             android:textSize="14sp" />
 
         <TextView
@@ -108,7 +108,7 @@
                 android:layout_weight="1"
                 android:paddingTop="10dp"
                 android:paddingBottom="10dp"
-                android:textColor="@color/text"
+                android:textColor="?attr/oText"
                 android:textSize="15sp" />
 
             <TextView
@@ -120,7 +120,7 @@
                 android:paddingStart="14dp"
                 android:paddingEnd="14dp"
                 android:text="Clear"
-                android:textColor="@color/coral"
+                android:textColor="?attr/oCoral"
                 android:textSize="14sp" />
         </LinearLayout>
 
@@ -142,7 +142,7 @@
             android:layout_marginTop="16dp"
             android:gravity="center"
             android:text="The name and colour are the laptop's too. The switches are for this phone only."
-            android:textColor="@color/faint"
+            android:textColor="?attr/oFaint"
             android:textSize="12sp" />
     </LinearLayout>
 </ScrollView>

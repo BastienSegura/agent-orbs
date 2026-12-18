@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg"
+    android:background="?attr/oBg"
     android:fitsSystemWindows="true"
     android:orientation="vertical">
 
@@ -22,7 +22,7 @@
             android:layout_height="48dp"
             android:gravity="center"
             android:text="‹"
-            android:textColor="@color/soft"
+            android:textColor="?attr/oSoft"
             android:textSize="30sp" />
 
         <dev.agentorbs.phone.OrbView
@@ -51,7 +51,7 @@
                     android:layout_weight="1"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:textColor="@color/text"
+                    android:textColor="?attr/oText"
                     android:textSize="18sp"
                     android:textStyle="bold" />
 
@@ -69,7 +69,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:textColor="@color/soft"
+                android:textColor="?attr/oSoft"
                 android:textSize="13sp" />
         </LinearLayout>
 
@@ -112,7 +112,7 @@
         android:gravity="center"
         android:paddingStart="16dp"
         android:paddingEnd="16dp"
-        android:textColor="@color/soft"
+        android:textColor="?attr/oSoft"
         android:textSize="12sp"
         android:visibility="gone" />
 
@@ -163,8 +163,8 @@
                         android:paddingTop="12dp"
                         android:paddingEnd="14dp"
                         android:paddingBottom="12dp"
-                        android:textColor="@color/text"
-                        android:textColorHint="@color/faint"
+                        android:textColor="?attr/oText"
+                        android:textColorHint="?attr/oFaint"
                         android:textSize="16sp" />
                 </LinearLayout>
 
@@ -186,7 +186,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="● 0:00"
-                        android:textColor="@color/coral"
+                        android:textColor="?attr/oCoral"
                         android:textSize="15sp" />
 
                     <dev.agentorbs.phone.LiveWaveView
@@ -203,7 +203,7 @@
                         android:layout_height="wrap_content"
                         android:gravity="center"
                         android:text="‹ cancel  ↑ lock"
-                        android:textColor="@color/soft"
+                        android:textColor="?attr/oSoft"
                         android:textSize="13sp" />
 
                     <TextView
@@ -214,7 +214,7 @@
                         android:paddingStart="8dp"
                         android:paddingEnd="8dp"
                         android:text="Cancel"
-                        android:textColor="@color/soft"
+                        android:textColor="?attr/oSoft"
                         android:textSize="15sp"
                         android:visibility="gone" />
                 </LinearLayout>

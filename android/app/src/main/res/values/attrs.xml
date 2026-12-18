@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The app's colours, one set per appearance (themes.xml: Palette.*). Screens use only these. -->
+    <attr name="oBg" format="color" />
+    <attr name="oPanel" format="color" />
+    <attr name="oPanel2" format="color" />
+    <attr name="oText" format="color" />
+    <attr name="oSoft" format="color" />
+    <attr name="oFaint" format="color" />
+    <attr name="oAccent" format="color" />
+    <attr name="oCoral" format="color" />
+    <attr name="oCoralText" format="color" />
+    <attr name="oGreyText" format="color" />
+    <attr name="oBubbleMe" format="color" />
+    <attr name="oRipple" format="color" />
+    <attr name="oUpdateBg" format="color" />
+    <attr name="oUpdateText" format="color" />
+    <attr name="oCodeBg" format="color" />
+    <attr name="oCodeText" format="color" />
+    <attr name="oChipOn" format="color" />
+    <attr name="oCardStroke" format="color" />
+    <!-- light backgrounds: the orbs' text uses their deep tone, not their light one -->
+    <attr name="oLight" format="boolean" />
+</resources>

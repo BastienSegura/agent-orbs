@@ -51,6 +51,7 @@ import java.util.concurrent.Executors;
  * understood underneath.
  */
 public class OrbActivity extends Activity implements Audio.Listener {
+    private int applied; // the appearance this screen was drawn with
     static final String EXTRA_ID = "orb";
     private static final int PICK_PHOTO = 3;
     private static final int KEEP_SENT = 30;
@@ -94,6 +95,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        applied = Look.apply(this); // the chosen appearance, before anything is drawn
         setContentView(R.layout.activity_orb);
         audio = new Audio(this, this);
         id = getIntent().getStringExtra(EXTRA_ID);
@@ -172,6 +174,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
     @Override
     protected void onResume() {
         super.onResume();
+        Look.refresh(this, applied);
         showMarks(); // back from its profile: the switches may have changed
         resumed = true;
         WatchService.chatOpen = id;
@@ -555,7 +558,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         TextView play = new TextView(this);
         play.setText(file.equals(clipPlaying) ? "■" : "▶");
         play.setTextSize(18);
-        play.setTextColor(getColor(R.color.text));
+        play.setTextColor(themed(R.attr.oText));
         play.setGravity(Gravity.CENTER);
         play.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         WaveView wave = new WaveView(this);
@@ -564,12 +567,12 @@ public class OrbActivity extends Activity implements Audio.Listener {
         for (int i = 0; i < peaks.length; i++) {
             peaks[i] = p.optInt(i);
         }
-        wave.set(peaks, getColor(R.color.text));
+        wave.set(peaks, themed(R.attr.oText));
         wave.setLayoutParams(new LinearLayout.LayoutParams(dp(150), dp(30)));
         TextView length = new TextView(this);
         long s = Math.round(m.optLong("ms") / 1000.0);
         length.setText(String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60));
-        length.setTextColor(getColor(R.color.soft));
+        length.setTextColor(themed(R.attr.oSoft));
         length.setTextSize(13);
         length.setPadding(dp(10), 0, 0, 0);
         pill.addView(play);
@@ -595,7 +598,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 box.addView(said);
             } else {
                 TextView show = small("Show text", Gravity.END);
-                show.setTextColor(orb != null ? orb.colors[2] : getColor(R.color.soft));
+                show.setTextColor(orb != null ? Look.orbText(this, orb.colors) : themed(R.attr.oSoft));
                 show.setOnClickListener(v -> {
                     unfolded.add(at);
                     redraw();
@@ -613,7 +616,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private TextView small(String words, int gravity) {
         TextView t = new TextView(this);
         t.setText(words);
-        t.setTextColor(getColor(R.color.soft));
+        t.setTextColor(themed(R.attr.oSoft));
         t.setTextSize(13);
         t.setGravity(gravity);
         t.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.8));
@@ -635,7 +638,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
     }
 
     private View bubbleMine(String words) {
-        TextView t = bubbleText(words, getColor(R.color.text));
+        TextView t = bubbleText(words, themed(R.attr.oText));
         t.setBackgroundResource(R.drawable.bg_bubble_me);
         t.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.8));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -649,7 +652,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private View note(String words) {
         TextView t = new TextView(this);
         t.setText(words);
-        t.setTextColor(getColor(R.color.soft));
+        t.setTextColor(themed(R.attr.oSoft));
         t.setTypeface(Typeface.DEFAULT, Typeface.ITALIC);
         t.setTextSize(14);
         t.setPadding(dp(6), dp(12), dp(6), dp(4));
@@ -673,7 +676,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         words.setPadding(dp(12), 0, 0, 0);
         TextView name = new TextView(this);
         name.setText(a.name);
-        name.setTextColor(getColor(R.color.text));
+        name.setTextColor(themed(R.attr.oText));
         name.setTextSize(15);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         name.setSingleLine();
@@ -682,14 +685,14 @@ public class OrbActivity extends Activity implements Audio.Listener {
         if (!a.caption.isEmpty()) {
             TextView caption = new TextView(this);
             caption.setText(a.caption);
-            caption.setTextColor(getColor(R.color.soft));
+            caption.setTextColor(themed(R.attr.oSoft));
             caption.setTextSize(13);
             caption.setMaxLines(3);
             words.addView(caption);
         }
         TextView meta = new TextView(this);
         meta.setText(Artifact.size(a.size) + " · " + new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(a.at)) + " · tap to open");
-        meta.setTextColor(getColor(R.color.faint));
+        meta.setTextColor(themed(R.attr.oFaint));
         meta.setTextSize(12);
         words.addView(meta);
         card.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
@@ -728,7 +731,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         play.setTag(key);
         play.setTextSize(18);
         play.setGravity(Gravity.CENTER);
-        play.setTextColor(orb != null ? orb.colors[2] : getColor(R.color.text));
+        play.setTextColor(orb != null ? Look.orbText(this, orb.colors) : themed(R.attr.oText));
         play.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(44)));
         View.OnClickListener hear = v -> { // the ▶, or a tap anywhere on the answer: its voice (again: stop)
             stopClip();
@@ -740,7 +743,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         };
         play.setOnClickListener(hear);
         playButtons.add(play);
-        TextView words = bubbleText(spoken, getColor(R.color.text));
+        TextView words = bubbleText(spoken, themed(R.attr.oText));
         words.setTextIsSelectable(false); // a tap plays it (selectable text takes the first tap); select in the reader
         words.setPadding(0, dp(10), dp(14), dp(10));
         words.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.74));
@@ -772,7 +775,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         }
         if (at > 0) {
             TextView time = link(new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(at * 1000)));
-            time.setTextColor(getColor(R.color.faint));
+            time.setTextColor(themed(R.attr.oFaint));
             row.addView(time);
         }
         if (row.getChildCount() > 0) {
@@ -794,7 +797,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         TextView t = new TextView(this);
         t.setText(label);
         t.setTextSize(13);
-        t.setTextColor(orb != null ? orb.colors[2] : getColor(R.color.soft));
+        t.setTextColor(orb != null ? Look.orbText(this, orb.colors) : themed(R.attr.oSoft));
         t.setPadding(dp(4), dp(6), dp(14), dp(6));
         return t;
     }
@@ -1006,5 +1009,16 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 }
             });
         });
+    }
+
+    /** A colour of the appearance in use (Look). */
+    private int themed(int attr) {
+        return Look.color(this, attr);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        Look.refresh(this, applied);
     }
 }

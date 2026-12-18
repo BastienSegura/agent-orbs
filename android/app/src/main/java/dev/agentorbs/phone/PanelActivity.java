@@ -43,6 +43,7 @@ public class PanelActivity extends OrbActivity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         open = new WeakReference<>(this);
+        getWindow().setBackgroundDrawableResource(R.drawable.bg_panel); // its rounded top, in the appearance's colour
         Window window = getWindow();
         DisplayMetrics m = getResources().getDisplayMetrics();
         window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, (int) (m.heightPixels * 0.76));

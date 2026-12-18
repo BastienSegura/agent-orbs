@@ -27,6 +27,7 @@ import java.util.Locale;
  * version meanwhile. The text can be selected and copied; links open.
  */
 public class AnswerActivity extends Activity implements Audio.Listener {
+    private int applied; // the appearance this screen was drawn with
     private static final String ID = "orb";
     private static final String ENTRY = "entry";
     private static final String TITLE = "title";
@@ -53,6 +54,7 @@ public class AnswerActivity extends Activity implements Audio.Listener {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        applied = Look.apply(this); // the chosen appearance, before anything is drawn
         Intent in = getIntent();
         id = in.getStringExtra(ID);
         entry = in.getStringExtra(ENTRY);
@@ -69,12 +71,12 @@ public class AnswerActivity extends Activity implements Audio.Listener {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFitsSystemWindows(true);
-        root.setBackgroundColor(getColor(R.color.bg));
+        root.setBackgroundColor(themed(R.attr.oBg));
 
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(4), dp(6), dp(12), dp(6));
-        TextView back = text("‹", 30, getColor(R.color.soft));
+        TextView back = text("‹", 30, themed(R.attr.oSoft));
         back.setGravity(Gravity.CENTER);
         back.setOnClickListener(v -> finish());
         bar.addView(back, new LinearLayout.LayoutParams(dp(40), dp(48)));
@@ -89,17 +91,17 @@ public class AnswerActivity extends Activity implements Audio.Listener {
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.setPadding(dp(10), 0, 0, 0);
-        TextView name = text(in.getStringExtra(TITLE) == null ? "" : in.getStringExtra(TITLE), 17, getColor(R.color.text));
+        TextView name = text(in.getStringExtra(TITLE) == null ? "" : in.getStringExtra(TITLE), 17, themed(R.attr.oText));
         name.setTypeface(Typeface.DEFAULT_BOLD);
         name.setSingleLine();
         name.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(name);
         if (at > 0) {
             titles.addView(text(new SimpleDateFormat("d MMM, HH:mm", Locale.ENGLISH).format(new Date(at * 1000)), 12,
-                    getColor(R.color.faint)));
+                    themed(R.attr.oFaint)));
         }
         bar.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        listen = text("▶  Listen", 14, getColor(R.color.text));
+        listen = text("▶  Listen", 14, themed(R.attr.oText));
         listen.setBackgroundResource(R.drawable.bg_pill);
         listen.setGravity(Gravity.CENTER);
         listen.setPadding(dp(14), 0, dp(14), 0);
@@ -108,12 +110,12 @@ public class AnswerActivity extends Activity implements Audio.Listener {
         root.addView(bar);
 
         ScrollView scroll = new ScrollView(this);
-        TextView words = text("", 16, getColor(R.color.text));
+        TextView words = text("", 16, themed(R.attr.oText));
         words.setLineSpacing(0, 1.18f);
         words.setTextIsSelectable(true);
         words.setPadding(dp(20), dp(10), dp(20), dp(36));
         String body = reply.trim().isEmpty() ? spoken : reply;
-        words.setText(Markdown.render(body, getResources().getDisplayMetrics().density, colors[2], getColor(R.color.soft)));
+        words.setText(Markdown.render(this, body, Look.orbText(this, colors)));
         words.setAutoLinkMask(Linkify.WEB_URLS); // after the text: its own links stay, a tap opens them
         scroll.addView(words);
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
@@ -123,6 +125,7 @@ public class AnswerActivity extends Activity implements Audio.Listener {
     @Override
     protected void onResume() {
         super.onResume();
+        Look.refresh(this, applied);
         WatchService.appInFront(this, true);
     }
 
@@ -186,5 +189,16 @@ public class AnswerActivity extends Activity implements Audio.Listener {
 
     @Override
     public void onSent(String orbId, String message, String words) {
+    }
+
+    /** A colour of the appearance in use (Look). */
+    private int themed(int attr) {
+        return Look.color(this, attr);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        Look.refresh(this, applied);
     }
 }
