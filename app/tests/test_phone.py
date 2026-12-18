@@ -246,6 +246,27 @@ def test_the_history_of_an_orb_and_an_older_answer_s_voice(server, manager):
     assert manager.state.get("h1").get("heard") != "t1"  # an old answer doesn't change what is new
 
 
+def test_the_next_turn_s_spoken_version_never_replaces_the_last_answer_s(server, manager):
+    """While the next turn runs, its orb_say comes before its reply: the file then
+    names the last answer (t2) with the next turn's spoken version (t3). The last
+    answer keeps its own, in the history and in what the orb says meanwhile."""
+    (paths.HISTORY / "n1.json").unlink(missing_ok=True)
+    token = paired(server)
+    write_session("n1", working=False, lastPrompt="And the bank?", replyId="t2", replyText="The bank is done. " * 80,
+                  spoken={"turnId": "t2", "text": "The bank is sorted too."})
+    manager._poll()
+    write_session("n1", working=True, lastPrompt="And the attic?", replyId="t2", replyText="The bank is done. " * 80,
+                  spoken={"turnId": "t3", "text": "The attic is next, sir."})
+    manager._poll()
+    item = manager.item_for(manager.folder.sessions["n1"])
+    assert item.key == "t2" and item.text == "The bank is sorted too."  # not the written reply cut short
+    write_session("n1", working=False, lastPrompt="And the attic?", replyId="t3", replyText="The attic is clear.",
+                  spoken={"turnId": "t3", "text": "The attic is next, sir."})
+    manager._poll()
+    items = json.loads(ask(server, "GET", "/api/orbs/n1/history", token=token)[1])["items"]
+    assert [(i["id"], i["spoken"]) for i in items] == [("t2", "The bank is sorted too."), ("t3", "The attic is next, sir.")]
+
+
 def test_notices_added_to_a_prompt_are_not_shown(manager):
     text = "<system-reminder>\nThe session finished a turn.\n</system-reminder>\nAnd the bank?\n<task-notification>x</task-notification>"
     assert manager.clean_prompt(text) == "And the bank?"

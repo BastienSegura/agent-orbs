@@ -142,6 +142,7 @@ class Manager(QObject):
                 self.phone = None
         self._pair_box = None
         self._history_seen: dict[str, tuple] = {}
+        self._spoken_for: dict[str, dict[str, str]] = {}  # session -> turn -> its spoken version (_known_spoken)
         self.taps = Taps()
         self.pad_sel: str | None = None  # the orb chosen in the controller menu
         self.pad_until = 0.0  # the menu closes then
@@ -292,12 +293,17 @@ class Manager(QObject):
         conversation."""
         if not session.reply_id:
             return
-        spoken = session.spoken_text.strip() if session.spoken_id == session.reply_id else ""
+        if session.spoken_id and session.spoken_text.strip():
+            self._spoken_for.setdefault(session.id, {})[session.spoken_id] = session.spoken_text.strip()
+        own = session.spoken_text.strip() if session.spoken_id == session.reply_id else ""
+        # While the next turn runs, its orb_say lands before its reply: the file then names this
+        # answer with the next turn's spoken version. This answer keeps the one it had.
+        spoken = own or self._known_spoken(session.id, session.reply_id)
         entry = {
             "id": session.reply_id,
             # seen while the next turn runs (the app started meanwhile): its prompt isn't known
             "prompt": "" if session.working else self.clean_prompt(session.last_prompt)[:2000],
-            "spoken": spoken or fallback_text(session.reply_text),
+            "spoken": spoken or fallback_text(session.reply_text),  # no spoken version ever: the reply, cut
             "reply": session.reply_text[:8000],
         }
         mark = (session.reply_id, entry["spoken"])
@@ -468,11 +474,20 @@ class Manager(QObject):
             key = session.reply_id
             if session.spoken_id == session.reply_id and session.spoken_text.strip():
                 text = session.spoken_text.strip()
-            else:
-                text = fallback_text(session.reply_text)
+            else:  # the next turn's orb_say came first: this answer's own, if it had one
+                text = self._known_spoken(session.id, session.reply_id) or fallback_text(session.reply_text)
         else:
             return None
         return self._item(key, text) if text.strip() else None
+
+    def _known_spoken(self, sid: str, reply_id: str) -> str:
+        """The spoken version an answer had, once seen (or kept in its history)."""
+        known = self._spoken_for.setdefault(sid, {})
+        if reply_id not in known:
+            path = paths.HISTORY / f"{sid}.json"
+            items = (read_json(path) or {}).get("items", []) if path.exists() else []
+            known[reply_id] = next((str(i.get("spoken") or "") for i in reversed(items) if i.get("id") == reply_id), "")
+        return known[reply_id]
 
     def _item(self, key: str, text: str) -> Item:
         digest = zlib.crc32(f"{text}|{self.config.profile_name}".encode())
