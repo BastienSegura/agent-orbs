@@ -69,6 +69,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private int chain;
     private String shown = ""; // what the chat was drawn from
     private JSONArray history = new JSONArray();
+    private volatile List<Artifact> artifacts = new ArrayList<>(); // what it sent to the phone, newest first
+    private volatile String artifactsFor = null; // the newest one when they were fetched
     private final List<TextView> playButtons = new ArrayList<>();
 
     private OrbView orbView;
@@ -319,6 +321,11 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 List<Orb> orbs = Orb.parse(Api.orbs(this, null).getJSONArray("orbs"));
                 Orb found = Orb.find(orbs, id);
                 JSONArray items = Api.history(this, id);
+                String newest = found == null || found.artifact == null ? "" : found.artifact.id;
+                if (!newest.equals(artifactsFor)) { // fetched again only when it sent something
+                    artifacts = newest.isEmpty() ? new ArrayList<>() : Artifact.list(this, id);
+                    artifactsFor = newest;
+                }
                 ui.post(() -> show(found, items));
             } catch (Exception e) {
                 ui.post(() -> state.setText("The laptop can't be reached"));
@@ -346,7 +353,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
         state.setText(line.isEmpty() ? "Ready" : line);
         hint.setText(found.notes ? "It is working: what you send waits as a note for your next prompt." : "");
         hint.setVisibility(found.notes ? View.VISIBLE : View.GONE);
-        String key = items.toString() + "|" + found.state + "|" + found.lastPrompt + "|" + found.summary + "|" + sent();
+        String key = items.toString() + "|" + found.state + "|" + found.lastPrompt + "|" + found.summary + "|" + sent()
+                + "|" + artifactsFor;
         if (!key.equals(shown)) {
             shown = key;
             history = items;
@@ -409,6 +417,9 @@ public class OrbActivity extends Activity implements Audio.Listener {
         Set<Long> placed = new HashSet<>();
         long lastAt = 0;
         String lastPrompt = "";
+        List<Artifact> files = new ArrayList<>(artifacts);
+        java.util.Collections.reverse(files); // oldest first, each before the answer it came with
+        int fileAt = 0;
         for (int i = 0; i < history.length(); i++) {
             JSONObject e = history.optJSONObject(i);
             if (e == null) {
@@ -423,6 +434,9 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 }
             } else if (!lastPrompt.isEmpty()) {
                 thread.addView(bubbleMine(lastPrompt));
+            }
+            while (fileAt < files.size() && files.get(fileAt).at <= e.optLong("at") * 1000) {
+                thread.addView(artifactCard(files.get(fileAt++)));
             }
             thread.addView(answer(e.optString("id"), e.optString("spoken"), e.optString("reply"), e.optLong("at")));
         }
@@ -451,6 +465,9 @@ public class OrbActivity extends Activity implements Audio.Listener {
                     thread.addView(mineView(m));
                 }
             }
+        }
+        while (fileAt < files.size()) { // sent during the turn under way
+            thread.addView(artifactCard(files.get(fileAt++)));
         }
         if (orb == null) {
             return;
@@ -634,6 +651,52 @@ public class OrbActivity extends Activity implements Audio.Listener {
         t.setTextSize(14);
         t.setPadding(dp(6), dp(12), dp(6), dp(4));
         return t;
+    }
+
+    /** A file the orb sent: its preview, name and caption; a tap opens it. */
+    private View artifactCard(Artifact a) {
+        if (orb != null) {
+            System.arraycopy(orb.colors, 0, a.colors, 0, 4);
+        }
+        LinearLayout card = new LinearLayout(this);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable bg = (GradientDrawable) getDrawable(R.drawable.bg_bubble_orb).mutate();
+        bg.setStroke(dp(1), (a.colors[1] & 0x00FFFFFF) | 0x66000000);
+        card.setBackground(bg);
+        card.setPadding(dp(8), dp(8), dp(14), dp(8));
+        card.addView(ArtifactsActivity.preview(this, a, dp(64), io, ui), new LinearLayout.LayoutParams(dp(64), dp(64)));
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(dp(12), 0, 0, 0);
+        TextView name = new TextView(this);
+        name.setText(a.name);
+        name.setTextColor(getColor(R.color.text));
+        name.setTextSize(15);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        name.setSingleLine();
+        name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        words.addView(name);
+        if (!a.caption.isEmpty()) {
+            TextView caption = new TextView(this);
+            caption.setText(a.caption);
+            caption.setTextColor(getColor(R.color.soft));
+            caption.setTextSize(13);
+            caption.setMaxLines(3);
+            words.addView(caption);
+        }
+        TextView meta = new TextView(this);
+        meta.setText(Artifact.size(a.size) + " · " + new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(a.at)) + " · tap to open");
+        meta.setTextColor(getColor(R.color.faint));
+        meta.setTextSize(12);
+        words.addView(meta);
+        card.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        card.setOnClickListener(v -> ArtifactActivity.open(this, a));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams((int) (getResources().getDisplayMetrics().widthPixels * 0.8),
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        lp.gravity = Gravity.START;
+        card.setLayoutParams(lp);
+        return card;
     }
 
     /** The orb's answer: a play button, the spoken version, the full reply on a tap. */

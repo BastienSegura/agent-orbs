@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import look, native, paths, procs
+from .artifacts import Artifacts
 from .audio import Player, Voice
 from .bridge.common import write_instructions
 from .clouds import djb2_seed
@@ -131,6 +132,8 @@ class Manager(QObject):
         self.reply_box = ReplyBox(self)
         self._clean_attachments()
         self._clean_voices()
+        self.artifacts = Artifacts()
+        self.artifacts.clean()
         self.phone: PhoneServer | None = None
         phone = self.config.data.get("phone") or {}
         if phone.get("enabled"):
@@ -1113,6 +1116,7 @@ class Manager(QObject):
     # the phone (phone.py): what it asks runs here, on the Qt thread -------------
     def phone_orbs(self) -> list[dict]:
         out = []
+        latest = self.artifacts.latest()
         for sid in self._pad_order():  # the most recently active first
             orb, session = self.orbs[sid], self.folder.sessions.get(sid)
             if session is None:
@@ -1142,7 +1146,21 @@ class Manager(QObject):
                 "folder": session.folder,
                 "agent": session.agent,
                 "since": int(session.pid_started or 0),  # epoch s: when its session started
+                "artifact": self.artifacts.public(latest[sid]) if sid in latest else None,  # its newest
             })
+        return out
+
+    def phone_artifacts(self, sid: str = "") -> list[dict]:
+        """What the orbs sent to the phone, newest first, each with its orb's
+        name and colours as they are now (or as they were, for an orb gone)."""
+        out = []
+        for meta in self.artifacts.all(sid):
+            item = self.artifacts.public(meta)
+            orb = self.orbs.get(meta["sid"])
+            if orb is not None:
+                item["title"] = self._title(meta["sid"])
+                item["colors"] = [c.name() for c in orb.stops]
+            out.append(item)
         return out
 
     def phone_palettes(self) -> list[dict]:

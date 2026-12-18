@@ -80,6 +80,7 @@ public class MainActivity extends Activity implements Audio.Listener {
         cardWave = findViewById(R.id.card_wave);
         cardWave.setColor(getColor(R.color.coral_text));
         findViewById(R.id.settings).setOnClickListener(v -> settings());
+        findViewById(R.id.artifacts).setOnClickListener(v -> ArtifactsActivity.open(this, null));
         update = findViewById(R.id.update);
         update.setOnClickListener(v -> Updater.update(this));
         if (Build.VERSION.SDK_INT >= 33
@@ -174,6 +175,12 @@ public class MainActivity extends Activity implements Audio.Listener {
                         shownSig = seen;
                         adapter.set(orbs);
                     }
+                    long newest = 0; // a dot on Artifacts while one came that wasn't looked at
+                    for (Orb o : orbs) {
+                        newest = Math.max(newest, o.artifact == null ? 0 : o.artifact.at);
+                    }
+                    findViewById(R.id.artifacts_new).setVisibility(
+                            newest > Api.prefs(this).getLong("artifacts-seen", 0) ? View.VISIBLE : View.GONE);
                 });
             } catch (Exception e) {
                 ui.post(() -> status.setText("laptop unreachable"));

@@ -47,6 +47,9 @@ A small native app does the same, plus a **notification when an orb has a new an
 | `POST /api/orbs/<id>/rename` | `{"name"}`: the orb's name, as the laptop's Rename (empty: its session's title again). |
 | `POST /api/orbs/<id>/colour` | `{"colour"}`: one of `GET /api/palettes` (the colours of the palette set chosen on the laptop, each with its four stops). |
 | `POST /api/orbs/<id>/clear-notes` | Drops the notes waiting for its next prompt, as the laptop's Clear notes. |
+| `GET /api/artifacts` | What the orbs sent (`orb_send`), newest first; `?orb=<id>`: one orb's. Each `{"id", "sid", "title", "colors", "name", "caption", "kind" (image, audio, video, pdf, text, file), "mime", "size", "at"}`. The orb list carries each orb's newest as `artifact`. |
+| `GET /api/artifacts/<artifact>/file` | The file, with byte ranges (`Range`), so audio and video play while they come. |
+| `GET /api/artifacts/<artifact>/thumb` | An image's small JPEG preview. |
 | `POST /api/orbs/<id>/read` | `{"voice"}`: the Android app opened the orb's chat; that answer is read, which counts as heard (if it's still the current one), as in the laptop's reply box. |
 | `GET /api/orbs/<id>/history` | The orb's recent exchanges, oldest first: `{"id", "at", "prompt", "spoken", "reply"}` each (the last 40, kept in the data folder's `history/` from when the orb app first saw each answer). |
 | `GET /api/orbs/<id>/history/<entry>/audio` | An older answer's voice, the same way (hearing an old answer doesn't change what's new). |

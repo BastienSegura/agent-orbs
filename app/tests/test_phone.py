@@ -5,6 +5,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -334,6 +335,59 @@ def test_the_phone_profile_renames_recolours_and_clears_notes(server, manager):
     assert not list((paths.NOTES / "p1").glob("*.json"))
     assert post("rename", {"name": ""}) == "renamed"  # empty: the session's own title again
     assert orb()["name"] == ""
+
+
+def send_artifact(sid, aid, name, data, at=None, caption=""):
+    """As the mod's orb_send leaves it: the file, then its description."""
+    paths.ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    stored = f"{aid}{Path(name).suffix}"
+    (paths.ARTIFACTS / stored).write_bytes(data)
+    meta = {"id": aid, "sid": sid, "title": "Old title", "name": name, "file": stored, "caption": caption,
+            "size": len(data), "at": at if at is not None else int(time.time() * 1000), "source": "C:/x/" + name}
+    (paths.ARTIFACTS / f"{aid}.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+def test_artifacts_reach_the_phone_with_ranges_and_previews(server, manager):
+    from PySide6.QtGui import QColor, QImage
+
+    write_session("a1", working=False, replyId="t1", spoken={"turnId": "t1", "text": "Here it is, sir."})
+    manager._poll()
+    flush()
+    token = paired(server)
+    song = bytes(range(256)) * 40  # 10 240 bytes
+    send_artifact("a1", "1000-aaaaaa", "theme.mp3", song, at=int(time.time() * 1000) - 5000, caption="The theme")
+    image = QImage(400, 300, QImage.Format.Format_RGB32)
+    image.fill(QColor("#3366ff"))
+    png = paths.ARTIFACTS / "chart-source.png"
+    image.save(str(png))
+    send_artifact("a1", "2000-bbbbbb", "chart.png", png.read_bytes())
+    send_artifact("gone-orb", "3000-cccccc", "notes.md", b"# Hello", at=1000)  # an orb gone, long ago
+
+    orb = next(o for o in json.loads(ask(server, "GET", "/api/orbs", token=token)[1])["orbs"] if o["id"] == "a1")
+    assert orb["artifact"]["id"] == "2000-bbbbbb" and orb["artifact"]["kind"] == "image"
+    listed = json.loads(ask(server, "GET", "/api/artifacts?orb=a1", token=token)[1])["artifacts"]
+    assert [a["id"] for a in listed] == ["2000-bbbbbb", "1000-aaaaaa"]
+    assert listed[1]["kind"] == "audio" and listed[1]["caption"] == "The theme" and "path" not in listed[1]
+    everyone = json.loads(ask(server, "GET", "/api/artifacts", token=token)[1])["artifacts"]
+    gone = next(a for a in everyone if a["id"] == "3000-cccccc")
+    assert gone["title"] == "Old title" and gone["kind"] == "text"
+
+    status, body, kind = ask(server, "GET", "/api/artifacts/1000-aaaaaa/file", token=token)
+    assert status == 200 and body == song and kind == "audio/mpeg"
+    status, body, _ = ask(server, "GET", "/api/artifacts/1000-aaaaaa/file", token=token, headers={"Range": "bytes=100-199"})
+    assert status == 206 and body == song[100:200]
+    status, body, _ = ask(server, "GET", "/api/artifacts/1000-aaaaaa/file", token=token, headers={"Range": "bytes=-16"})
+    assert status == 206 and body == song[-16:]
+    assert ask(server, "GET", "/api/artifacts/1000-aaaaaa/file", token=token, headers={"Range": "bytes=99999-"})[0] == 416
+    status, body, kind = ask(server, "GET", "/api/artifacts/2000-bbbbbb/thumb", token=token)
+    assert status == 200 and kind == "image/jpeg" and body[:2] == b"\xff\xd8"
+    assert ask(server, "GET", "/api/artifacts/1000-aaaaaa/thumb", token=token)[0] == 404  # no preview of a song
+    assert ask(server, "GET", "/api/artifacts/..%2Fconfig/file", token=token)[0] == 404
+    assert ask(server, "GET", "/api/artifacts/2000-bbbbbb/file")[0] == 401  # only for a known phone
+
+    manager.artifacts.clean()  # older than 30 days: gone
+    assert manager.artifacts.get("3000-cccccc") is None and not (paths.ARTIFACTS / "3000-cccccc.md").exists()
+    assert manager.artifacts.get("2000-bbbbbb") is not None
 
 
 def test_made_voices_are_kept_on_disk_across_restarts(manager):

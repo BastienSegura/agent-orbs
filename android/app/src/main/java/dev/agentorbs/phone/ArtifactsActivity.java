@@ -1,0 +1,286 @@
+package dev.agentorbs.phone;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Everything the orbs sent to the phone, newest first, by day, with a filter
+ * per orb. A tap opens it.
+ */
+public class ArtifactsActivity extends Activity {
+    static final String EXTRA_ORB = "orb"; // opened on one orb's artifacts
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService io = Executors.newFixedThreadPool(2);
+    private LinearLayout chips;
+    private LinearLayout list;
+    private TextView empty;
+    private List<Artifact> all = new ArrayList<>();
+    private String filter = ""; // an orb's id, or "" for all
+
+    static void open(Context c, String orbId) {
+        c.startActivity(new Intent(c, ArtifactsActivity.class).putExtra(EXTRA_ORB, orbId == null ? "" : orbId));
+    }
+
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        filter = getIntent().getStringExtra(EXTRA_ORB) == null ? "" : getIntent().getStringExtra(EXTRA_ORB);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setFitsSystemWindows(true);
+        root.setBackgroundColor(getColor(R.color.bg));
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(4), dp(10), dp(16), dp(4));
+        TextView back = text("‹", 30, R.color.soft);
+        back.setGravity(Gravity.CENTER);
+        back.setOnClickListener(v -> finish());
+        bar.addView(back, new LinearLayout.LayoutParams(dp(40), dp(48)));
+        TextView title = text("Artifacts", 26, R.color.text);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        bar.addView(title);
+        root.addView(bar);
+
+        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chips = new LinearLayout(this);
+        chips.setPadding(dp(14), dp(4), dp(14), dp(8));
+        chipScroll.addView(chips);
+        root.addView(chipScroll);
+
+        FrameLayout body = new FrameLayout(this);
+        ScrollView scroll = new ScrollView(this);
+        list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(12), 0, dp(12), dp(24));
+        scroll.addView(list);
+        body.addView(scroll);
+        empty = text("Loading…", 15, R.color.faint);
+        empty.setGravity(Gravity.CENTER);
+        empty.setPadding(dp(32), dp(32), dp(32), dp(32));
+        body.addView(empty, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        setContentView(root);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        WatchService.appInFront(this, true);
+        io.execute(() -> {
+            try {
+                List<Artifact> found = Artifact.list(this, null);
+                ui.post(() -> show(found));
+            } catch (Exception e) {
+                ui.post(() -> empty.setText("The laptop can't be reached"));
+            }
+        });
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        WatchService.appInFront(this, false);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        io.shutdownNow();
+    }
+
+    private int dp(float v) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+    }
+
+    private TextView text(String s, float sp, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(getColor(color));
+        return t;
+    }
+
+    private void show(List<Artifact> found) {
+        all = found;
+        long newest = 0;
+        for (Artifact a : found) {
+            newest = Math.max(newest, a.at);
+        }
+        Api.prefs(this).edit().putLong("artifacts-seen", newest).apply(); // the main screen's dot goes
+        drawChips();
+        drawList();
+    }
+
+    private void drawChips() {
+        chips.removeAllViews();
+        Map<String, Artifact> orbs = new LinkedHashMap<>();
+        for (Artifact a : all) {
+            if (!orbs.containsKey(a.orb)) {
+                orbs.put(a.orb, a);
+            }
+        }
+        chips.addView(chip("All", 0, ""));
+        for (Artifact a : orbs.values()) {
+            chips.addView(chip(a.title.isEmpty() ? "An orb" : a.title, a.colors[1], a.orb));
+        }
+        chips.setVisibility(orbs.size() > 1 || !filter.isEmpty() ? View.VISIBLE : View.GONE);
+    }
+
+    private View chip(String label, int colour, String orb) {
+        TextView t = text((colour != 0 ? "● " : "") + label, 14, R.color.text);
+        if (colour != 0) {
+            android.text.SpannableString s = new android.text.SpannableString(t.getText());
+            s.setSpan(new android.text.style.ForegroundColorSpan(colour), 0, 1, 0);
+            t.setText(s);
+        }
+        boolean on = orb.equals(filter);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        bg.setColor(on ? 0xFF2E3442 : getColor(R.color.panel));
+        if (on) {
+            bg.setStroke(dp(1), getColor(R.color.soft));
+        }
+        t.setBackground(bg);
+        t.setPadding(dp(14), dp(7), dp(14), dp(7));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMarginEnd(dp(8));
+        t.setLayoutParams(lp);
+        t.setOnClickListener(v -> {
+            filter = orb;
+            drawChips();
+            drawList();
+        });
+        return t;
+    }
+
+    private void drawList() {
+        list.removeAllViews();
+        String day = "";
+        int shown = 0;
+        for (Artifact a : all) {
+            if (!filter.isEmpty() && !filter.equals(a.orb)) {
+                continue;
+            }
+            String d = dayLabel(a.at);
+            if (!d.equals(day)) {
+                day = d;
+                TextView header = text(d.toUpperCase(Locale.ROOT), 12, R.color.faint);
+                header.setLetterSpacing(0.06f);
+                header.setPadding(dp(6), dp(16), 0, dp(6));
+                list.addView(header);
+            }
+            list.addView(row(a));
+            shown++;
+        }
+        empty.setVisibility(shown == 0 ? View.VISIBLE : View.GONE);
+        empty.setText("Nothing yet. Ask an orb to send you a file: an image, a recording, a video or a document. It shows here and in its chat.");
+    }
+
+    private String dayLabel(long at) {
+        Calendar then = Calendar.getInstance();
+        then.setTimeInMillis(at);
+        Calendar now = Calendar.getInstance();
+        if (then.get(Calendar.YEAR) == now.get(Calendar.YEAR) && then.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)) {
+            return "Today";
+        }
+        now.add(Calendar.DAY_OF_YEAR, -1);
+        if (then.get(Calendar.YEAR) == now.get(Calendar.YEAR) && then.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)) {
+            return "Yesterday";
+        }
+        return new SimpleDateFormat("EEEE d MMMM", Locale.ENGLISH).format(new Date(at));
+    }
+
+    /** One artifact: its preview (or kind), name, caption, and which orb sent it when. */
+    View row(Artifact a) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(8), dp(8), dp(8), dp(8));
+        row.setBackgroundResource(R.drawable.bg_row_flat);
+        row.addView(preview(this, a, dp(60), io, ui), new LinearLayout.LayoutParams(dp(60), dp(60)));
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(dp(12), 0, 0, 0);
+        TextView name = text(a.name, 15, R.color.text);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        name.setSingleLine();
+        name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        words.addView(name);
+        if (!a.caption.isEmpty()) {
+            TextView caption = text(a.caption, 13, R.color.soft);
+            caption.setMaxLines(2);
+            caption.setEllipsize(TextUtils.TruncateAt.END);
+            words.addView(caption);
+        }
+        String when = new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(a.at));
+        android.text.SpannableString meta = new android.text.SpannableString("● " + (a.title.isEmpty() ? "An orb" : a.title)
+                + " · " + when + " · " + Artifact.size(a.size));
+        meta.setSpan(new android.text.style.ForegroundColorSpan(a.colors[1]), 0, 1, 0);
+        TextView metaView = text("", 12, R.color.faint);
+        metaView.setText(meta);
+        words.addView(metaView);
+        row.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        row.setOnClickListener(v -> ArtifactActivity.open(this, a));
+        return row;
+    }
+
+    /** A square: the image's preview, or the kind's mark on the orb's colours. */
+    static View preview(Context c, Artifact a, int px, ExecutorService io, Handler ui) {
+        FrameLayout box = new FrameLayout(c);
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{a.colors[1], a.colors[0]});
+        bg.setCornerRadius(px * 0.22f);
+        box.setBackground(bg);
+        box.setClipToOutline(true);
+        TextView mark = new TextView(c);
+        mark.setText(a.icon());
+        mark.setTextSize(TypedValue.COMPLEX_UNIT_PX, px * 0.42f);
+        mark.setGravity(Gravity.CENTER);
+        box.addView(mark, new FrameLayout.LayoutParams(px, px));
+        if ("image".equals(a.kind)) {
+            ImageView image = new ImageView(c);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            box.addView(image, new FrameLayout.LayoutParams(px, px));
+            io.execute(() -> {
+                Bitmap bitmap = a.thumb(c);
+                if (bitmap != null) {
+                    ui.post(() -> {
+                        image.setImageBitmap(bitmap);
+                        mark.setVisibility(View.GONE);
+                    });
+                }
+            });
+        }
+        return box;
+    }
+}

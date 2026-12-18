@@ -63,6 +63,7 @@ INBOX = ROOT / "inbox"
 NOTES = ROOT / "notes"
 ATTACHMENTS = ROOT / "attachments"
 HISTORY = ROOT / "history"
+ARTIFACTS = ROOT / "artifacts"  # files orbs sent to the phone (artifacts.py)
 VOICE_CACHE = ROOT / "voice-cache"
 MODELS = ROOT / "models"
 LOGS = ROOT / "logs"

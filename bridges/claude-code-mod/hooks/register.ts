@@ -8,6 +8,8 @@ import type { EngineInterface, Register } from 'claude-code'
 // from inbox/<id>.json as the user's prompt. What waits in notes/<id>/ (what
 // the user said to the orb while a turn ran; files, images, links or text
 // they dropped on it) goes in front of their next prompt, typed or dictated.
+// The orb_send tool sends a file to the phone: copied into artifacts/ with
+// its description in artifacts/<id>.json, written last.
 
 type Engine = EngineInterface
 type Spoken = { turnId: string; text: string }
@@ -20,6 +22,9 @@ type ToolSeen = { tool: string; detail: string }
 
 const TOOL = 'orb_say'
 const TOOL_LISTED = 'mcp__agent-orbs__orb_say'
+const SEND = 'orb_send'
+const SEND_LISTED = 'mcp__agent-orbs__orb_send'
+const SEND_MAX_MB = 200 // the phone plays audio and video as they come, so big files are fine
 const HEARTBEAT_MS = 15_000
 const APP_ALIVE_MS = 8_000
 // Prompts the user wrote: the terminal, Remote Control, and the desktop app (an SDK host).
@@ -60,7 +65,7 @@ const S = {
   replyText: '',
   spoken: undefined as Spoken | undefined,
   waiting: undefined as Waiting | undefined,
-  disposeTool: undefined as (() => Promise<void>) | undefined,
+  disposeTool: undefined as (() => Promise<void>) | undefined, // orb_say and orb_send
   lastLaunch: 0,
   asking: undefined as Waiting | undefined, // a question or plan dialog is open
   lastTool: undefined as ToolSeen | undefined, // the tool a permission prompt would be about
@@ -270,7 +275,29 @@ async function registerTool($: Engine): Promise<void> {
     isConcurrencySafe: true,
     title: 'Orb',
   })
-  S.disposeTool = reg.dispose
+  const send = await $.tool.register({
+    name: SEND,
+    description:
+      "Sends a file from this computer to the user's phone (the Orbs app): an image, audio, video, PDF, text or any document. It shows in this orb's chat and the app's Artifacts list, with a notification, wherever the user is. Use it when the user asks to see or hear something that is on this computer, or when you made something worth showing them (a chart, a recording, an export). One file per call, up to 200 MB; zip a folder first.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'The file to send: absolute, or relative to the working directory.' },
+        caption: { type: 'string', description: 'A short line saying what it is, shown under it on the phone.' },
+        name: { type: 'string', description: "The name to show, if not the file's own (keep its extension)." },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+    isDeferred: false,
+    isReadOnly: true, // it reads the file; the copy goes to the orb's own data folder
+    isConcurrencySafe: true,
+    title: 'Send to phone',
+  })
+  S.disposeTool = async () => {
+    await reg.dispose()
+    await send.dispose()
+  }
 }
 
 async function join($: Engine, wanted: string): Promise<void> {
@@ -554,6 +581,43 @@ export const register: Register = on => {
     S.spokenFresh = true
     await save($)
     return { result: 'Handed to the orb. It plays only when the user clicks it; nothing has been heard yet.' }
+  })
+
+  // typed as orb_say: the engine's list of tools knows orb_send only once it has loaded it
+  on('tool.run', { tool: SEND_LISTED as typeof TOOL_LISTED }, async ($, e) => {
+    const args = e as unknown as Record<string, unknown>
+    const field = (key: string) => (typeof args[key] === 'string' ? (args[key] as string).trim() : '')
+    const path = field('path')
+    if (!path) return { result: "Nothing was sent: give the file's path." }
+    await init($)
+    if (!S.joined) await resume($)
+    if (!S.joined) return { result: 'This session has no orb right now; nothing was sent.' }
+    let size = 0
+    try {
+      const info = await $.fs.stat(path)
+      if (info.kind !== 'file') return { result: 'Nothing was sent: that is not a file. Send one file, or zip a folder first.' }
+      size = info.size
+    } catch {
+      return { result: `Nothing was sent: ${path} was not found.` }
+    }
+    if (size > SEND_MAX_MB * 1024 * 1024) {
+      return { result: `Nothing was sent: the file is ${Math.round(size / 1048576)} MB, and the phone takes up to ${SEND_MAX_MB} MB.` }
+    }
+    const now = await $.clock.now()
+    const id = `${now}-${Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0')}`
+    const name = (field('name') || folderName(path)).slice(0, 120)
+    const ext = (name.match(/\.[A-Za-z0-9]{1,8}$/)?.[0] ?? folderName(path).match(/\.[A-Za-z0-9]{1,8}$/)?.[0] ?? '').toLowerCase()
+    const stored = `${id}${ext}`
+    try {
+      await $.fs.copy(path, file('artifacts', stored))
+    } catch (err) {
+      return { result: `Nothing was sent: the file could not be copied (${String(err)}).` }
+    }
+    const caption = field('caption').slice(0, 300)
+    const title = S.name || S.modelTitle
+    const meta = { id, sid: S.sid, title, name, file: stored, caption, size, at: now, source: path }
+    await $.fs.write(file('artifacts', `${id}.json`), JSON.stringify(meta, null, 1)) // last: the app now takes it
+    return { result: `Sent to the phone: ${name}. It shows in this orb's chat and the Artifacts list, with a notification.` }
   })
 
   on('session.end', async ($, e, next) => {

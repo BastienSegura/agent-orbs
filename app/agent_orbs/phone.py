@@ -280,6 +280,49 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
             self.wfile.write(body)
 
+        def _send_file(self, path: Path, kind: str, name: str) -> None:
+            """A file, whole or the byte range asked for (audio and video seek
+            this way while they play), read in pieces, never all at once."""
+            size = path.stat().st_size
+            start, end, status = 0, size - 1, 200
+            asked = re.fullmatch(r"bytes=(\d*)-(\d*)", (self.headers.get("Range") or "").strip())
+            if asked and size and (asked.group(1) or asked.group(2)):
+                first, last = asked.groups()
+                if first:
+                    start, end = int(first), min(int(last), size - 1) if last else size - 1
+                else:
+                    start = max(0, size - int(last))
+                if start > end or start >= size:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                status = 206
+            plain = re.sub(r'[^A-Za-z0-9 ._()-]', "_", name) or "file"
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            if status == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Content-Disposition", f'inline; filename="{plain}"')
+            self.send_header("Cache-Control", "private, max-age=3600")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            try:
+                with open(path, "rb") as fh:
+                    fh.seek(start)
+                    left = end - start + 1
+                    while left > 0:
+                        chunk = fh.read(min(256 * 1024, left))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        left -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass  # a player that moved on
+
         def _json(self, status: int, value: Any) -> None:
             self._send(status, json.dumps(value).encode(), "application/json")
 
@@ -373,6 +416,20 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 return self._json(200, self._orbs(self.path.split("?", 1)[1] if "?" in self.path else ""))
             if path == "/api/palettes":
                 return self._json(200, {"palettes": server.call(manager.phone_palettes)})
+            if path == "/api/artifacts":  # what the orbs sent, newest first (?orb=<id>: one orb's)
+                query = dict(p.split("=", 1) for p in (self.path.split("?", 1)[1] if "?" in self.path else "").split("&") if "=" in p)
+                return self._json(200, {"artifacts": server.call(manager.phone_artifacts, unquote(query.get("orb", "")))})
+            match = re.fullmatch(r"/api/artifacts/([^/]+)/(file|thumb)", path)
+            if match:
+                meta = manager.artifacts.get(unquote(match.group(1)))
+                if meta is None:
+                    return self._json(404, {"error": "no such artifact"})
+                if match.group(2) == "file":
+                    return self._send_file(meta["path"], meta["mime"], meta["name"])
+                thumb = manager.artifacts.thumb(meta["id"])
+                if thumb is None:
+                    return self._json(404, {"error": "no preview"})
+                return self._send(200, thumb, "image/jpeg")
             match = re.fullmatch(r"/api/orbs/([^/]+)/history", path)
             if match:
                 return self._json(200, {"items": server.call(manager.phone_history, unquote(match.group(1)))})

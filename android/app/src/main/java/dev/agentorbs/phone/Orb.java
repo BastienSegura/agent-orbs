@@ -25,6 +25,7 @@ final class Orb {
     String folder = ""; // its project folder
     String agent = ""; // claude-code, codex, ...
     long since; // epoch seconds: when its session started
+    Artifact artifact; // the newest file it sent to the phone, or null
     final int[] colors = {0xFF0D7DFF, 0xFF47B8FF, 0xFFBDEDFF, 0xFFFAFCFA}; // deep, mid, light, cloud
 
     static List<Orb> parse(JSONArray array) throws JSONException {
@@ -46,6 +47,10 @@ final class Orb {
             orb.folder = o.optString("folder");
             orb.agent = o.optString("agent");
             orb.since = o.optLong("since");
+            JSONObject sent = o.optJSONObject("artifact");
+            if (sent != null) {
+                orb.artifact = Artifact.from(sent);
+            }
             JSONArray colors = o.optJSONArray("colors");
             if (colors != null) {
                 for (int k = 0; k < Math.min(4, colors.length()); k++) {
@@ -55,6 +60,10 @@ final class Orb {
                         // keep the default
                     }
                 }
+            }
+            if (orb.artifact != null) {
+                System.arraycopy(orb.colors, 0, orb.artifact.colors, 0, 4);
+                orb.artifact.title = orb.title;
             }
             orbs.add(orb);
         }

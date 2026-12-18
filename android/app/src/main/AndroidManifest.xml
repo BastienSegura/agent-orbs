@@ -49,6 +49,22 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"
             android:exported="false" />
 
+        <activity
+            android:name=".ArtifactsActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:exported="false" />
+
+        <activity
+            android:name=".ArtifactActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:exported="false" />
+
+        <provider
+            android:name=".FilesProvider"
+            android:authorities="dev.agentorbs.phone.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <receiver
             android:name=".UpdateReceiver"
             android:exported="false" />
