@@ -71,6 +71,10 @@ final class Updater {
             Toast.makeText(a, "The update is on its way", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (Audio.recordingNow() != null) { // installing closes the app: the message would be lost
+            Toast.makeText(a, "Send or cancel your voice message first: updating closes the app", Toast.LENGTH_LONG).show();
+            return;
+        }
         busy = true;
         Toast.makeText(a, "Downloading the new version…", Toast.LENGTH_SHORT).show();
         Handler ui = new Handler(Looper.getMainLooper());
@@ -92,6 +96,10 @@ final class Updater {
                 PackageInstaller.SessionParams params =
                         new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
                 params.setAppPackageName(a.getPackageName());
+                if (android.os.Build.VERSION.SDK_INT >= 31) { // the app updating itself: one tap, no "Update?" from Android
+                    params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+                }
+                OrbsApp.report(a, "update: tapped on version " + installed(a) + ", installing version " + offered);
                 int id = installer.createSession(params);
                 try (PackageInstaller.Session session = installer.openSession(id)) {
                     try (OutputStream out = session.openWrite("orbs.apk", 0, reply.body.length)) {

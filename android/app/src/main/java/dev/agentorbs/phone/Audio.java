@@ -90,6 +90,11 @@ final class Audio {
         return recording ? recordingId : null;
     }
 
+    /** The orb a voice message is being recorded for, from any screen; null when none. */
+    static String recordingNow() {
+        return recording ? recordingId : null;
+    }
+
     String sending() {
         return sendingId;
     }

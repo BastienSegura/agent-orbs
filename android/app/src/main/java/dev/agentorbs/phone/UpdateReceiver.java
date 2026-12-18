@@ -12,6 +12,9 @@ public class UpdateReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+        String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+        OrbsApp.report(context, "update: installer status " + status + (message == null ? "" : " (" + message + ")")
+                + (status == PackageInstaller.STATUS_PENDING_USER_ACTION ? ": Android asks to confirm" : ""));
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             Intent confirm = Build.VERSION.SDK_INT >= 33
                     ? intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class)

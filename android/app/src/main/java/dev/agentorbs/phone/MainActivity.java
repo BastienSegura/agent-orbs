@@ -3,6 +3,7 @@ package dev.agentorbs.phone;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.NotificationManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -118,6 +119,10 @@ public class MainActivity extends Activity implements Audio.Listener {
         poll(++chain);
         tick();
         WatchService.appInFront(this, true);
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) {
+            nm.cancel(UpdatedReceiver.ID); // "Orbs updated": you're in it
+        }
     }
 
     @Override

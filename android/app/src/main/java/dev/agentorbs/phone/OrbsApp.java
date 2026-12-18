@@ -117,6 +117,21 @@ public class OrbsApp extends Application {
         }, "orb-phone-log").start();
     }
 
+    /** A line for the computer's phone.log (how an update went, …), sent in the background. */
+    static void report(android.content.Context c, String line) {
+        if (Api.base(c).isEmpty()) {
+            return;
+        }
+        byte[] body = line.getBytes(StandardCharsets.UTF_8);
+        new Thread(() -> {
+            try {
+                Api.call(c, "POST", "/api/phone-log", body, "text/plain; charset=utf-8", 20_000);
+            } catch (Exception ignored) {
+                // a note for later, not needed to work
+            }
+        }, "orb-report").start();
+    }
+
     private static String reason(int code) {
         String[] names = {"unknown", "exited by itself", "signalled", "low memory", "crash", "native crash",
                 "not responding", "failed to start", "permission changed", "too many resources",
