@@ -362,6 +362,9 @@ public class OrbActivity extends Activity implements Audio.Listener {
     }
 
     private void redraw() {
+        if (isDestroyed()) {
+            return; // a send that finished after the chat closed: its result is kept, nothing to draw
+        }
         boolean atBottom = !scroll.canScrollVertically(1);
         draw();
         if (atBottom || thread.getChildCount() <= 6) {
@@ -726,17 +729,18 @@ public class OrbActivity extends Activity implements Audio.Listener {
         play.setGravity(Gravity.CENTER);
         play.setTextColor(orb != null ? orb.colors[2] : getColor(R.color.text));
         play.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(44)));
-        play.setOnClickListener(v -> {
+        View.OnClickListener hear = v -> { // the ▶, or a tap anywhere on the answer: its voice (again: stop)
             stopClip();
             if (viaOrb) {
                 audio.play(orb); // its voice may be on the phone already: at once
             } else {
                 audio.play(id, entry);
             }
-        });
+        };
+        play.setOnClickListener(hear);
         playButtons.add(play);
         TextView words = bubbleText(spoken, getColor(R.color.text));
-        words.setTextIsSelectable(false); // a tap opens it to read (selectable text takes the first tap); select there
+        words.setTextIsSelectable(false); // a tap plays it (selectable text takes the first tap); select in the reader
         words.setPadding(0, dp(10), dp(14), dp(10));
         words.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.74));
         bubble.addView(play);
@@ -746,12 +750,19 @@ public class OrbActivity extends Activity implements Audio.Listener {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(dp(6), dp(2), 0, 0);
-        // a tap on the answer opens it to read: the whole written reply, full screen
+        // a tap on the answer plays it; Full answer (or holding the answer) opens it to read, full screen
         View.OnClickListener read = v -> AnswerActivity.open(this, id, viaOrb ? null : entry,
                 orb != null ? orb.title : "", orb != null ? orb.colors : null, spoken, reply == null ? "" : reply, at,
                 viaOrb ? orb.voice : null);
-        bubble.setOnClickListener(read);
-        words.setOnClickListener(read);
+        bubble.setOnClickListener(hear);
+        words.setOnClickListener(hear);
+        View.OnLongClickListener readHeld = v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            read.onClick(v);
+            return true;
+        };
+        bubble.setOnLongClickListener(readHeld);
+        words.setOnLongClickListener(readHeld);
         boolean longer = reply != null && !reply.trim().isEmpty() && !reply.trim().equals(spoken.trim());
         if (longer) {
             TextView full = link("Full answer");

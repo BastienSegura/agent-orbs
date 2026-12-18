@@ -287,15 +287,19 @@ public class ArtifactsActivity extends Activity {
             ImageView image = new ImageView(c);
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
             box.addView(image, new FrameLayout.LayoutParams(px, px));
-            io.execute(() -> {
-                Bitmap bitmap = a.thumb(c);
-                if (bitmap != null) {
-                    ui.post(() -> {
-                        image.setImageBitmap(bitmap);
-                        mark.setVisibility(View.GONE);
-                    });
-                }
-            });
+            try {
+                io.execute(() -> {
+                    Bitmap bitmap = a.thumb(c);
+                    if (bitmap != null) {
+                        ui.post(() -> {
+                            image.setImageBitmap(bitmap);
+                            mark.setVisibility(View.GONE);
+                        });
+                    }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException closed) {
+                // its screen closed meanwhile: the kind's mark stays
+            }
         }
         return box;
     }
