@@ -258,6 +258,10 @@ def test_the_history_of_an_orb_and_an_older_answer_s_voice(server, manager):
     items = json.loads(ask(server, "GET", "/api/orbs/h1/history", token=token)[1])["items"]
     assert [(i["id"], i["prompt"], i["spoken"]) for i in items] == [
         ("t1", "Sort the bags", "The bags are sorted, sir."), ("t2", "And the bank?", "The bank is sorted too.")]
+    latest = json.loads(ask(server, "GET", "/api/orbs/h1/history?limit=1", token=token)[1])
+    assert [i["id"] for i in latest["items"]] == ["t2"] and latest["total"] == 2 and latest["before"] == items[0]["at"]
+    every = json.loads(ask(server, "GET", "/api/orbs/h1/history?limit=10", token=token)[1])
+    assert len(every["items"]) == 2 and every["before"] == 0
     status, _body, _ = ask(server, "GET", "/api/orbs/h1/history/t1/audio", token=token)
     assert status == 202  # the older answer's voice is being made
     old = manager._item("replay", "The bags are sorted, sir.")

@@ -70,6 +70,14 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private String shown = ""; // what the chat was drawn from
     private JSONArray history = new JSONArray();
     private volatile List<Artifact> artifacts = new ArrayList<>(); // what it sent to the phone, newest first
+    private static final int PAGE = 10; // exchanges shown at first, and added by "Show earlier messages"
+    private volatile int window = PAGE;
+    private volatile int total; // exchanges the computer keeps for this orb
+    private volatile long before; // when the exchange just before those shown was (epoch s), 0 if none
+    private volatile String historyKey = ""; // what the orb looked like when its history was last fetched
+    private volatile JSONArray fetched; // that history
+    private boolean keepFromBottom; // earlier messages come on top: what you read stays in place
+    private View down; // back to the latest messages
     private volatile String artifactsFor = null; // the newest one when they were fetched
     private final List<TextView> playButtons = new ArrayList<>();
 
@@ -104,6 +112,11 @@ public class OrbActivity extends Activity implements Audio.Listener {
         state = findViewById(R.id.state);
         thread = findViewById(R.id.thread);
         scroll = findViewById(R.id.scroll);
+        // no message takes the focus: removed and drawn again, it would make the list jump to the top
+        ((android.view.ViewGroup) findViewById(R.id.thread)).setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        down = findViewById(R.id.down);
+        down.setOnClickListener(v -> scroll.smoothScrollTo(0, findViewById(R.id.thread).getHeight()));
+        scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> showDown());
         compose = findViewById(R.id.compose);
         recbar = findViewById(R.id.recbar);
         rec = findViewById(R.id.rec);
@@ -323,7 +336,18 @@ public class OrbActivity extends Activity implements Audio.Listener {
             try {
                 List<Orb> orbs = Orb.parse(Api.orbs(this, null).getJSONArray("orbs"));
                 Orb found = Orb.find(orbs, id);
-                JSONArray items = Api.history(this, id);
+                // the history again only when the orb changed (or more of it is asked): not every 2 s
+                String key = found == null ? "" : found.state + "|" + found.active + "|" + found.summary + "|"
+                        + found.lastPrompt + "|" + found.staged + "|" + (found.artifact == null ? "" : found.artifact.id)
+                        + "|" + window;
+                if (!key.equals(historyKey) || fetched == null) {
+                    JSONObject page = Api.historyPage(this, id, window);
+                    fetched = page.optJSONArray("items") == null ? new JSONArray() : page.optJSONArray("items");
+                    total = page.optInt("total", fetched.length());
+                    before = page.optLong("before");
+                    historyKey = key;
+                }
+                JSONArray items = fetched;
                 String newest = found == null || found.artifact == null ? "" : found.artifact.id;
                 if (!newest.equals(artifactsFor)) { // fetched again only when it sent something
                     artifacts = newest.isEmpty() ? new ArrayList<>() : Artifact.list(this, id);
@@ -365,15 +389,33 @@ public class OrbActivity extends Activity implements Audio.Listener {
         }
     }
 
+    /** Drawn again, where you were: at the bottom it follows the new messages, above it stays put. */
     private void redraw() {
         if (isDestroyed()) {
             return; // a send that finished after the chat closed: its result is kept, nothing to draw
         }
         boolean atBottom = !scroll.canScrollVertically(1);
+        int y = scroll.getScrollY();
+        int fromBottom = thread.getHeight() - y;
+        boolean keep = keepFromBottom;
+        keepFromBottom = false;
         draw();
-        if (atBottom || thread.getChildCount() <= 6) {
-            scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
-        }
+        scroll.post(() -> {
+            if (keep) {
+                scroll.scrollTo(0, Math.max(0, thread.getHeight() - fromBottom));
+            } else if (atBottom || thread.getChildCount() <= 6) {
+                scroll.scrollTo(0, thread.getHeight());
+            } else {
+                scroll.scrollTo(0, y);
+            }
+            showDown();
+        });
+    }
+
+    /** The round ↓ shows while you read well above the latest messages. */
+    private void showDown() {
+        int below = thread.getHeight() - scroll.getScrollY() - scroll.getHeight();
+        down.setVisibility(below > dp(320) ? View.VISIBLE : View.GONE);
     }
 
     // what was sent from this phone (voice messages, text, photos) ------------------------------
@@ -423,9 +465,28 @@ public class OrbActivity extends Activity implements Audio.Listener {
         Set<Long> placed = new HashSet<>();
         long lastAt = 0;
         String lastPrompt = "";
-        List<Artifact> files = new ArrayList<>(artifacts);
+        List<Artifact> files = new ArrayList<>();
+        for (Artifact a : artifacts) {
+            if (before == 0 || a.at > before * 1000) { // not those of earlier exchanges, still hidden
+                files.add(a);
+            }
+        }
         java.util.Collections.reverse(files); // oldest first, each before the answer it came with
         int fileAt = 0;
+        if (total > history.length()) { // the older ones on demand, a page at a time
+            TextView earlier = link("Show earlier messages");
+            earlier.setGravity(Gravity.CENTER);
+            earlier.setPadding(0, dp(8), 0, dp(8));
+            earlier.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+            earlier.setOnClickListener(v -> {
+                earlier.setText("Loading…");
+                window += PAGE;
+                keepFromBottom = true;
+                poll(++chain);
+            });
+            thread.addView(earlier);
+        }
         for (int i = 0; i < history.length(); i++) {
             JSONObject e = history.optJSONObject(i);
             if (e == null) {

@@ -472,8 +472,13 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                     return self._json(404, {"error": "no preview"})
                 return self._send(200, thumb, "image/jpeg")
             match = re.fullmatch(r"/api/orbs/([^/]+)/history", path)
-            if match:
-                return self._json(200, {"items": server.call(manager.phone_history, unquote(match.group(1)))})
+            if match:  # ?limit=N: the latest N only, with how many there are and when the one before was
+                items = server.call(manager.phone_history, unquote(match.group(1)))
+                query = dict(p.split("=", 1) for p in (self.path.split("?", 1)[1] if "?" in self.path else "").split("&") if "=" in p)
+                limit = int(query["limit"]) if query.get("limit", "").isdigit() else 0
+                shown = items[-limit:] if 0 < limit < len(items) else items
+                before = items[-limit - 1].get("at", 0) if 0 < limit < len(items) else 0
+                return self._json(200, {"items": shown, "total": len(items), "before": before})
             match = re.fullmatch(r"/api/orbs/([^/]+)/(?:history/([^/]+)/)?audio", path)
             if match:
                 ahead = "prefetch=1" in (self.path.split("?", 1)[1] if "?" in self.path else "")

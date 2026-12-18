@@ -119,6 +119,15 @@ final class Api {
     }
 
     /** The orb's recent exchanges, oldest first. */
+    /** The orb's latest exchanges (at most limit), with "total" and "before" (when the one before them was). */
+    static JSONObject historyPage(Context c, String id, int limit) throws Exception {
+        Reply reply = call(c, "GET", "/api/orbs/" + enc(id) + "/history?limit=" + limit, null, null, 20_000);
+        if (reply.status != 200) {
+            throw new IOException("HTTP " + reply.status);
+        }
+        return reply.json();
+    }
+
     static org.json.JSONArray history(Context c, String id) throws Exception {
         Reply reply = call(c, "GET", "/api/orbs/" + enc(id) + "/history", null, null, 20_000);
         if (reply.status != 200) {
