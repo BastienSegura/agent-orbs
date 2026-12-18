@@ -258,9 +258,16 @@ final class Floats implements Audio.Listener {
             boolean listening = id.equals(talking);
             bubble.view.setLive(id.equals(audio.playing()), listening,
                     id.equals(audio.sending()) || id.equals(audio.fetching()), listening ? audio.level() : 0);
-            if (listening) {
+            // "Listening" beside the orb only while it can be seen (the app's screens show the
+            // recording themselves), and gone as soon as the recording ends, wherever it ended
+            boolean showable = !hidden && bubble.view.getVisibility() == View.VISIBLE && bubble.view.getAlpha() > 0.5f;
+            if (listening && showable) {
                 long s = audio.elapsedMs() / 1000;
                 bubble.say(String.format(Locale.ROOT, "Listening %d:%02d · tap to send", s / 60, s % 60), true, 0);
+                bubble.listeningLabel = true;
+            } else if (bubble.listeningLabel) {
+                bubble.listeningLabel = false;
+                bubble.say(null, false, 0);
             }
         }
         // a recording goes on outside the app: a notification says so, to send or drop it
@@ -339,6 +346,7 @@ final class Floats implements Audio.Listener {
     public void onRecord(String id, boolean on) {
         Bubble bubble = bubbles.get(id);
         if (bubble != null && !on) {
+            bubble.listeningLabel = false;
             bubble.say("Reading it on the laptop…", false, 0);
         }
     }
@@ -442,6 +450,7 @@ final class Floats implements Audio.Listener {
         final WindowManager.LayoutParams labelParams;
         boolean dragging;
         boolean labelShown;
+        boolean listeningLabel; // the label says "Listening …": it goes when the recording ends
         float downX, downY;
         int startX, startY;
         private ValueAnimator moving;

@@ -666,9 +666,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         }
         LinearLayout card = new LinearLayout(this);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable bg = (GradientDrawable) getDrawable(R.drawable.bg_bubble_orb).mutate();
-        bg.setStroke(dp(1), (a.colors[1] & 0x00FFFFFF) | 0x66000000);
-        card.setBackground(bg);
+        card.setBackgroundResource(R.drawable.bg_bubble_orb);
         card.setPadding(dp(8), dp(8), dp(14), dp(8));
         card.addView(ArtifactsActivity.preview(this, a, dp(64), io, ui), new LinearLayout.LayoutParams(dp(64), dp(64)));
         LinearLayout words = new LinearLayout(this);
@@ -718,11 +716,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         LinearLayout bubble = new LinearLayout(this);
         bubble.setOrientation(LinearLayout.HORIZONTAL);
         bubble.setGravity(Gravity.TOP);
-        GradientDrawable bg = (GradientDrawable) getDrawable(R.drawable.bg_bubble_orb).mutate();
-        if (orb != null) {
-            bg.setStroke(dp(1), (orb.colors[1] & 0x00FFFFFF) | 0x66000000); // a thread of the orb's colour
-        }
-        bubble.setBackground(bg);
+        bubble.setBackgroundResource(R.drawable.bg_bubble_orb);
         TextView play = new TextView(this);
         boolean latest = entry == null || entry.equals(latestEntry());
         boolean viaOrb = latest && orb != null && !orb.voice.isEmpty(); // played as the orb's answer
