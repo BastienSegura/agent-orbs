@@ -326,8 +326,9 @@ public class WatchService extends Service {
     }
 
     private void play(File wav) throws Exception {
+        // the media volume, as the play button: an "assistant" sound has a volume of its own on some phones
         AudioAttributes attributes = new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build();
         AudioManager am = getSystemService(AudioManager.class);
