@@ -344,57 +344,7 @@ public class MainActivity extends Activity implements Audio.Listener {
 
     // the computer's address --------------------------------------------------------
     private void settings() {
-        EditText address = new EditText(this);
-        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        String base = Api.base(this);
-        address.setText(base.isEmpty() ? "https://" : base);
-        address.setSelection(address.getText().length());
-        // the appearance: dark, light, or as the phone is set
-        int now = java.util.Arrays.asList(Look.IDS).indexOf(Look.chosen(this));
-        TextView look = new TextView(this);
-        look.setText("Appearance · " + Look.NAMES[Math.max(0, now)]);
-        look.setTextSize(15);
-        look.setTextColor(themed(R.attr.oText));
-        look.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        look.setBackgroundResource(R.drawable.bg_pill);
-        float density = getResources().getDisplayMetrics().density;
-        look.setPadding((int) (16 * density), 0, (int) (16 * density), 0);
-        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
-        box.setOrientation(android.widget.LinearLayout.VERTICAL);
-        box.setPadding((int) (20 * density), 0, (int) (20 * density), 0);
-        box.addView(address);
-        android.widget.LinearLayout.LayoutParams lookLp = new android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, (int) (48 * density));
-        lookLp.topMargin = (int) (16 * density);
-        box.addView(look, lookLp);
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
-                .setTitle("Settings")
-                .setMessage("Orbs " + ((OrbsApp) getApplication()).version()
-                        + "\n\nThe computer's address (its Tailscale address, like https://laptop.tail1234.ts.net):")
-                .setView(box)
-                .setNegativeButton("Update the app", (d, w) -> Updater.update(this))
-                .setPositiveButton("Save", (d, w) -> {
-                    Api.setBase(this, address.getText().toString());
-                    shownSig = "";
-                    WatchService.start(this);
-                    poll(++chain);
-                });
-        PowerManager power = getSystemService(PowerManager.class);
-        if (power != null && !power.isIgnoringBatteryOptimizations(getPackageName())) {
-            dialog.setNeutralButton("Notifications in the background", (d, w) -> startActivity(
-                    new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                            Uri.parse("package:" + getPackageName()))));
-        }
-        AlertDialog shown = dialog.show();
-        look.setOnClickListener(v -> new AlertDialog.Builder(this)
-                .setTitle("Appearance")
-                .setSingleChoiceItems(Look.NAMES, Math.max(0, now), (d, which) -> {
-                    Look.choose(this, Look.IDS[which]);
-                    d.dismiss();
-                    shown.dismiss();
-                    recreate(); // drawn again in it; the other screens follow when they come back
-                })
-                .show());
+        startActivity(new Intent(this, SettingsActivity.class));
     }
 
     // one cell per orb ----------------------------------------------------------------
