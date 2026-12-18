@@ -20,6 +20,9 @@ public class UpdateReceiver extends BroadcastReceiver {
                     ? intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class)
                     : legacyIntent(intent);
             if (confirm != null) {
+                // which screen asks (Android's installer, or another check), to learn why it still asks
+                OrbsApp.report(context, "update: confirmation by " + (confirm.getComponent() != null
+                        ? confirm.getComponent().flattenToShortString() : confirm.getAction()));
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 context.startActivity(confirm);
             }
