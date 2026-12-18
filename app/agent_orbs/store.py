@@ -63,6 +63,12 @@ class Session:
     waiting_detail: str = ""  # for a permission: what it wants to do
     last_prompt: str = ""
     prompt_at: int = 0  # when the user sent it (epoch ms); 0: the bridge doesn't say
+    # the bridge keeps each answer's own prompt, turn by turn: then these are the truth
+    prompts_per_turn: bool = False
+    turn_prompt: str = ""  # what the running turn began with ("": not started by the user)
+    turn_prompt_at: int = 0
+    reply_prompt: str = ""  # the prompt of the answer in reply_id ("": a turn the user didn't start)
+    reply_prompt_at: int = 0
     reply_id: str | None = None
     reply_text: str = ""
     spoken_id: str | None = None  # turn the spoken version belongs to
@@ -92,6 +98,11 @@ class Session:
             waiting_detail=str(waiting.get("detail") or "") if waiting else "",
             last_prompt=str(data.get("lastPrompt") or ""),
             prompt_at=int(data.get("promptAt") or 0),
+            prompts_per_turn=data.get("promptsPerTurn") is True,
+            turn_prompt=str((data.get("turnPrompt") or {}).get("text") or ""),
+            turn_prompt_at=int((data.get("turnPrompt") or {}).get("at") or 0),
+            reply_prompt=str((data.get("replyPrompt") or {}).get("text") or ""),
+            reply_prompt_at=int((data.get("replyPrompt") or {}).get("at") or 0),
             reply_id=data.get("replyId"),
             reply_text=str(data.get("replyText") or ""),
             spoken_id=spoken.get("turnId"),

@@ -145,7 +145,7 @@ export default Plugin.define({
         dictation: "inbox",
         working: orb.working,
         waiting: orb.waiting,
-        lastPrompt: orb.lastPrompt.slice(0, 600),
+        lastPrompt: orb.lastPrompt.slice(0, 6000),
         replyId: orb.replyId,
         replyText: orb.replyText.slice(0, 12_000),
         spoken: orb.spoken,

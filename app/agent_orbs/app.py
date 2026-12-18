@@ -279,6 +279,9 @@ class Manager(QObject):
         self._refresh(session.id)
 
     HISTORY_KEEP = 40
+    # whole: the phone finds its voice message in it by the words, and a long dictation cut
+    # short showed as text instead
+    PROMPT_KEEP = 6000
     # a notice cut short (prompts are kept truncated) runs to the end
     _NOTICES = re.compile(r"<(system-reminder|task-notification)>(?:.*?</\1>|.*)", re.DOTALL)
 
@@ -300,14 +303,20 @@ class Manager(QObject):
         # While the next turn runs, its orb_say lands before its reply: the file then names this
         # answer with the next turn's spoken version. This answer keeps the one it had.
         spoken = own or self._known_spoken(session.id, session.reply_id)
+        if session.prompts_per_turn:  # the bridge says which prompt this answer had
+            prompt = self.clean_prompt(session.reply_prompt)[:self.PROMPT_KEEP]
+        else:  # seen while the next turn runs (the app started meanwhile): its prompt isn't known
+            prompt = "" if session.working else self.clean_prompt(session.last_prompt)[:self.PROMPT_KEEP]
         entry = {
             "id": session.reply_id,
-            # seen while the next turn runs (the app started meanwhile): its prompt isn't known
-            "prompt": "" if session.working else self.clean_prompt(session.last_prompt)[:2000],
+            "prompt": prompt,
             "spoken": spoken or fallback_text(session.reply_text),  # no spoken version ever: the reply, cut
             "reply": session.reply_text[:8000],
         }
-        if not session.working and session.prompt_at:
+        if session.prompts_per_turn:
+            if session.reply_prompt_at:
+                entry["promptAt"] = session.reply_prompt_at
+        elif not session.working and session.prompt_at:
             entry["promptAt"] = session.prompt_at
         mark = (session.reply_id, entry["spoken"])
         if self._history_seen.get(session.id) == mark:
@@ -315,7 +324,8 @@ class Manager(QObject):
         self._history_seen[session.id] = mark
         path = paths.HISTORY / f"{session.id}.json"
         items = (read_json(path) or {}).get("items", []) if path.exists() else []
-        if entry["prompt"] and self._answered_before(session, entry["prompt"], items, session.reply_id):
+        if not session.prompts_per_turn and entry["prompt"] and self._answered_before(
+                session, entry["prompt"], items, session.reply_id):
             entry["prompt"] = ""  # a turn a task's notice or a timer started: no new message of mine
         if items and items[-1].get("id") == session.reply_id:
             if not entry["prompt"]:
@@ -360,7 +370,9 @@ class Manager(QObject):
     def phone_prompt(self, session: Session) -> str:
         """What the phone shows as my message while the session works: nothing
         when that turn wasn't started by a new message of mine."""
-        prompt = self.clean_prompt(session.last_prompt)[:2000]
+        if session.prompts_per_turn:
+            return self.clean_prompt(session.turn_prompt)[:self.PROMPT_KEEP] if session.working else ""
+        prompt = self.clean_prompt(session.last_prompt)[:self.PROMPT_KEEP]
         if session.working and prompt and self._answered_before(session, prompt, self._history_of(session.id)):
             return ""
         return prompt
@@ -1191,6 +1203,7 @@ class Manager(QObject):
                 "state": state,
                 "summary": item.text if item else str(self.state.get(sid).get("lastSpoken", "")),
                 "lastPrompt": self.phone_prompt(session),
+                "promptAt": session.turn_prompt_at if session.prompts_per_turn else session.prompt_at,  # epoch ms
                 "staged": self.note_count(sid),
                 "notes": self._takes_note(session),
                 "active": int(float(self.state.get(sid).get("active", 0))),  # epoch s: the list's time
@@ -1769,7 +1782,8 @@ class Manager(QObject):
                 return f"Approval needed to {session.waiting_detail}."
             return "The agent is waiting for you."
         if session.working:
-            return self.clean_prompt(session.last_prompt)
+            prompt = self.clean_prompt(session.last_prompt)
+            return prompt if len(prompt) <= 600 else prompt[:600].rstrip() + "…"
         if orb.mode == "idle" and (held or now - orb.hover_since >= 1.5):
             return self.state.get(orb.sid).get("lastSpoken", "")
         return ""

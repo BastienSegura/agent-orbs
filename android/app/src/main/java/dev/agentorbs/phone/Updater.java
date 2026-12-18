@@ -23,7 +23,16 @@ import java.io.OutputStream;
  * hands it to Android's installer, which asks once to confirm.
  */
 final class Updater {
-    private static volatile boolean busy; // one update at a time, whatever the taps
+    // one update at a time, whatever the taps: from the tap until the new version takes over (installing
+    // restarts the app) or the install fails. A second tap used to start a second install, and Android
+    // then asked to confirm it.
+    private static volatile long busyUntil;
+    private static final long INSTALL_MS = 120_000;
+
+    /** The install failed or was refused: Update works again. */
+    static void installEnded() {
+        busyUntil = 0;
+    }
 
     private Updater() {
     }
@@ -67,15 +76,15 @@ final class Updater {
                     Uri.parse("package:" + a.getPackageName())));
             return;
         }
-        if (busy) {
-            Toast.makeText(a, "The update is on its way", Toast.LENGTH_SHORT).show();
+        if (System.currentTimeMillis() < busyUntil) {
+            Toast.makeText(a, "Installing the update: Orbs restarts by itself in a moment", Toast.LENGTH_SHORT).show();
             return;
         }
         if (Audio.recordingNow() != null) { // installing closes the app: the message would be lost
             Toast.makeText(a, "Send or cancel your voice message first: updating closes the app", Toast.LENGTH_LONG).show();
             return;
         }
-        busy = true;
+        busyUntil = System.currentTimeMillis() + INSTALL_MS;
         Toast.makeText(a, "Downloading the new version…", Toast.LENGTH_SHORT).show();
         Handler ui = new Handler(Looper.getMainLooper());
         new Thread(() -> {
@@ -87,6 +96,7 @@ final class Updater {
                 }
                 long offered = versionOf(a, reply.body); // never an older or the same version
                 if (offered <= installed(a)) {
+                    installEnded();
                     long mine = installed(a);
                     ui.post(() -> Toast.makeText(a, offered <= 0 ? "The download was damaged: try again"
                             : "Already up to date (version " + mine + ")", Toast.LENGTH_LONG).show());
@@ -111,10 +121,10 @@ final class Updater {
                             PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
                     session.commit(result.getIntentSender());
                 }
+                ui.post(() -> Toast.makeText(a, "Installing: Orbs restarts by itself in a moment", Toast.LENGTH_LONG).show());
             } catch (Exception e) {
                 problem = e.getMessage();
-            } finally {
-                busy = false;
+                installEnded();
             }
             if (problem != null) {
                 ui.post(() -> { // the installer can't: the browser downloads it instead

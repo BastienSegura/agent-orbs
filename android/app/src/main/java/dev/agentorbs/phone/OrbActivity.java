@@ -54,12 +54,13 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private int applied; // the appearance this screen was drawn with
     static final String EXTRA_ID = "orb";
     private static final int PICK_PHOTO = 3;
-    private static final int KEEP_SENT = 30;
     private static final long WORDS_SHOWN_MS = 5000;
     private final Set<Long> unfolded = new HashSet<>(); // voice messages whose words were opened
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    // what you send goes on even if you close the chat at once (the chat's own pool stops with it)
+    private static final ExecutorService SENDS = Executors.newSingleThreadExecutor();
     protected Audio audio;
     protected String id;
     private Orb orb;
@@ -95,7 +96,6 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private long downAt;
     private boolean locked;
     private boolean gestureDone;
-    private long pendingAt; // the voice message on its way
 
     // a voice message being played again on the phone
     private MediaPlayer clipPlayer;
@@ -327,20 +327,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
     /** Ends the recording; a sent voice message shows at once, its words when the computer has read them. */
     private void stopRecording(boolean sendIt, String why) {
         locked = false;
-        audio.lastClip = null;
-        audio.stopRecord(sendIt, why);
-        if (sendIt && audio.lastClip != null) {
-            pendingAt = System.currentTimeMillis();
-            try {
-                remember(new JSONObject()
-                        .put("at", pendingAt).put("kind", "voice")
-                        .put("file", audio.lastClip.getPath())
-                        .put("ms", audio.lastClipMs)
-                        .put("peaks", new JSONArray(audio.lastPeaks))
-                        .put("text", "").put("result", ""));
-            } catch (Exception ignored) {
-                // not kept: the chat shows the words when the answer comes
-            }
+        audio.stopRecord(sendIt, why); // kept as sent by Audio, wherever it was recorded
+        if (sendIt) {
             followSent();
         }
         composeButtons();
@@ -399,7 +387,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         state.setText(line.isEmpty() ? "Ready" : line);
         hint.setText(found.notes ? "It is working: what you send waits as a note for your next prompt." : "");
         hint.setVisibility(found.notes ? View.VISIBLE : View.GONE);
-        String key = items.toString() + "|" + found.state + "|" + found.lastPrompt + "|" + found.summary + "|" + sent()
+        String key = items.toString() + "|" + found.state + "|" + found.lastPrompt + "|" + found.summary + "|" + Sent.json(this, id)
                 + "|" + artifactsFor;
         if (!key.equals(shown)) {
             shown = key;
@@ -451,53 +439,17 @@ public class OrbActivity extends Activity implements Audio.Listener {
         down.setVisibility(below > dp(320) ? View.VISIBLE : View.GONE);
     }
 
-    // what was sent from this phone (voice messages, text, photos) ------------------------------
-    private JSONArray sent() {
-        try {
-            return new JSONArray(Api.prefs(this).getString("sent-" + id, "[]"));
-        } catch (Exception e) {
-            return new JSONArray();
-        }
-    }
-
-    private void remember(JSONObject message) {
-        JSONArray all = sent();
-        all.put(message);
-        JSONArray kept = new JSONArray();
-        for (int i = Math.max(0, all.length() - KEEP_SENT); i < all.length(); i++) {
-            kept.put(all.opt(i));
-        }
-        Api.prefs(this).edit().putString("sent-" + id, kept.toString()).apply();
-    }
-
-    private void update(long at, String words, String result) {
-        JSONArray all = sent();
-        for (int i = 0; i < all.length(); i++) {
-            JSONObject m = all.optJSONObject(i);
-            if (m != null && m.optLong("at") == at) {
-                try {
-                    if (words != null) {
-                        m.put("text", words);
-                        m.put("wordsAt", System.currentTimeMillis());
-                    }
-                    m.put("result", result);
-                } catch (Exception ignored) {
-                    // left as it was
-                }
-            }
-        }
-        Api.prefs(this).edit().putString("sent-" + id, all.toString()).apply();
-    }
-
     // the chat ----------------------------------------------------------------------------------
-    /** Oldest first: each exchange (your message, its answer), then what is still on its way. */
+    /**
+     * Oldest first: each exchange (your messages, its answer), then what is still on its way.
+     * What this phone sent goes where it was sent in time, before the answer that came next;
+     * the prompt the computer got shows as yours when one of them is that prompt, else as text
+     * (typed on the laptop). Nothing you sent disappears: notes, photos, failed sends included.
+     */
     private void draw() {
         thread.removeAllViews();
         playButtons.clear();
-        JSONArray mine = sent();
-        Set<Long> placed = new HashSet<>();
-        long lastAt = 0;
-        String lastPrompt = "";
+        List<JSONObject> mine = Sent.list(this, id);
         List<Artifact> files = new ArrayList<>();
         for (Artifact a : artifacts) {
             if (before == 0 || a.at > before * 1000) { // not those of earlier exchanges, still hidden
@@ -520,52 +472,35 @@ public class OrbActivity extends Activity implements Audio.Listener {
             });
             thread.addView(earlier);
         }
+        // what was sent before the exchanges shown stays hidden with them (with no earlier
+        // exchange, the laptop's history began then: up to two hours before its first answer)
+        JSONObject first = history.optJSONObject(0);
+        long from = before > 0 ? before * 1000 : first == null ? 0 : first.optLong("at") * 1000 - 2 * 3_600_000L;
+        int next = 0;
+        while (next < mine.size() && mine.get(next).optLong("at") <= from) {
+            next++;
+        }
         for (int i = 0; i < history.length(); i++) {
             JSONObject e = history.optJSONObject(i);
             if (e == null) {
                 continue;
             }
-            lastAt = Math.max(lastAt, e.optLong("at") * 1000);
-            lastPrompt = e.optString("prompt");
-            List<JSONObject> matches = matching(mine, lastPrompt, placed);
-            if (!matches.isEmpty()) {
-                for (JSONObject m : matches) {
-                    thread.addView(mineView(m));
-                }
-            } else if (!lastPrompt.isEmpty()) {
-                thread.addView(bubbleMine(lastPrompt));
+            long end = e.optLong("at") * 1000;
+            List<JSONObject> turn = new ArrayList<>();
+            while (next < mine.size() && mine.get(next).optLong("at") <= end) {
+                turn.add(mine.get(next++));
             }
-            while (fileAt < files.size() && files.get(fileAt).at <= e.optLong("at") * 1000) {
+            placeTurn(turn, e.optString("prompt"), e.optLong("promptAt"));
+            while (fileAt < files.size() && files.get(fileAt).at <= end) {
                 thread.addView(artifactCard(files.get(fileAt++)));
             }
             thread.addView(answer(e.optString("id"), e.optString("spoken"), e.optString("reply"), e.optLong("at")));
         }
-        List<JSONObject> later = new ArrayList<>(); // sent since the last answer
-        for (int i = 0; i < mine.length(); i++) {
-            JSONObject m = mine.optJSONObject(i);
-            if (m != null && !placed.contains(m.optLong("at")) && m.optLong("at") > lastAt) {
-                later.add(m);
-                placed.add(m.optLong("at"));
-            }
-        }
+        List<JSONObject> later = new ArrayList<>(mine.subList(next, mine.size())); // since the last answer
         boolean working = orb != null && "working".equals(orb.state);
-        boolean promptShown = !working || orb.lastPrompt.isEmpty()
-                || (!lastPrompt.isEmpty() && (lastPrompt.startsWith(orb.lastPrompt) || orb.lastPrompt.startsWith(lastPrompt)))
-                || !matching(mine, orb.lastPrompt, new HashSet<>()).isEmpty();
-        long promptAt = orb == null ? 0 : orb.active * 1000; // the running turn began about then
-        for (JSONObject m : later) { // in time order around the prompt the orb works on
-            if (promptShown || m.optLong("at") <= promptAt) {
-                thread.addView(mineView(m));
-            }
-        }
-        if (!promptShown) {
-            thread.addView(bubbleMine(orb.lastPrompt));
-            for (JSONObject m : later) {
-                if (m.optLong("at") > promptAt) {
-                    thread.addView(mineView(m));
-                }
-            }
-        }
+        boolean busy = working || (orb != null && "waiting".equals(orb.state)); // a turn under way
+        // the prompt the orb works on (none for a turn a task or a timer started)
+        placeTurn(later, busy ? orb.lastPrompt : "", orb == null ? 0 : orb.promptAt > 0 ? orb.promptAt : orb.active * 1000);
         while (fileAt < files.size()) { // sent during the turn under way
             thread.addView(artifactCard(files.get(fileAt++)));
         }
@@ -583,21 +518,43 @@ public class OrbActivity extends Activity implements Audio.Listener {
         }
     }
 
-    /** The messages from this phone that went into this prompt (notes join the next prompt). */
-    private static List<JSONObject> matching(JSONArray mine, String prompt, Set<Long> placed) {
-        List<JSONObject> found = new ArrayList<>();
-        if (prompt.isEmpty()) {
-            return found;
-        }
-        for (int i = 0; i < mine.length(); i++) {
-            JSONObject m = mine.optJSONObject(i);
-            String words = m == null ? "" : m.optString("text");
-            if (m != null && !words.isEmpty() && !placed.contains(m.optLong("at")) && prompt.contains(words)) {
-                found.add(m);
-                placed.add(m.optLong("at"));
+    /**
+     * Your messages of one exchange, in time order, and the prompt the computer got among them:
+     * one of yours when it is that prompt, else the prompt as text, where it came in time.
+     */
+    private void placeTurn(List<JSONObject> turn, String prompt, long promptAt) {
+        JSONObject same = null;
+        for (JSONObject m : turn) {
+            if (same == null && !prompt.isEmpty() && Sent.delivered(m) && isPrompt(m, prompt)) {
+                same = m;
             }
         }
-        return found;
+        boolean drawn = prompt.isEmpty() || same != null;
+        for (JSONObject m : turn) {
+            if (!drawn && promptAt > 0 && m.optLong("at") > promptAt) {
+                thread.addView(bubbleMine(prompt));
+                drawn = true;
+            }
+            thread.addView(mineView(m));
+        }
+        if (!drawn) {
+            thread.addView(bubbleMine(prompt));
+        }
+    }
+
+    private static String squash(String text) {
+        return text.replaceAll("\\s+", " ").trim();
+    }
+
+    /** This message is the prompt: the same words (with notes or files before them, or cut short). */
+    private static boolean isPrompt(JSONObject m, String prompt) {
+        String words = squash(m.optString("text"));
+        if (words.isEmpty() || "photo".equals(m.optString("kind"))) {
+            return false;
+        }
+        String p = squash(prompt);
+        return p.equals(words) || (words.length() >= 20 && p.contains(words))
+                || (p.length() >= 500 && words.startsWith(p)); // prompts were kept cut short before 0.32
     }
 
     private View mineView(JSONObject m) {
@@ -999,10 +956,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
 
     @Override
     public void onSent(String orbId, String message, String words) {
-        if (pendingAt != 0) { // the voice message shown already: now its words and what became of it
-            long at = pendingAt;
-            pendingAt = 0;
-            update(at, words == null ? "" : words, result(message));
+        if (id.equals(orbId)) { // a voice message of this chat: now its words and what became of it
             shown = "";
             redraw();
             ui.postDelayed(() -> { // then the words fold away
@@ -1015,16 +969,6 @@ public class OrbActivity extends Activity implements Audio.Listener {
         }
     }
 
-    private static String result(String message) {
-        if ("Sent".equals(message)) {
-            return "sent";
-        }
-        if (message.startsWith("Kept as a note")) {
-            return "note";
-        }
-        return message;
-    }
-
     // typing and photos ------------------------------------------------------------------------------
     private void sendText() {
         String message = text.getText().toString().trim();
@@ -1033,25 +977,27 @@ public class OrbActivity extends Activity implements Audio.Listener {
         }
         long at = System.currentTimeMillis();
         try {
-            remember(new JSONObject().put("at", at).put("kind", "text").put("text", message).put("result", ""));
+            Sent.remember(this, id, new JSONObject().put("at", at).put("kind", "text").put("text", message).put("result", ""));
         } catch (Exception ignored) {
             // shown when the answer comes
         }
         text.setText("");
         followSent();
-        Tasks.run(io, () -> {
+        android.content.Context app = getApplicationContext();
+        String orbId = id;
+        Tasks.run(SENDS, () -> {
             String result;
             try {
                 byte[] body = new JSONObject().put("text", message).toString().getBytes(StandardCharsets.UTF_8);
-                JSONObject reply = Api.post(this, "/api/orbs/" + Api.enc(id) + "/text", body, "application/json", 30_000);
+                JSONObject reply = Api.post(app, "/api/orbs/" + Api.enc(orbId) + "/text", body, "application/json", 30_000);
                 String r = reply.optString("result");
                 result = "sent".equals(r) || "note".equals(r) ? r : Api.describe(reply);
             } catch (Exception e) {
                 result = "Not sent: the laptop can't be reached";
             }
             String done = result;
+            Sent.update(app, orbId, at, null, done); // kept even if the chat closed meanwhile
             ui.post(() -> {
-                update(at, null, done);
                 if (!"sent".equals(done) && !"note".equals(done)) {
                     toast(done);
                     text.setText(message); // not lost: back in the box
@@ -1071,24 +1017,28 @@ public class OrbActivity extends Activity implements Audio.Listener {
         Uri uri = data.getData();
         String type = getContentResolver().getType(uri);
         long at = System.currentTimeMillis();
-        Tasks.run(io, () -> {
+        android.content.Context app = getApplicationContext();
+        String orbId = id;
+        Tasks.run(SENDS, () -> {
             String done;
-            try (InputStream in = getContentResolver().openInputStream(uri)) {
+            try (InputStream in = app.getContentResolver().openInputStream(uri)) {
                 byte[] image = Api.readAll(in);
-                JSONObject reply = Api.post(this, "/api/orbs/" + Api.enc(id) + "/photo", image,
+                JSONObject reply = Api.post(app, "/api/orbs/" + Api.enc(orbId) + "/photo", image,
                         type == null ? "image/jpeg" : type, 60_000);
                 done = "attached".equals(reply.optString("result")) ? "attached" : "This session can't take photos";
             } catch (Exception e) {
                 done = "Not sent: the laptop can't be reached";
             }
             String outcome = done;
+            if ("attached".equals(outcome)) { // kept even if the chat closed meanwhile
+                try {
+                    Sent.remember(app, orbId, new JSONObject().put("at", at).put("kind", "photo").put("result", "attached"));
+                } catch (Exception ignored) {
+                    // just not shown
+                }
+            }
             ui.post(() -> {
                 if ("attached".equals(outcome)) {
-                    try {
-                        remember(new JSONObject().put("at", at).put("kind", "photo").put("result", "attached"));
-                    } catch (Exception ignored) {
-                        // just not shown
-                    }
                     followSent();
                 } else {
                     toast(outcome);

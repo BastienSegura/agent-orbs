@@ -13,6 +13,9 @@ import type { EngineInterface, Register } from 'claude-code'
 
 type Engine = EngineInterface
 type Spoken = { turnId: string; text: string }
+// A prompt of the user's, and when it came (epoch ms); `any`: a slash command, whose turn
+// begins with the command's text rather than the line typed
+type Asked = { text: string; at: number; any?: boolean }
 // One thing waiting for the next prompt: said (while a turn ran), or attached.
 type Note = { kind: 'said' | 'file' | 'link' | 'text'; text: string; path: string; url: string; image: boolean }
 // What the session waits on: a question (with its choices), a plan to
@@ -26,6 +29,7 @@ const SEND = 'orb_send'
 const SEND_LISTED = 'mcp__agent-orbs__orb_send'
 const SEND_MAX_MB = 200 // the phone plays audio and video as they come, so big files are fine
 const HEARTBEAT_MS = 15_000
+const ASKED_KEEP_MS = 10 * 60_000 // a prompt no turn began with by then went into a running turn
 const APP_ALIVE_MS = 8_000
 // Prompts the user wrote: the terminal, Remote Control, and the desktop app (an SDK host).
 const USER_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
@@ -62,6 +66,9 @@ const S = {
   turnId: undefined as string | undefined,
   lastPrompt: '',
   promptAt: 0, // when the user's last prompt came: a turn a task or a timer starts keeps it
+  asked: [] as Asked[], // the user's prompts no turn has begun with yet, oldest first
+  turnPrompt: undefined as Asked | undefined, // the prompt the running turn began with; none: something else started it
+  replyPrompt: undefined as Asked | undefined, // the prompt of the answer in replyId
   replyId: undefined as string | undefined,
   replyText: '',
   spoken: undefined as Spoken | undefined,
@@ -192,8 +199,12 @@ async function save($: Engine): Promise<void> {
     notes: true, // what the user says while a turn runs waits for their next prompt
     working: S.working,
     waiting: S.waiting ?? null,
-    lastPrompt: S.lastPrompt.slice(0, 600),
+    lastPrompt: S.lastPrompt.slice(0, 6000),
     promptAt: S.promptAt || null,
+    // each answer with its own prompt, kept turn by turn (null: a turn the user didn't start)
+    promptsPerTurn: true,
+    turnPrompt: S.turnPrompt ? { text: S.turnPrompt.text.slice(0, 6000), at: S.turnPrompt.at } : null,
+    replyPrompt: S.replyPrompt ? { text: S.replyPrompt.text.slice(0, 6000), at: S.replyPrompt.at } : null,
     replyId: S.replyId ?? null,
     replyText: S.replyText.slice(0, 12_000),
     spoken: S.spoken ?? null,
@@ -353,6 +364,27 @@ async function resume($: Engine): Promise<void> {
   await ensureApp($)
 }
 
+function asAsked(value: unknown): Asked | undefined {
+  const v = value as Partial<Asked> | null | undefined
+  return typeof v?.text === 'string' && typeof v.at === 'number' ? { text: v.text, at: v.at } : undefined
+}
+
+const squash = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+// The user's prompt a turn begins with: the oldest one waiting whose words the turn's text
+// holds (notes may come before them), or a slash command typed just before. None: the turn
+// was started by something else (a task's notice, a timer, a continuation). The ones waiting
+// before it went into a turn already running.
+function takeAsked(text: string, now: number): Asked | undefined {
+  S.asked = S.asked.filter(a => now - a.at < ASKED_KEEP_MS)
+  const said = squash(text)
+  const i = S.asked.findIndex(a => (a.any ? now - a.at < 15_000 : a.text !== '' && said.includes(squash(a.text))))
+  if (i < 0) return undefined
+  const found = S.asked[i]
+  S.asked = S.asked.slice(i + 1)
+  return found
+}
+
 // A reload starts the module over: take back what the session file already
 // says (the answer the orb holds, the title, a turn under way), so that a
 // reload never wipes an answer the user hasn't heard yet.
@@ -363,6 +395,8 @@ async function restore($: Engine): Promise<void> {
   if (typeof saved.title === 'string' && saved.title !== S.name) S.modelTitle = saved.title
   if (typeof saved.lastPrompt === 'string') S.lastPrompt = saved.lastPrompt
   if (typeof saved.promptAt === 'number') S.promptAt = saved.promptAt
+  S.turnPrompt = asAsked(saved.turnPrompt)
+  S.replyPrompt = asAsked(saved.replyPrompt)
   if (typeof saved.replyId === 'string') S.replyId = saved.replyId
   if (typeof saved.replyText === 'string') S.replyText = saved.replyText
   const spoken = saved.spoken as Partial<Spoken> | null | undefined
@@ -440,6 +474,7 @@ async function pollInbox($: Engine): Promise<void> {
     if (!text) return
     S.lastPrompt = text
     S.promptAt = await $.clock.now()
+    S.asked.push({ text, at: S.promptAt })
     const prompt = withNotes(await takeNotes($), text)
     $.prompt
       .submit({ text: prompt, asUser: true })
@@ -479,9 +514,13 @@ export const register: Register = on => {
     else if (!S.joined) await resume($) // reloaded since the session joined: pick the orb back up
     if (!S.joined) return next(e)
     let prompt = e
+    if (e.command && USER_ORIGINS.has(e.origin.kind) && !e.isMeta) {
+      S.asked.push({ text: text.trim(), at: await $.clock.now(), any: true })
+    }
     if (byUser) {
       S.lastPrompt = text.trim()
       S.promptAt = await $.clock.now()
+      S.asked.push({ text: S.lastPrompt, at: S.promptAt })
       if (!orb && typeof e.text === 'string') {
         const notes = await takeNotes($)
         if (notes.length) prompt = { ...e, text: withNotes(notes, e.text) }
@@ -508,6 +547,7 @@ export const register: Register = on => {
       S.working = true
       S.waiting = undefined
       S.turnId = started.turnId
+      S.turnPrompt = takeAsked(typeof e.text === 'string' ? e.text : '', await $.clock.now())
       S.spokenFresh = false
       await save($)
     }
@@ -519,10 +559,13 @@ export const register: Register = on => {
     if (e.agentId === undefined && S.joined) {
       S.working = false
       S.waiting = undefined
-      if (e.reason !== 'aborted') {
+      // an interrupted turn, or one that failed with nothing said, leaves the last answer as it was
+      if (e.reason !== 'aborted' && !(e.reason === 'error' && !e.answer)) {
         S.replyId = e.turnId
         S.replyText = e.answer ?? ''
+        S.replyPrompt = S.turnPrompt
       }
+      S.turnPrompt = undefined
       // A reload mid-turn forgets the turn's id: the spoken version given
       // since the turn began belongs to the turn that ends now.
       if (S.spokenFresh && S.spoken) S.spoken = { ...S.spoken, turnId: e.turnId }

@@ -13,8 +13,10 @@ public class UpdateReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+        int session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1);
         OrbsApp.report(context, "update: installer status " + status + (message == null ? "" : " (" + message + ")")
-                + (status == PackageInstaller.STATUS_PENDING_USER_ACTION ? ": Android asks to confirm" : ""));
+                + (status == PackageInstaller.STATUS_PENDING_USER_ACTION ? ": Android asks to confirm" : "")
+                + ", session " + session);
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             Intent confirm = Build.VERSION.SDK_INT >= 33
                     ? intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class)
@@ -27,6 +29,7 @@ public class UpdateReceiver extends BroadcastReceiver {
                 context.startActivity(confirm);
             }
         } else if (status != PackageInstaller.STATUS_SUCCESS) {
+            Updater.installEnded();
             String why = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
             Toast.makeText(context, "The update didn't install" + (why == null ? "" : ": " + why),
                     Toast.LENGTH_LONG).show();

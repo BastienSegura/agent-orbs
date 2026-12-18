@@ -339,6 +339,40 @@ def test_a_turn_i_did_not_start_shows_no_message_of_mine(server, manager):
     assert [(i["id"], i["prompt"]) for i in items] == [("u1", "Watch the build"), ("u2", "")]
 
 
+def test_a_bridge_that_keeps_each_answer_s_prompt_is_believed(server, manager):
+    """The Claude Code mod says which prompt each answer had, turn by turn: no
+    guessing from the last prompt, even when the next turn already runs."""
+    (paths.HISTORY / "q1.json").unlink(missing_ok=True)
+    token = paired(server)
+
+    def orb():
+        return next(o for o in json.loads(ask(server, "GET", "/api/orbs", token=token)[1])["orbs"] if o["id"] == "q1")
+
+    def state(**kw):
+        write_session("q1", promptsPerTurn=True, **kw)
+        manager._poll()
+
+    state(working=True, lastPrompt="Do A", turnPrompt={"text": "Do A", "at": 1000}, replyPrompt=None)
+    assert orb()["lastPrompt"] == "Do A" and orb()["promptAt"] == 1000
+    state(working=False, lastPrompt="Do A", turnPrompt=None, replyPrompt={"text": "Do A", "at": 1000},
+          replyId="t1", replyText="A done.", spoken={"turnId": "t1", "text": "A is done, sir."})
+    assert orb()["lastPrompt"] == ""
+    # a task's notice starts a turn: no prompt of mine
+    state(working=True, lastPrompt="Do A", turnPrompt=None, replyPrompt={"text": "Do A", "at": 1000},
+          replyId="t1", replyText="A done.", spoken={"turnId": "t1", "text": "A is done, sir."})
+    assert orb()["lastPrompt"] == ""
+    state(working=False, lastPrompt="Do A", turnPrompt=None, replyPrompt=None,
+          replyId="t2", replyText="The task ended.", spoken={"turnId": "t2", "text": "The task ended, sir."})
+    # the answer to B is first seen while C already runs: it still gets B
+    state(working=True, lastPrompt="Do C", turnPrompt={"text": "Do C", "at": 3000},
+          replyPrompt={"text": "Do B", "at": 2000}, replyId="t3", replyText="B done.",
+          spoken={"turnId": "t3", "text": "B is done, sir."})
+    assert orb()["lastPrompt"] == "Do C"
+    items = json.loads(ask(server, "GET", "/api/orbs/q1/history", token=token)[1])["items"]
+    assert [(i["id"], i["prompt"], i.get("promptAt")) for i in items] == [
+        ("t1", "Do A", 1000), ("t2", "", None), ("t3", "Do B", 2000)]
+
+
 def test_notices_added_to_a_prompt_are_not_shown(manager):
     text = "<system-reminder>\nThe session finished a turn.\n</system-reminder>\nAnd the bank?\n<task-notification>x</task-notification>"
     assert manager.clean_prompt(text) == "And the bank?"

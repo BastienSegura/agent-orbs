@@ -389,6 +389,19 @@ final class Audio {
             return;
         }
         keepClip(audio);
+        // kept as sent from here, wherever it was recorded: the chat shows it as a voice message
+        long at = System.currentTimeMillis();
+        try {
+            org.json.JSONArray peaks = new org.json.JSONArray();
+            for (int p : lastPeaks) {
+                peaks.put(p);
+            }
+            Sent.remember(context, id, new JSONObject().put("at", at).put("kind", "voice")
+                    .put("file", lastClip == null ? "" : lastClip.getPath()).put("ms", lastClipMs)
+                    .put("peaks", peaks).put("text", "").put("result", ""));
+        } catch (Exception ignored) {
+            // not kept: the chat shows the words when the answer comes
+        }
         sendingId = id;
         Tasks.run(io, () -> {
             String message;
@@ -402,6 +415,7 @@ final class Audio {
             } catch (Exception e) {
                 message = "Not sent: the laptop can't be reached";
             }
+            Sent.update(context, id, at, words, Sent.result(message));
             String shown = message;
             String said = words;
             ui.post(() -> {

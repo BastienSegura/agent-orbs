@@ -64,6 +64,23 @@ public class OrbsApp extends Application {
         reportStart();
     }
 
+    /** When the app was first installed, when this version was, and by which app. */
+    private String installedBy() {
+        try {
+            android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            SimpleDateFormat at = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT);
+            String by = "";
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.content.pm.InstallSourceInfo source = getPackageManager().getInstallSourceInfo(getPackageName());
+                by = " by " + source.getInstallingPackageName() + " (asked by " + source.getInitiatingPackageName() + ")";
+            }
+            return "\ninstalled first " + at.format(new Date(info.firstInstallTime)) + ", this version "
+                    + at.format(new Date(info.lastUpdateTime)) + by;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private void reportStart() {
         SharedPreferences prefs = Api.prefs(this);
         long code = versionCode();
@@ -81,6 +98,9 @@ public class OrbsApp extends Application {
                 + ", Android " + Build.VERSION.RELEASE);
         if (before != 0 && before != code) {
             text.append(", was version ").append(before);
+        }
+        if (before != code) { // who installed this version, and when: to learn how a phone can go back
+            text.append(installedBy());
         }
         long seen = prefs.getLong("exits-seen", 0);
         long newest = seen;

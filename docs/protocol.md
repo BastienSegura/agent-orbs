@@ -43,6 +43,9 @@ The orb app and the agents never talk directly. A **bridge**, a small piece that
   "waiting": null,
   "lastPrompt": "Draft the release notes",
   "promptAt": 1796473590120,
+  "promptsPerTurn": true,
+  "turnPrompt": null,
+  "replyPrompt": {"text": "Draft the release notes", "at": 1796473590120},
   "replyId": "msg_42",
   "replyText": "The release notes are drafted ...",
   "spoken": {"turnId": "msg_42", "text": "Done, sir. The notes are drafted."},
@@ -58,6 +61,7 @@ The orb app and the agents never talk directly. A **bridge**, a small piece that
 - **`working`**: a turn is running. The orb spins.
 - **`waiting`**: the session waits on the user, even mid-turn: `{"what": "question" | "plan" | "permission prompt" | "input needed", "since": ms, "question": "...", "options": ["..."], "detail": "run git"}`. The orb chimes and reads it. `null` otherwise.
 - **`lastPrompt`, `promptAt`** (`promptAt` optional): the user's last prompt, and when it came (epoch ms). Only a prompt from the user changes them: a turn something else starts (a task's notice, a timer) keeps them, and its answer then shows no new message from the user. Without `promptAt`, the app compares the words, so the same prompt sent twice in a row counts once.
+- **`promptsPerTurn`, `turnPrompt`, `replyPrompt`** (optional, better): the bridge keeps each turn's own prompt, `{"text", "at"}`: `turnPrompt` is the user's prompt the running turn began with, `replyPrompt` the one the answer in `replyId` had; `null` for a turn the user didn't start (a task's notice, a timer, a continuation). With `promptsPerTurn: true` the app takes them as they are and guesses nothing from `lastPrompt`: a prompt typed while a turn runs, two turns back to back, or an interrupted turn then can't pair an answer with the wrong prompt.
 - **`replyId`, `replyText`**: the last finished turn and its written reply. A new `replyId` is a new answer.
 - **`spoken`**: the short spoken version the agent gave through `orb_say`, with the turn it belongs to. When `spoken.turnId` equals `replyId`, the orb speaks it; otherwise it reads a cleaned, shortened `replyText`.
 - **`dictation`**: `"inbox"` if the bridge submits dictated text as the user's prompt; anything else, and the app puts the text on the clipboard and brings the session's window forward.

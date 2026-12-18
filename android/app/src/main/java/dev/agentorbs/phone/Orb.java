@@ -16,6 +16,7 @@ final class Orb {
     String state = "idle"; // new, working, waiting, idle
     String summary = "";
     String lastPrompt = "";
+    long promptAt; // when the prompt of the turn under way came (epoch ms), 0 if unknown
     int staged;
     long active; // epoch seconds: when it last did something
     String voice = ""; // its current answer's voice, as the phone keeps it
@@ -38,6 +39,7 @@ final class Orb {
             orb.state = o.optString("state", "idle");
             orb.summary = o.optString("summary");
             orb.lastPrompt = o.optString("lastPrompt");
+            orb.promptAt = o.optLong("promptAt"); // epoch ms, 0 if unknown
             orb.staged = o.optInt("staged");
             orb.notes = o.optBoolean("notes");
             orb.active = o.optLong("active");
