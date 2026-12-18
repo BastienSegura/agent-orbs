@@ -33,8 +33,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Everything the orbs sent to the phone, newest first, by day, with a filter
- * per orb. A tap opens it.
+ * Everything the orbs sent to the phone: by day, newest first; within a day,
+ * by orb (the one that sent the latest first), its name said once; under it,
+ * its files, newest first. A filter per orb; a tap opens one.
  */
 public class ArtifactsActivity extends Activity {
     static final String EXTRA_ORB = "orb"; // opened on one orb's artifacts
@@ -187,22 +188,31 @@ public class ArtifactsActivity extends Activity {
 
     private void drawList() {
         list.removeAllViews();
-        String day = "";
+        // day -> orb -> files; the newest-first list gives every order: days, then within a
+        // day the orb that sent the latest, then each orb's files
+        Map<String, Map<String, List<Artifact>>> days = new LinkedHashMap<>();
         int shown = 0;
         for (Artifact a : all) {
             if (!filter.isEmpty() && !filter.equals(a.orb)) {
                 continue;
             }
-            String d = dayLabel(a.at);
-            if (!d.equals(day)) {
-                day = d;
-                TextView header = text(d.toUpperCase(Locale.ROOT), 12, R.color.faint);
-                header.setLetterSpacing(0.06f);
-                header.setPadding(dp(6), dp(16), 0, dp(6));
-                list.addView(header);
-            }
-            list.addView(row(a));
+            days.computeIfAbsent(dayLabel(a.at), d -> new LinkedHashMap<>())
+                    .computeIfAbsent(a.orb, o -> new ArrayList<>()).add(a);
             shown++;
+        }
+        for (Map.Entry<String, Map<String, List<Artifact>>> day : days.entrySet()) {
+            TextView header = text(day.getKey().toUpperCase(Locale.ROOT), 12, R.color.faint);
+            header.setLetterSpacing(0.06f);
+            header.setPadding(dp(6), dp(18), 0, dp(2));
+            list.addView(header);
+            for (List<Artifact> files : day.getValue().values()) {
+                if (filter.isEmpty()) { // the orb's name, once (filtered on one orb, the chip says it)
+                    list.addView(orbHeader(files.get(0)));
+                }
+                for (Artifact a : files) {
+                    list.addView(row(a));
+                }
+            }
         }
         empty.setVisibility(shown == 0 ? View.VISIBLE : View.GONE);
         empty.setText("Nothing yet. Ask an orb to send you a file: an image, a recording, a video or a document. It shows here and in its chat.");
@@ -222,7 +232,18 @@ public class ArtifactsActivity extends Activity {
         return new SimpleDateFormat("EEEE d MMMM", Locale.ENGLISH).format(new Date(at));
     }
 
-    /** One artifact: its preview (or kind), name, caption, and which orb sent it when. */
+    /** An orb's name in its colour, over the files it sent that day. */
+    private View orbHeader(Artifact a) {
+        android.text.SpannableString s = new android.text.SpannableString("● " + (a.title.isEmpty() ? "An orb" : a.title));
+        s.setSpan(new android.text.style.ForegroundColorSpan(a.colors[1]), 0, 1, 0);
+        TextView t = text("", 15, R.color.text);
+        t.setText(s);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(dp(8), dp(10), 0, dp(2));
+        return t;
+    }
+
+    /** One artifact: its preview (or kind), name, caption, and when it came. */
     View row(Artifact a) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -244,12 +265,7 @@ public class ArtifactsActivity extends Activity {
             words.addView(caption);
         }
         String when = new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(a.at));
-        android.text.SpannableString meta = new android.text.SpannableString("● " + (a.title.isEmpty() ? "An orb" : a.title)
-                + " · " + when + " · " + Artifact.size(a.size));
-        meta.setSpan(new android.text.style.ForegroundColorSpan(a.colors[1]), 0, 1, 0);
-        TextView metaView = text("", 12, R.color.faint);
-        metaView.setText(meta);
-        words.addView(metaView);
+        words.addView(text(when + " · " + Artifact.size(a.size), 12, R.color.faint));
         row.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         row.setOnClickListener(v -> ArtifactActivity.open(this, a));
         return row;
