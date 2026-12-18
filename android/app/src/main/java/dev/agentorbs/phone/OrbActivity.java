@@ -77,6 +77,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private volatile String historyKey = ""; // what the orb looked like when its history was last fetched
     private volatile JSONArray fetched; // that history
     private boolean keepFromBottom; // earlier messages come on top: what you read stays in place
+    private boolean stick = true; // following the latest messages, until you scroll up; back down, it follows again
     private View down; // back to the latest messages
     private volatile String artifactsFor = null; // the newest one when they were fetched
     private final List<TextView> playButtons = new ArrayList<>();
@@ -115,8 +116,27 @@ public class OrbActivity extends Activity implements Audio.Listener {
         // no message takes the focus: removed and drawn again, it would make the list jump to the top
         ((android.view.ViewGroup) findViewById(R.id.thread)).setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         down = findViewById(R.id.down);
-        down.setOnClickListener(v -> scroll.smoothScrollTo(0, findViewById(R.id.thread).getHeight()));
-        scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> showDown());
+        down.setOnClickListener(v -> {
+            stick = true;
+            scroll.smoothScrollTo(0, thread.getHeight());
+        });
+        scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
+            int below = thread.getHeight() - y - scroll.getHeight();
+            if (below <= dp(32)) {
+                stick = true; // back at the bottom: it follows again
+            } else if (y < oldY) {
+                stick = false; // scrolled up to read: it stays where you are
+            }
+            showDown();
+        });
+        // the keyboard opening, the recording bar, a picture or an answer growing: at the bottom, it stays there
+        View.OnLayoutChangeListener follow = (v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (stick && b - t != oldB - oldT) {
+                toBottom();
+            }
+        };
+        scroll.addOnLayoutChangeListener(follow);
+        thread.addOnLayoutChangeListener(follow);
         compose = findViewById(R.id.compose);
         recbar = findViewById(R.id.recbar);
         rec = findViewById(R.id.rec);
@@ -321,8 +341,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
             } catch (Exception ignored) {
                 // not kept: the chat shows the words when the answer comes
             }
-            shown = "";
-            redraw();
+            followSent();
         }
         composeButtons();
     }
@@ -394,22 +413,36 @@ public class OrbActivity extends Activity implements Audio.Listener {
         if (isDestroyed()) {
             return; // a send that finished after the chat closed: its result is kept, nothing to draw
         }
-        boolean atBottom = !scroll.canScrollVertically(1);
         int y = scroll.getScrollY();
         int fromBottom = thread.getHeight() - y;
         boolean keep = keepFromBottom;
         keepFromBottom = false;
+        if (keep) {
+            stick = false; // reading the earlier ones
+        }
         draw();
         scroll.post(() -> {
             if (keep) {
                 scroll.scrollTo(0, Math.max(0, thread.getHeight() - fromBottom));
-            } else if (atBottom || thread.getChildCount() <= 6) {
-                scroll.scrollTo(0, thread.getHeight());
+            } else if (stick) {
+                toBottom();
             } else {
                 scroll.scrollTo(0, y);
             }
             showDown();
         });
+    }
+
+    /** To the latest message (the scroll stops at the end). */
+    private void toBottom() {
+        scroll.scrollTo(0, thread.getHeight());
+    }
+
+    /** What you send always shows: back to the bottom, following again. */
+    private void followSent() {
+        stick = true;
+        shown = "";
+        redraw();
     }
 
     /** The round ↓ shows while you read well above the latest messages. */
@@ -1005,8 +1038,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
             // shown when the answer comes
         }
         text.setText("");
-        shown = "";
-        redraw();
+        followSent();
         Tasks.run(io, () -> {
             String result;
             try {
@@ -1057,8 +1089,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
                     } catch (Exception ignored) {
                         // just not shown
                     }
-                    shown = "";
-                    redraw();
+                    followSent();
                 } else {
                     toast(outcome);
                 }
