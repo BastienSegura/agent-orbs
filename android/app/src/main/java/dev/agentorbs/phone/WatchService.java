@@ -17,6 +17,7 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.os.Looper;
 
 import org.json.JSONObject;
@@ -60,6 +61,11 @@ public class WatchService extends Service {
     private final java.util.concurrent.ExecutorService fetcher = java.util.concurrent.Executors.newSingleThreadExecutor();
     private volatile Map<String, Orb> current = new HashMap<>();
     private final Map<String, String> announced = new HashMap<>(); // orb id → the voice its notification is for
+    // With the phone locked, it sleeps between two network replies: fetching an answer's voice
+    // and speaking it would wait for the next wake-up, or never happen. Auto speak keeps it awake
+    // from the new answer until its voice has been spoken (five minutes at most).
+    private static final long AWAKE_MS = 5 * 60_000;
+    private PowerManager.WakeLock awake;
     private final Map<String, String> sentSeen = new HashMap<>(); // orb id → the newest artifact already known
 
     static void start(Context c) {
@@ -124,6 +130,11 @@ public class WatchService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        PowerManager power = getSystemService(PowerManager.class);
+        if (power != null) {
+            awake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "orbs:autospeak");
+            awake.setReferenceCounted(false);
+        }
         NotificationManager nm = getSystemService(NotificationManager.class);
         NotificationChannel watch = new NotificationChannel(WATCH, "Link to the computer", NotificationManager.IMPORTANCE_MIN);
         watch.setDescription("Shown while the app listens for new answers");
@@ -185,6 +196,9 @@ public class WatchService extends Service {
         if (speaker != null) {
             speaker.interrupt();
         }
+        if (awake != null && awake.isHeld()) {
+            awake.release();
+        }
         floats.destroy();
         super.onDestroy();
     }
@@ -227,6 +241,9 @@ public class WatchService extends Service {
                         } else if (!orb.id.equals(chatOpen)) { // a question: at once (its chat open: you see it)
                             notifyOrb(orb, false);
                         }
+                        if (Api.autospeak(this, orb.id) && awake != null) {
+                            awake.acquire(AWAKE_MS); // until it has been spoken
+                        }
                         fetchAhead(orb, true);
                     } else if (!orb.hasNews() && ("new".equals(before) || "waiting".equals(before))) {
                         cancel(orb.id); // heard elsewhere: the notification goes
@@ -257,6 +274,7 @@ public class WatchService extends Service {
     /** The new answer's voice comes to the phone at once (not heard yet): a tap then plays at once. */
     private void fetchAhead(Orb orb, boolean announce) {
         if (orb.voice.isEmpty()) {
+            rest();
             return;
         }
         fetcher.execute(() -> {
@@ -281,6 +299,8 @@ public class WatchService extends Service {
                 if (!toSpeak.contains(token)) {
                     toSpeak.offer(token);
                 }
+            } else {
+                rest(); // nothing to say after all (heard or read meanwhile)
             }
         });
     }
@@ -295,6 +315,7 @@ public class WatchService extends Service {
             } catch (Exception ignored) {
                 // the next answer still gets its turn
             }
+            rest();
         }
     }
 
@@ -325,6 +346,13 @@ public class WatchService extends Service {
         play(wav);
     }
 
+    /** Spoken, nothing more waiting: the phone may sleep again. */
+    private void rest() {
+        if (toSpeak.isEmpty() && awake != null && awake.isHeld()) {
+            awake.release();
+        }
+    }
+
     private void play(File wav) throws Exception {
         // the media volume, as the play button: an "assistant" sound has a volume of its own on some phones
         AudioAttributes attributes = new AudioAttributes.Builder()
@@ -342,6 +370,7 @@ public class WatchService extends Service {
         MediaPlayer player = new MediaPlayer();
         try {
             player.setAudioAttributes(attributes);
+            player.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK); // the voice to its end, screen off
             player.setDataSource(wav.getPath());
             player.setOnCompletionListener(p -> done.countDown());
             player.setOnErrorListener((p, what, extra) -> {
