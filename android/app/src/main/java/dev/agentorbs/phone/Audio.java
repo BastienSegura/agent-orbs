@@ -61,7 +61,7 @@ final class Audio {
     private static int[] nowColors;
     private static final java.util.ArrayDeque<String> next = new java.util.ArrayDeque<>(); // answers to play after
     private static final java.util.List<Runnable> watchers = new java.util.ArrayList<>();
-    private static final ExecutorService FETCH = Executors.newSingleThreadExecutor();
+    private static final ExecutorService FETCH = Executors.newCachedThreadPool(); // a new tap needn't wait for the last
     static final int KEEP_PLAYED = 400;
 
     // One recording for the whole app, whichever screen started it: it goes on while you move
@@ -281,7 +281,8 @@ final class Audio {
     /** The orb's latest answer: at once if its voice was fetched ahead, else from the computer. */
     void play(Orb orb) {
         File kept = Voices.ready(context, orb);
-        if (kept != null && !orb.id.equals(playingId) && fetchingId == null && !recording) {
+        if (kept != null && !orb.id.equals(playingId) && !recording) {
+            fetchingId = null; // a voice still on its way for another message: this one plays instead
             stopPlay();
             playingFor(orb.id, orb.title, orb.colors);
             start(orb.id, kept);
@@ -308,14 +309,17 @@ final class Audio {
             stopPlay();
             return;
         }
-        if (fetchingId != null || recording) {
+        if (recording) {
             return;
         }
+        // another message's voice still on its way (the laptop may be making it): this tap takes over;
+        // the earlier one is still kept on the phone when it comes, but doesn't play
         stopPlay();
         playingFor(id, title, colors);
         File wav = entry == null ? new File(context.getCacheDir(), "answer" + (activity == null ? "-float" : "") + ".wav")
                 : Voices.entryFile(context, id, entry);
         if (entry != null && wav.exists()) { // kept from before: at once
+            fetchingId = null;
             start(key, wav);
             return;
         }
@@ -343,6 +347,9 @@ final class Audio {
             }
             String failed = problem;
             ui.post(() -> {
+                if (!key.equals(fetchingId)) {
+                    return; // another tap came since: that one plays
+                }
                 fetchingId = null;
                 if (failed != null) {
                     tell(key, failed);

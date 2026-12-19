@@ -8,7 +8,8 @@ import android.view.View;
 
 /**
  * A voice message's shape: bars, the part already heard brighter, and while it plays (or is
- * paused) a dot where it is. Touch it or drag along it to move there, as in WhatsApp.
+ * paused) a dot where it is. Drag along it to move there, as in WhatsApp; a tap is a tap on the
+ * message, and a finger crossing it while scrolling does nothing.
  */
 public class WaveView extends View {
     interface OnSeek {
@@ -25,6 +26,9 @@ public class WaveView extends View {
     private OnSeek onSeek;
     private boolean dragging;
     private float dragAt;
+    private float downX, downY;
+    private boolean moved;
+    private final float slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
 
     public WaveView(Context context) {
         super(context);
@@ -62,20 +66,37 @@ public class WaveView extends View {
         }
         float at = Math.max(0f, Math.min(1f, e.getX() / getWidth()));
         switch (e.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                getParent().requestDisallowInterceptTouchEvent(true); // the chat doesn't scroll meanwhile
-                dragging = true;
-                dragAt = at;
-                invalidate();
+            case MotionEvent.ACTION_DOWN: // nothing yet: a finger crossing it while scrolling must not move it
+                downX = e.getX();
+                downY = e.getY();
+                moved = false;
+                dragging = false;
                 return true;
             case MotionEvent.ACTION_MOVE:
-                dragAt = at;
-                invalidate();
+                float dx = Math.abs(e.getX() - downX);
+                float dy = Math.abs(e.getY() - downY);
+                if (!dragging && (dx > slop || dy > slop)) {
+                    moved = true;
+                    if (dx > dy) { // sideways: along the wave, as WhatsApp's dot
+                        dragging = true;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                    } else {
+                        return false; // up or down: the chat scrolls, the wave does nothing
+                    }
+                }
+                if (dragging) {
+                    dragAt = at;
+                    invalidate();
+                }
                 return true;
             case MotionEvent.ACTION_UP:
-                dragging = false;
-                onSeek.seek(at);
-                invalidate();
+                if (dragging) {
+                    dragging = false;
+                    onSeek.seek(at);
+                    invalidate();
+                } else if (!moved && getParent() instanceof View) {
+                    ((View) getParent()).performClick(); // a tap: as on the rest of the message (play, pause)
+                }
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 dragging = false;

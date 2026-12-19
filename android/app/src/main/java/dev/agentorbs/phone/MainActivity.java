@@ -64,7 +64,11 @@ public class MainActivity extends Activity implements Audio.Listener {
     private int chain; // one polling loop at a time
     private String shownSig = "";
     private boolean archivedMode; // this screen lists the archived orbs
-    private TextView archivedRow; // at the top of the list: "Archived · 3", as in WhatsApp
+    private View archivedRow; // hidden above the list: pulling the list down shows it, as in Telegram
+    private TextView archivedCountView;
+    private int archivedCount;
+    private float pullFrom = -1; // where a pull down from the top of the list began
+    private float pushFrom = -1; // where a drag up began, the Archived row showing: it hides it
     private long sentAt; // the tap that sent is not also a tap to listen
 
     @Override
@@ -77,14 +81,8 @@ public class MainActivity extends Activity implements Audio.Listener {
         status = findViewById(R.id.status);
         grid = findViewById(R.id.grid);
         archivedMode = this instanceof ArchivedActivity;
-        if (!archivedMode) { // just above the list, as WhatsApp's at the top of its chats
-            archivedRow = new TextView(this);
-            archivedRow.setTextColor(themed(R.attr.oSoft));
-            archivedRow.setTextSize(15);
-            archivedRow.setPadding(dp(22), dp(10), dp(20), dp(10));
-            archivedRow.setVisibility(View.GONE);
-            archivedRow.setBackgroundResource(R.drawable.bg_row_list);
-            archivedRow.setOnClickListener(v -> startActivity(new Intent(this, ArchivedActivity.class)));
+        if (!archivedMode) { // above the list, hidden until the list is pulled down (as in Telegram)
+            archivedRow = archivedRow();
             View frame = (View) grid.getParent(); // the list sits in a frame with its card: the row goes above it
             ViewGroup column = (ViewGroup) frame.getParent();
             column.addView(archivedRow, column.indexOfChild(frame), new android.widget.LinearLayout.LayoutParams(
@@ -220,9 +218,12 @@ public class MainActivity extends Activity implements Audio.Listener {
                         adapter.set(orbs);
                         findViewById(R.id.empty).setVisibility(orbs.isEmpty() ? View.VISIBLE : View.GONE);
                     }
+                    MainActivity.this.archivedCount = archivedCount;
                     if (archivedRow != null) {
-                        archivedRow.setText("🗄  Archived  ·  " + archivedCount);
-                        archivedRow.setVisibility(archivedCount > 0 ? View.VISIBLE : View.GONE);
+                        archivedCountView.setText(String.valueOf(archivedCount));
+                        if (archivedCount == 0) {
+                            archivedRow.setVisibility(View.GONE);
+                        }
                     }
                     if (archivedMode) {
                         update.setVisibility(View.GONE);
@@ -300,6 +301,91 @@ public class MainActivity extends Activity implements Audio.Listener {
             sentAt = SystemClock.elapsedRealtime();
             audio.stopRecord(true, "tap");
         }
+    }
+
+    /** The Archived row: a box, "Archived", how many; it opens them. Hidden until the list is pulled down. */
+    private View archivedRow() {
+        android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+        row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(8), dp(20), dp(8));
+        row.setBackgroundResource(R.drawable.bg_row_list);
+        row.setVisibility(View.GONE);
+        android.widget.ImageView box = new android.widget.ImageView(this);
+        box.setImageResource(R.drawable.ic_archive);
+        box.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        android.graphics.drawable.GradientDrawable round = new android.graphics.drawable.GradientDrawable();
+        round.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        round.setColor(themed(R.attr.oPanel2));
+        box.setBackground(round);
+        row.addView(box, new android.widget.LinearLayout.LayoutParams(dp(48), dp(48)));
+        TextView name = new TextView(this);
+        name.setText("Archived");
+        name.setTextColor(themed(R.attr.oText));
+        name.setTextSize(16);
+        name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        name.setPadding(dp(16), 0, 0, 0);
+        row.addView(name, new android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        archivedCountView = new TextView(this);
+        archivedCountView.setTextColor(themed(R.attr.oFaint));
+        archivedCountView.setTextSize(14);
+        row.addView(archivedCountView);
+        row.setOnClickListener(v -> startActivity(new Intent(this, ArchivedActivity.class)));
+        grid.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(android.widget.AbsListView view, int state) {
+            }
+
+            @Override
+            public void onScroll(android.widget.AbsListView view, int first, int visible, int total) {
+                if (first > 0 && archivedRow.getVisibility() == View.VISIBLE) { // scrolled on: it hides again
+                    archivedRow.setVisibility(View.GONE);
+                }
+            }
+        });
+        return row;
+    }
+
+    /** Pulling the list down from its top shows the Archived row (there being archived orbs), as in Telegram. */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent e) {
+        if (archivedRow != null && archivedRow.getVisibility() == View.VISIBLE) { // a drag up hides it again
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    pushFrom = e.getRawY();
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (pushFrom >= 0 && pushFrom - e.getRawY() > dp(40)) {
+                        pushFrom = -1;
+                        archivedRow.setVisibility(View.GONE);
+                    }
+                    break;
+                default:
+                    pushFrom = -1;
+            }
+        } else if (archivedRow != null && archivedCount > 0) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    boolean top = grid.getChildCount() == 0
+                            || (grid.getFirstVisiblePosition() == 0 && grid.getChildAt(0).getTop() >= grid.getPaddingTop());
+                    int[] at = new int[2];
+                    grid.getLocationOnScreen(at);
+                    pullFrom = top && e.getRawY() >= at[1] ? e.getRawY() : -1;
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (pullFrom >= 0 && e.getRawY() - pullFrom > dp(56)) {
+                        pullFrom = -1;
+                        archivedRow.setAlpha(0f);
+                        archivedRow.setVisibility(View.VISIBLE);
+                        archivedRow.animate().alpha(1f).setDuration(180).start();
+                        archivedRow.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+                    }
+                    break;
+                default:
+                    pullFrom = -1;
+            }
+        }
+        return super.dispatchTouchEvent(e);
     }
 
     /** Holding an orb: a few things to do with it, as in WhatsApp. */
