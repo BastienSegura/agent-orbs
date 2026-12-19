@@ -45,7 +45,7 @@ import numpy as np
 
 from . import paths
 from .stt import RATE as STT_RATE
-from .stt import find_pause, normalize, voiced as voiced_frames
+from .stt import find_pause, keep_recording, normalize, voiced as voiced_frames
 
 if TYPE_CHECKING:
     from .app import Manager
@@ -152,7 +152,6 @@ def silent(audio: np.ndarray) -> bool:
     return rms < 0.003 and float(np.max(np.abs(audio))) < 0.05
 
 
-KEEP_RECORDINGS = 10  # the last voice messages, kept on the computer to trace one cut short
 
 
 def voice_profile(audio: np.ndarray) -> str:
@@ -170,23 +169,6 @@ def voice_profile(audio: np.ndarray) -> str:
     pause = float(gaps.max() - 1) / 20 if len(gaps) else 0.0
     return (f"voice {first:.1f}-{last:.1f} s ({voiced.sum() / 20:.1f} s voiced), longest pause {pause:.1f} s, "
             f"silent tail {len(audio) / STT_RATE - last:.1f} s")
-
-
-def keep_recording(audio: np.ndarray, sid: str) -> None:
-    """The last KEEP_RECORDINGS voice messages, as WAV in logs/phone-audio."""
-    folder = paths.LOGS / "phone-audio"
-    try:
-        folder.mkdir(parents=True, exist_ok=True)
-        name = f"{time.strftime('%Y%m%d-%H%M%S')}-{sid[:8]}.wav"
-        with wave.open(str(folder / name), "wb") as out:
-            out.setnchannels(1)
-            out.setsampwidth(2)
-            out.setframerate(STT_RATE)
-            out.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
-        for old in sorted(folder.glob("*.wav"))[:-KEEP_RECORDINGS]:
-            old.unlink(missing_ok=True)
-    except OSError:
-        log.warning("phone recording not kept")
 
 
 def transcribe_long(read: Callable[[np.ndarray], str], audio: np.ndarray) -> str:
@@ -555,7 +537,7 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                     log.info("phone speech for %s: %.1f s read in %.1f s; ended by %s; %s; %d words", sid,
                              len(audio) / STT_RATE, time.monotonic() - started, ended, voice_profile(audio),
                              len(text.split()))
-                    keep_recording(audio, sid)
+                    keep_recording(audio, sid[:8])
                     result = server.call(manager.phone_deliver, sid, text, len(audio) / STT_RATE)
                     return self._json(200, {"result": result, "text": text})
                 if what == "text":

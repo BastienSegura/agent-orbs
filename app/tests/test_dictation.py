@@ -187,39 +187,59 @@ def test_unheard_finds_voice_no_word_was_read_in():
     assert stt.unheard(np.zeros(stt.RATE * 3, dtype=np.float32), []) == (0.0, 0.0)
 
 
-def test_a_skipped_stretch_is_read_again(monkeypatch):
-    audio = _voice_then_pause_then_voice()
-    t = stt.Transcriber()
-    readings = iter([("one two three", [0.2, 0.8, 1.5]),  # skips everything after the pause
-                     ("one two three four five six", [0.2, 0.8, 1.5, 4.3, 5.0, 5.7])])
-    monkeypatch.setattr(t, "read", lambda a: next(readings))
-    assert t.text(audio) == "one two three four five six"
+def _reading(text, stamps):
+    return stt.Reading(text, stamps, [" " + w for w in text.split()])
 
 
-def test_a_reading_that_only_hears_noise_as_a_word_is_not_taken(monkeypatch):
+def test_a_skipped_stretch_is_read_on_its_own_and_put_back(monkeypatch):
     audio = _voice_then_pause_then_voice()
     t = stt.Transcriber()
     calls = []
 
     def read(a):
-        calls.append(a)
-        if len(a) < len(audio) and not a[:800].any():  # the part after the pause alone
-            return "okay", [1.0]
-        if len(calls) == 1 or len(a) < len(audio):  # the whole recording first, or the part before the pause
-            return "one two three", [0.2, 0.8, 1.5]
-        return "one two three okay", [0.2, 0.8, 1.5, 5.0]
+        calls.append(len(a))
+        if len(a) == len(audio):  # the whole recording: everything after the pause skipped
+            return _reading("one two three", [0.2, 0.8, 1.5])
+        return _reading("four five six", [0.3, 0.9, 1.5])  # the stretch after the pause, alone
 
     monkeypatch.setattr(t, "read", read)
-    assert t.text(audio) == "one two three"  # every other reading tried, none clearly fuller
-    assert len(calls) == 1 + 3 + 2  # three changed copies, then the part it skipped on its own (two reads)
+    assert t.text(audio) == "one two three four five six"
+    assert len(calls) == 2 and calls[1] < stt.RATE * 3
+
+
+def test_a_stretch_that_only_hears_noise_is_not_taken(monkeypatch):
+    audio = _voice_then_pause_then_voice()
+    t = stt.Transcriber()
+    calls = []
+
+    def read(a):
+        calls.append(len(a))
+        if len(a) == len(audio):  # the whole recording, changed or not
+            return _reading("one two three", [0.2, 0.8, 1.5])
+        return _reading("Um okay.", [0.4, 1.0])
+
+    monkeypatch.setattr(t, "read", read)
+    assert t.text(audio) == "one two three"
+    assert len(calls) == 1 + 1 + 3  # the stretch alone, then three changed copies of the whole
 
 
 def test_a_whole_reading_is_not_read_again(monkeypatch):
     audio = _voice_then_pause_then_voice()
     t = stt.Transcriber()
     calls = []
-    monkeypatch.setattr(t, "read", lambda a: calls.append(a) or ("one two", [0.5, 1.5, 4.5, 5.5]))
-    assert t.text(audio) == "one two" and len(calls) == 1
+    monkeypatch.setattr(t, "read", lambda a: calls.append(a) or _reading("one two three four", [0.5, 1.5, 4.5, 5.5]))
+    assert t.text(audio) == "one two three four" and len(calls) == 1
+
+
+def test_words_read_again_replace_what_the_reading_had_there():
+    tokens, stamps = [" in", " one", " go", "."], [20.0, 20.3, 20.6, 20.8]
+    assert stt.join_pieces(tokens, stamps, [(20.5, 25.0, "go. Okay, I trust you.")]) == "in one go. Okay, I trust you."
+    assert stt.replace_span(tokens, stamps, 20.5, 25.0) == (" in one", " go.", "")
+    # a word right at the edge is often lost: what it replaces is kept in front
+    assert stt.keep_in_front("go.", "Okay. I trust you.") == "go. Okay. I trust you."
+    assert stt.keep_in_front("one go.", "go. Okay.") == "one go. Okay."
+    assert stt.keep_in_front("", "Okay.") == "Okay."
+    assert stt.content_words("Um, okay. Mm-hmm.") == 0 and stt.content_words("But I think so.") == 3
 
 
 def test_find_pause():

@@ -12,7 +12,8 @@ import logging
 import re
 import threading
 import time
-from typing import Callable
+import wave
+from typing import Callable, NamedTuple
 
 import numpy as np
 
@@ -29,6 +30,7 @@ SEGMENT_AFTER_S = 14.0  # past this, look for a pause to settle what was said
 CLEAN_PASS_MAX_S = 90.0
 HEARD_WITHIN_S = 1.0  # voice this far from every word read was not read
 SKIPPED_S = 0.8  # this much voice not read: Parakeet skipped some, read it again
+STRETCH_VOICE_S = 0.5  # a stretch with less unread voice than this is not read on its own
 
 
 def normalize(text: str) -> str:
@@ -86,6 +88,124 @@ def unheard(audio: np.ndarray, stamps: list[float]) -> tuple[float, float]:
     return float(len(where)) / 20, float(times[where[0]]) if len(where) else 0.0
 
 
+def unread_stretches(audio: np.ndarray, stamps: list[float], tokens: list[str]) -> list[tuple[int, int]]:
+    """The stretches of voice no word was read in (samples from, to), at least STRETCH_VOICE_S
+    of voice each, cut so each can be read on its own: in the quiet around it, or, when it
+    follows the last word read closely (the voice may run on from it), from that word's start."""
+    loud = voiced(audio)
+    if not loud.any():
+        return []
+    times = (np.arange(len(loud)) + 0.5) / 20
+    words = np.asarray(stamps, dtype=np.float64)
+    if len(words):
+        i = np.searchsorted(words, times)
+        before, after = words[np.maximum(i - 1, 0)], words[np.minimum(i, len(words) - 1)]
+        missed = loud & (np.minimum(np.abs(times - before), np.abs(times - after)) > HEARD_WITHIN_S)
+    else:
+        missed = loud.copy()
+    runs: list[list[int]] = []  # frames, joined when less than a second apart
+    for f in np.flatnonzero(missed):
+        if runs and f - runs[-1][-1] <= 20:
+            runs[-1].append(f)
+        else:
+            runs.append([f])
+    out = []
+    end_s = len(audio) / RATE
+    for run in runs:
+        if len(run) / 20 < STRETCH_VOICE_S:
+            continue
+        a, b = run[0], run[-1]
+        earlier = np.flatnonzero(words < times[a])
+        later = np.flatnonzero(words > times[b])
+        prev = float(words[earlier[-1]]) if len(earlier) else -1.0
+        nxt = float(words[later[0]]) if len(later) else end_s + 1.0
+        floor = max(0, int((prev + 0.3) * 20)) if prev >= 0 else 0
+        ceil = min(len(loud) - 1, int((nxt - 0.15) * 20))
+        while a > floor and loud[a - 1]:  # back to the quiet before this voice
+            a -= 1
+        while b < ceil and loud[b + 1]:  # on to the quiet after it
+            b += 1
+        start = max(floor / 20, a / 20 - 0.25)
+        if len(earlier) and len(tokens) == len(words) and a / 20 - prev < 2.0:
+            w = earlier[-1]
+            while w > 0 and not tokens[w].startswith(" "):
+                w -= 1
+            start = max(0.0, float(words[w]) - 0.12)
+        stop = min(ceil / 20 + 0.05, (b + 1) / 20 + 0.3, end_s)
+        if stop > start:
+            out.append((int(start * RATE), int(stop * RATE)))
+    return out
+
+
+_FILLERS = {"um", "uh", "mm", "hmm", "mmhmm", "mm-hmm", "uh-huh", "ah", "oh", "okay", "ok", "yeah", "yes", "no", "so"}
+
+
+def content_words(text: str) -> int:
+    """Words that are not fillers: a stretch of noise read on its own gives "Um", "Mm-hmm." or "Okay."."""
+    return sum(1 for w in text.split() if re.sub(r"[^\w'-]", "", w.lower()) not in _FILLERS | {""})
+
+
+def replace_span(tokens: list[str], stamps: list[float], lo: float, hi: float) -> tuple[str, str, str]:
+    """The reading's text before lo (seconds), from lo to hi, and after."""
+    first = next((k for k, s in enumerate(stamps) if s >= lo), len(tokens))
+    last = next((k for k, s in enumerate(stamps) if s >= hi), len(tokens))
+    return "".join(tokens[:first]), "".join(tokens[first:last]), "".join(tokens[last:])
+
+
+def keep_in_front(had: str, piece: str) -> str:
+    """The piece, with the words it replaces that it lost at its start put back in front of it:
+    a word right at the edge of what is read is often dropped."""
+    h, p = had.split(), piece.split()
+    norm = [re.sub(r"[^\w'-]", "", w.lower()) for w in h]
+    start = [re.sub(r"[^\w'-]", "", w.lower()) for w in p[: len(h)]]
+    for k in range(len(h), 0, -1):  # the piece starts with the last k words it replaces
+        if start[:k] == norm[-k:]:
+            return " ".join(h[:-k] + p)
+    return " ".join(h + p)
+
+
+def join_pieces(tokens: list[str], stamps: list[float], pieces: list[tuple[float, float, str]]) -> str:
+    """The reading's text, each stretch read on its own (from, to seconds, its words) in place
+    of what the reading had there."""
+    out: list[str] = []
+    k = 0
+    for lo, hi, piece in sorted(pieces):
+        while k < len(tokens) and stamps[k] < lo:
+            out.append(tokens[k])
+            k += 1
+        while k < len(tokens) and stamps[k] < hi:
+            k += 1
+        out.append(f" {piece} ")
+    out.extend(tokens[k:])
+    return re.sub(r"\s+", " ", "".join(out)).strip()
+
+
+KEEP_RECORDINGS = 40  # the last dictations and voice messages, kept to trace one cut short
+
+
+def keep_recording(audio: np.ndarray, label: str) -> None:
+    """The last KEEP_RECORDINGS recordings, as WAV in logs/phone-audio (label: the orb, or "laptop")."""
+    folder = paths.LOGS / "phone-audio"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        name = f"{time.strftime('%Y%m%d-%H%M%S')}-{label}.wav"
+        with wave.open(str(folder / name), "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(RATE)
+            out.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
+        for old in sorted(folder.glob("*.wav"))[:-KEEP_RECORDINGS]:
+            old.unlink(missing_ok=True)
+    except OSError:
+        log.warning("recording not kept")
+
+
+class Reading(NamedTuple):
+    text: str
+    stamps: list[float]  # when each token starts, in seconds
+    tokens: list[str]  # pieces of words; one that starts with a space starts a word
+
+
 class Transcriber:
     """Parakeet, loaded once and shared; one reading at a time."""
 
@@ -106,59 +226,63 @@ class Transcriber:
                 self._model = onnx_asr.load_model(MODEL_NAME, MODEL_DIR, quantization="int8").with_timestamps()
                 log.info("Parakeet loaded in %.1f s", time.monotonic() - started)
 
-    def read(self, audio: np.ndarray) -> tuple[str, list[float]]:
-        """One plain reading: the words, and when each of their pieces starts (seconds)."""
+    def read(self, audio: np.ndarray) -> Reading:
+        """One plain reading: the words, when each of their pieces starts (seconds), the pieces."""
         if len(audio) < RATE * 0.3:
-            return "", []
+            return Reading("", [], [])
         self.load()
         with self._lock:
             result = self._model.recognize(audio.astype(np.float32), sample_rate=RATE)
-        return result.text.strip(), list(result.timestamps or [])
+        return Reading(result.text.strip(), list(result.timestamps or []), list(result.tokens or []))
 
     def quick(self, audio: np.ndarray) -> str:
         """A plain reading, for the words shown while you are still talking."""
-        return self.read(audio)[0]
+        return self.read(audio).text
 
     def text(self, audio: np.ndarray) -> str:
         """The whole recording, with nothing you said left out.
 
-        Parakeet sometimes stops reading after a pause and drops the rest (19/12/2026: the
-        last 20 words of a 26-second message), and whether it does turns on tiny details of
-        the sound: the same recording one bit quieter reads whole. So when a stretch of voice
-        has no word near it, the recording is read again, slightly changed, and a reading
-        that hears clearly more of it is kept."""
-        text, stamps = self.read(audio)
-        missed, at = unheard(audio, stamps)
+        Parakeet sometimes stops reading after a pause and drops what follows (19/12/2026:
+        the last 20 words of a 26-second message, the last sentence of a 57-second one), and
+        whether it does turns on tiny details of the sound. So each stretch of voice with no
+        word read near it is read again on its own, and what it says is put back where it was
+        said. When that hears nothing, the whole recording is read again slightly changed,
+        and a reading that hears clearly more is kept."""
+        first = self.read(audio)
+        missed, at = unheard(audio, first.stamps)
         if missed < SKIPPED_S:
-            return text
-        best, best_missed, words = text, missed, len(text.split())
-        for again in self._readings_again(audio, at):
-            other, other_stamps = again()
-            other_missed, _ = unheard(audio, other_stamps)
-            # a reading that skipped loses whole sentences; one that only hears noise as a word
-            # gains one or two: only a clearly fuller reading wins
-            if other_missed <= best_missed - 0.5 and len(other.split()) >= words + 3:
-                best, best_missed = other, other_missed
+            return first.text
+        pieces = []
+        for lo, hi in unread_stretches(audio, first.stamps, first.tokens):
+            had = replace_span(first.tokens, first.stamps, lo / RATE, hi / RATE)[1].strip()
+            words = keep_in_front(had, self.read(audio[lo:hi]).text)
+            if content_words(words) >= content_words(had) + 3:  # it heard clearly more there
+                pieces.append((lo / RATE, hi / RATE, words))
+        if pieces:
+            text = join_pieces(first.tokens, first.stamps, pieces)
+            how = f"{len(pieces)} stretch(es) read alone"
+        else:
+            text, how = self._fuller(audio, first, missed), "read again whole"
+        log.info("Parakeet left %.1f s of voice unread from %.1f s; %s: %d words instead of %d",
+                 missed, at, how, len(text.split()), len(first.text.split()))
+        return text
+
+    def _fuller(self, audio: np.ndarray, first: Reading, missed: float) -> str:
+        """The recording read again slightly changed: a reading that skipped loses whole
+        sentences, one that hears noise as a word gains one or two, so only a clearly fuller
+        reading wins. Not for long recordings: each reading of a minute takes seconds."""
+        if len(audio) > RATE * 40:
+            return first.text
+        best, best_missed, words = first.text, missed, len(first.text.split())
+        for changed in (np.clip(audio * 1.25, -1, 1), audio * 0.8,
+                        audio + np.random.default_rng(7).normal(0, 1 / 32768, len(audio)).astype(np.float32)):
+            other = self.read(changed)
+            other_missed, _ = unheard(audio, other.stamps)
+            if other_missed <= best_missed - 0.5 and len(other.text.split()) >= words + 3:
+                best, best_missed = other.text, other_missed
             if best_missed < SKIPPED_S:
                 break
-        log.info("Parakeet left %.1f s of voice unread from %.1f s; read again: %.1f s left, %d words instead of %d",
-                 missed, at, best_missed, len(best.split()), words)
         return best
-
-    def _readings_again(self, audio: np.ndarray, at: float):
-        """Other ways to read the same recording, each a function giving (words, timings)."""
-        yield lambda: self.read(np.clip(audio * 1.25, -1, 1))
-        yield lambda: self.read(audio + np.random.default_rng(7).normal(0, 1 / 32768, len(audio)).astype(np.float32))
-        yield lambda: self.read(audio * 0.8)
-
-        def in_two() -> tuple[str, list[float]]:  # the part it skipped read on its own
-            end = int(at * RATE)
-            cut = find_pause(audio[:end], not_before=0) or max(0, end - int(RATE * 0.5))
-            head, head_stamps = self.read(audio[:cut])
-            tail, tail_stamps = self.read(audio[cut:])
-            return f"{head} {tail}".strip(), head_stamps + [s + cut / RATE for s in tail_stamps]
-
-        yield in_two
 
 
 class Recorder:
@@ -252,6 +376,7 @@ class Dictation:
                 text = self.transcriber.text(audio)
             else:
                 text = self._live_text(audio)
+            keep_recording(audio, "laptop")
             self.on_final(normalize(text), seconds)
         except Exception as exc:
             log.exception("dictation")
