@@ -370,7 +370,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         }
         Tasks.run(io, () -> {
             try {
-                List<Orb> orbs = Orb.parse(Api.orbs(this, null).getJSONArray("orbs"));
+                List<Orb> orbs = Orb.parseAll(Api.orbs(this, null)); // asleep too: its chat reads the same
                 Orb found = Orb.find(orbs, id);
                 // the history again only when the orb changed (or more of it is asked): not every 2 s
                 String key = found == null ? "" : found.state + "|" + found.active + "|" + found.summary + "|"
@@ -663,6 +663,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 return "Kept as a note for your next prompt";
             case "attached":
                 return "Goes with your next prompt";
+            case "waking":
+                return Api.WAKING;
             default:
                 return m.optString("result");
         }
@@ -703,7 +705,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         for (int i = 0; i < peaks.length; i++) {
             peaks[i] = p.optInt(i);
         }
-        wave.set(peaks, Look.accent(this), Look.restBars(this), Look.accent(this));
+        wave.set(peaks, Look.accent(this), Look.restBars(this), Look.color(this, R.attr.oDot));
         wave.setLayoutParams(new LinearLayout.LayoutParams(dp(150), dp(30)));
         wave.setTag(clipKey);
         wave.setOnSeek(f -> { // touched or dragged: from there
@@ -930,7 +932,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         WaveView wave = new WaveView(this);
         JSONArray p = shape == null ? null : shape.optJSONArray("peaks");
         wave.set(p != null && p.length() > 0 ? ints(p) : wordWave(spoken),
-                orb != null ? Look.waveColor(this, orb.colors) : ink, Look.restBars(this), Look.accent(this)); // the agent's own colour
+                orb != null ? Look.waveColor(this, orb.colors) : ink, Look.restBars(this), Look.color(this, R.attr.oDot)); // the agent's own colour
         wave.setLayoutParams(new LinearLayout.LayoutParams(dp(150), dp(30)));
         wave.setTag(key);
         answerWaves.add(wave);
@@ -1201,14 +1203,14 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 byte[] body = new JSONObject().put("text", message).put("note", keep).toString().getBytes(StandardCharsets.UTF_8);
                 JSONObject reply = Api.post(app, "/api/orbs/" + Api.enc(orbId) + "/text", body, "application/json", 30_000);
                 String r = reply.optString("result");
-                result = "sent".equals(r) || "note".equals(r) ? r : Api.describe(reply);
+                result = "sent".equals(r) || "note".equals(r) || "waking".equals(r) ? r : Api.describe(reply);
             } catch (Exception e) {
                 result = "Not sent: the laptop can't be reached";
             }
             String done = result;
             Sent.update(app, orbId, at, null, done); // kept even if the chat closed meanwhile
             ui.post(() -> {
-                if (!"sent".equals(done) && !"note".equals(done)) {
+                if (!"sent".equals(done) && !"note".equals(done) && !"waking".equals(done)) {
                     toast(done);
                     text.setText(message); // not lost: back in the box
                 }

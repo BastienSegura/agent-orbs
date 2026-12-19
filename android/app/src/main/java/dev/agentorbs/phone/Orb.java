@@ -31,6 +31,7 @@ final class Orb {
     String step = ""; // while it works: the step of its task list under way ("": none)
     int stepNumber, steps; // that step's number, of how many
     String action = ""; // while it works: the last thing it did, in words
+    boolean asleep; // its thread is closed on the laptop: its chat reads as any other, a message wakes it
     final int[] colors = {0xFF0D7DFF, 0xFF47B8FF, 0xFFBDEDFF, 0xFFFAFCFA}; // deep, mid, light, cloud
 
     static List<Orb> parse(JSONArray array) throws JSONException {
@@ -84,6 +85,25 @@ final class Orb {
         return orbs;
     }
 
+    /**
+     * Every orb the laptop knows, awake or asleep (thread closed): all chats alike. A sleeping one
+     * is "idle", or "waking" while its thread reopens.
+     */
+    static List<Orb> parseAll(JSONObject reply) throws JSONException {
+        List<Orb> all = parse(reply.getJSONArray("orbs"));
+        JSONArray sleeping = reply.optJSONArray("asleep");
+        if (sleeping != null) {
+            List<Orb> asleep = parse(sleeping);
+            for (int i = 0; i < asleep.size(); i++) {
+                Orb o = asleep.get(i);
+                o.asleep = true;
+                o.state = sleeping.getJSONObject(i).optBoolean("waking") ? "waking" : "idle";
+                all.add(o);
+            }
+        }
+        return all;
+    }
+
     static Orb find(List<Orb> orbs, String id) {
         for (Orb orb : orbs) {
             if (orb.id.equals(id)) {
@@ -124,6 +144,9 @@ final class Orb {
                 break;
             case "waiting":
                 label = "Waiting for you";
+                break;
+            case "waking":
+                label = "Waking on the laptop…";
                 break;
             default:
                 label = "";

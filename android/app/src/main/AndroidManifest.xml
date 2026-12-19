@@ -43,6 +43,10 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".ArchivedActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".OrbActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"
             android:exported="false"

@@ -84,12 +84,15 @@ final class Sent {
         if (message.startsWith("Kept as a note")) {
             return "note";
         }
+        if (Api.WAKING.equals(message)) {
+            return "waking";
+        }
         return message;
     }
 
     /** It reached the laptop (or is still on its way). */
     static boolean delivered(JSONObject m) {
         String r = m.optString("result");
-        return r.isEmpty() || "sent".equals(r) || "note".equals(r) || "attached".equals(r);
+        return r.isEmpty() || "sent".equals(r) || "note".equals(r) || "attached".equals(r) || "waking".equals(r);
     }
 }

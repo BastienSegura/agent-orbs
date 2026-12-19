@@ -140,6 +140,25 @@ final class Api {
         return prefs(c).getBoolean("autospeak-" + id, false);
     }
 
+    static final String WAKING = "Waking it on the laptop: it gets this once it's back";
+
+    /** Hidden from the list on this phone (archived), with the answer it had then; a newer one brings it back. */
+    static boolean archived(Context c, String id) {
+        return prefs(c).contains("archived-" + id);
+    }
+
+    static void archive(Context c, String id, String voice, boolean on) {
+        if (on) {
+            prefs(c).edit().putString("archived-" + id, voice == null ? "" : voice).putBoolean("float-" + id, false).apply();
+        } else {
+            prefs(c).edit().remove("archived-" + id).apply();
+        }
+    }
+
+    static String archivedVoice(Context c, String id) {
+        return prefs(c).getString("archived-" + id, "");
+    }
+
     /** No notification for this orb's answers (its profile's switch). */
     static boolean muted(Context c, String id) {
         return prefs(c).getBoolean("mute-" + id, false);
@@ -169,6 +188,10 @@ final class Api {
                 return "This session can't take messages";
             case "attached":
                 return "Attached: it goes with your next prompt";
+            case "waking":
+                return WAKING;
+            case "cannot wake":
+                return "Its thread is closed on the laptop, and it can't be reopened from here";
             default:
                 return "Not sent";
         }

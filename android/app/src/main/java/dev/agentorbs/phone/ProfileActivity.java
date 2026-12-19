@@ -138,7 +138,7 @@ public class ProfileActivity extends Activity {
         }
         Tasks.run(io, () -> {
             try {
-                List<Orb> orbs = Orb.parse(Api.orbs(this, null).getJSONArray("orbs"));
+                List<Orb> orbs = Orb.parseAll(Api.orbs(this, null));
                 Orb found = Orb.find(orbs, id);
                 if (palettes == null) {
                     Api.Reply reply = Api.call(this, "GET", "/api/palettes", null, null, 20_000);

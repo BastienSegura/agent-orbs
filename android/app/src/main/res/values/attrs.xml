@@ -20,6 +20,8 @@
     <attr name="oChipOn" format="color" />
     <attr name="oCardStroke" format="color" />
     <!-- a file's tile, where it has no picture: the same for every orb -->
+    <!-- the dot on a voice message: where it is, the same for everyone -->
+    <attr name="oDot" format="color" />
     <attr name="oTileA" format="color" />
     <attr name="oTileB" format="color" />
     <!-- light backgrounds: the orbs' text uses their deep tone, not their light one -->

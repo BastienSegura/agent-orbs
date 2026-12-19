@@ -27,6 +27,7 @@
         <item name="oCodeText">#E3E7EE</item>
         <item name="oChipOn">#2E3442</item>
         <item name="oCardStroke">#00000000</item>
+        <item name="oDot">#B4B9C2</item>
         <item name="oTileA">#2B3A58</item>
         <item name="oTileB">#1C2436</item>
         <item name="oLight">false</item>
@@ -75,6 +76,7 @@
         <item name="oCodeText">#E3E7EE</item>
         <item name="oChipOn">#2E3442</item>
         <item name="oCardStroke">#00000000</item>
+        <item name="oDot">#B4B9C2</item>
         <item name="oTileA">#2B3A58</item>
         <item name="oTileB">#1C2436</item>
         <item name="oLight">false</item>
@@ -112,6 +114,7 @@
         <item name="oCodeText">#1E2430</item>
         <item name="oChipOn">#DCE3F0</item>
         <item name="oCardStroke">#DDE1E8</item>
+        <item name="oDot">#4A4E55</item>
         <item name="oTileA">#E3EBFD</item>
         <item name="oTileB">#C8D8FA</item>
         <item name="oLight">true</item>

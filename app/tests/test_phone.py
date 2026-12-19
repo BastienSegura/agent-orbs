@@ -597,3 +597,29 @@ def test_a_queued_message_waits_for_the_next_prompt_even_when_idle(manager):
     notes = [item for _p, item in manager.staged("s1")]
     assert notes == [{"kind": "said", "text": "Also check the colours", "queued": True, "at": notes[0]["at"]}]
     assert not (paths.INBOX / "s1.json").exists()  # nothing sent: no turn starts
+
+
+def test_a_sleeping_orb_is_woken_by_a_message_and_gets_it_once_back(manager, monkeypatch):
+    (paths.JOINED / "z1.json").write_text('{"id": "z1"}', encoding="utf-8")  # joined, no session: asleep
+    (paths.INBOX / "z1.json").unlink(missing_ok=True)
+    woken = []
+    monkeypatch.setattr(manager, "phone_wake", lambda sid: woken.append(sid) or "waking")
+    assert manager.phone_deliver("z1", "Are you there?", 2.0) == "waking" and woken == ["z1"]
+    assert manager.phone_deliver("z1", "One more thing.", 0.0) == "waking"
+    assert manager.phone_deliver("z1", "Keep this for later.", 0.0, keep=True) == "note"  # queued: nothing to wake
+    assert [i["text"] for _p, i in manager.staged("z1")] == ["Keep this for later."]
+    write_session("z1", working=False, notes=True)  # its thread is back
+    manager._poll()
+    sent = json.loads((paths.INBOX / "z1.json").read_text(encoding="utf-8"))
+    assert sent["text"] == "Are you there?\n\nOne more thing."
+
+
+def test_a_sleeping_orb_s_answers_play_from_the_kept_voices(manager):
+    (paths.JOINED / "z2.json").write_text('{"id": "z2"}', encoding="utf-8")
+    paths.HISTORY.mkdir(parents=True, exist_ok=True)
+    (paths.HISTORY / "z2.json").write_text(json.dumps({"items": [
+        {"id": "t9", "at": 1, "prompt": "", "spoken": "All done, sir.", "reply": "All done, sir."}]}), encoding="utf-8")
+    manager._keep_voice(manager._item("t9", "All done, sir.").render_key, np.zeros(2400, dtype=np.float32))
+    state, wav = manager.phone_audio("z2", "t9")
+    assert state == "ready" and wav[:4] == b"RIFF"
+    assert manager.phone_audio("z2", "")[0] == "ready"  # its last answer

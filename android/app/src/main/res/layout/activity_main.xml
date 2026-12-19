@@ -17,6 +17,7 @@
         android:paddingBottom="4dp">
 
         <TextView
+            android:id="@+id/heading"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
@@ -68,12 +69,13 @@
     </LinearLayout>
 
     <TextView
+        android:id="@+id/tip"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:paddingStart="20dp"
         android:paddingEnd="20dp"
         android:paddingBottom="6dp"
-        android:text="Tap to open the chat · hold to talk at once"
+        android:text="Tap to open the chat · hold for more"
         android:textColor="?attr/oFaint"
         android:textSize="12sp" />
 

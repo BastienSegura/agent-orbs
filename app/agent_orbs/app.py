@@ -169,6 +169,7 @@ class Manager(QObject):
         self.orbs: dict[str, Orb] = {}
         self.dying: list[Orb] = []
         self.audio: dict[str, dict[str, np.ndarray]] = {}
+        self._after_wake: dict[str, tuple[list[str], float]] = {}  # messages for sleeping orbs, sent once awake
         self.in_flight: dict[str, set[str]] = {}  # per orb, the voices being made (an answer's, the last one's...)
         self.want_play: dict[str, Item] = {}
         self.voices: dict[str, Voice] = {}
@@ -287,6 +288,7 @@ class Manager(QObject):
             if not orb.dragging and QGuiApplication.screenAt(orb.center_global().toPoint()) is None:
                 self._place(orb, self._free_slot(exclude=orb))
         self._check_deliveries()
+        self._deliver_after_wake()
         self.first_poll = False
 
     def _upsert(self, session: Session) -> None:
@@ -1411,7 +1413,7 @@ class Manager(QObject):
         phone fetches it ahead, it isn't heard yet."""
         session = self.folder.sessions.get(sid)
         if session is None or sid not in self.orbs:
-            return "none", None
+            return self._asleep_audio(sid, entry)
         item = self.item_for(session)
         if entry and (item is None or item.key != entry):
             old = next((e for e in self.phone_history(sid) if e.get("id") == entry), None)
@@ -1431,6 +1433,31 @@ class Manager(QObject):
             self._heard_on_phone(sid, item)
         log.info("phone: %s %s", "played" if mark else "fetched ahead", sid)
         return "ready", wav_bytes(samples, SPEECH_RATE)
+
+    def _asleep_audio(self, sid: str, entry: str) -> tuple[str, bytes | None]:
+        """A sleeping orb's answer (entry, else its last): its voice as kept on disk, else made
+        now (the orb needn't be awake for that)."""
+        if not self._asleep(sid):
+            return "none", None
+        items = self.phone_history(sid)
+        old = next((e for e in items if e.get("id") == entry), None) if entry else (items[-1] if items else None)
+        spoken = str((old or {}).get("spoken") or "")
+        if not spoken:
+            return "none", None
+        replay = self._item("replay", spoken)
+        for item in (self._item(str(old.get("id") or ""), spoken), replay):
+            samples = self.audio.get(sid, {}).get(item.render_key)
+            kept = self._voice_file(item.render_key)
+            if samples is None and kept.exists():
+                try:
+                    samples = np.load(kept).astype(np.float32) / 32767.0
+                except (OSError, ValueError):
+                    samples = None
+            if samples is not None:
+                log.info("phone: voice for %s (asleep)", sid)
+                return "ready", wav_bytes(samples, SPEECH_RATE)
+        self._ensure_audio(sid, replay)
+        return "pending", None
 
     def _heard_on_phone(self, sid: str, item: Item) -> None:
         now = time.time()
@@ -1462,16 +1489,52 @@ class Manager(QObject):
             log.info("phone: read %s", sid)
         return "read"
 
+    def _asleep(self, sid: str) -> bool:
+        """An orb whose thread is closed: no session, but joined (its history and notes stay)."""
+        return sid not in self.orbs and (paths.JOINED / f"{sid}.json").exists()
+
+    def _deliver_asleep(self, sid: str, text: str, seconds: float, keep: bool) -> str:
+        """A message for a sleeping orb: queued, it waits as a note (nothing to wake); sent, it
+        wakes the orb (its thread reopens in the Claude app) and goes once the orb is back."""
+        if not self._asleep(sid):
+            return "gone"
+        if seconds:
+            self._log_transcript(sid, text, seconds)
+        if keep:
+            self._write_note(sid, {"kind": "said", "text": text, "queued": True})
+            log.info("phone: queued for %s (asleep)", sid)
+            return "note"
+        woke = self.phone_wake(sid)
+        if woke not in ("waking", "awake"):
+            return "cannot wake"
+        texts, since = self._after_wake.get(sid, ([], time.time()))
+        self._after_wake[sid] = ([*texts, text], since)
+        log.info("phone: waking %s for a message", sid)
+        return "waking"
+
+    def _deliver_after_wake(self) -> None:
+        """Messages sent from the phone to a sleeping orb: delivered once its thread is back
+        (in one prompt, if several), or to the clipboard if it didn't wake in three minutes."""
+        for sid, (texts, since) in list(self._after_wake.items()):
+            session = self.folder.sessions.get(sid)
+            if sid in self.orbs and session is not None and session.dictation == "inbox":
+                del self._after_wake[sid]
+                log.info("woken: %d message(s) delivered to %s", len(texts), sid)
+                self._deliver(sid, "\n\n".join(texts))
+            elif time.time() - since > 180:
+                del self._after_wake[sid]
+                self._delivery_failed(sid, "\n\n".join(texts), "the orb didn't wake")
+
     def phone_deliver(self, sid: str, text: str, seconds: float, keep: bool = False) -> str:
         """Like dictation: sent at once, or a note while the session works. keep: queued on
         purpose, a note for my next prompt even when the session is idle (adds to what it knows
         without starting a turn, like a photo)."""
         text = text.strip()
         session = self.folder.sessions.get(sid)
-        if session is None or sid not in self.orbs:
-            return "gone"
         if not text:
             return "empty"
+        if session is None or sid not in self.orbs:
+            return self._deliver_asleep(sid, text, seconds, keep)
         if session.dictation != "inbox":
             return "unsupported"
         if seconds:
@@ -1487,7 +1550,7 @@ class Manager(QObject):
         return result
 
     def phone_attach(self, sid: str, data: bytes, ext: str) -> bool:
-        if not data or not self.can_stage(sid):
+        if not data or not (self.can_stage(sid) or self._asleep(sid)):  # asleep: it waits for the next prompt
             return False
         folder = paths.ATTACHMENTS / sid
         folder.mkdir(parents=True, exist_ok=True)
