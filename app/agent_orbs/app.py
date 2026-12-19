@@ -1440,33 +1440,10 @@ class Manager(QObject):
 
     @staticmethod
     def phone_icon(size: int) -> bytes:
-        """The home-screen icon: one orb on the app's dark background."""
-        from PySide6.QtCore import QBuffer, QByteArray, QIODevice
-        from PySide6.QtGui import QPainter, QRadialGradient
+        """The home-screen icon: the app's orb on its night backdrop (agent_orbs/icon.py)."""
+        from . import icon
 
-        image = QImage(size, size, QImage.Format.Format_ARGB32)
-        image.fill(QColor("#0f1115"))
-        p = QPainter(image)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        deep, mid, light, cloud = look.palette("blue")
-        c, r = size / 2, size * 0.30
-        glow = QRadialGradient(QPointF(c, c), r * 1.6)
-        glow.setColorAt(0.55, QColor(mid.red(), mid.green(), mid.blue(), 120))
-        glow.setColorAt(1.0, QColor(mid.red(), mid.green(), mid.blue(), 0))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(glow)
-        p.drawEllipse(QPointF(c, c), r * 1.6, r * 1.6)
-        body = QRadialGradient(QPointF(c - r * 0.32, c - r * 0.4), r * 1.35)
-        for at, colour in ((0.0, cloud), (0.22, light), (0.55, mid), (1.0, deep)):
-            body.setColorAt(at, colour)
-        p.setBrush(body)
-        p.drawEllipse(QPointF(c, c), r, r)
-        p.end()
-        data = QByteArray()
-        buffer = QBuffer(data)
-        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-        image.save(buffer, "PNG")
-        return bytes(data.data())
+        return icon.png(size)
 
     def pair_phone(self) -> None:
         """A six-digit code for five minutes, to type on the phone."""

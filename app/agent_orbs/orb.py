@@ -46,6 +46,25 @@ FLOURISH_S = 1.35
 BLACK = QColor(0, 0, 0)
 
 
+def droplet(radius: float, wob: float, phi: float, s: float, angles: list[float] = _ANGLES) -> QPainterPath:
+    """The orb's outline: a circle that wobbles with its seed s and the time phi."""
+    path = QPainterPath()
+    for i, th in enumerate(angles):
+        wave = (
+            math.sin(2 * th + 0.42 * phi + s)
+            + 0.60 * math.sin(3 * th - 0.30 * phi + 1.7 * s)
+            + 0.28 * math.cos(4 * th + 0.22 * phi - 0.9 * s)
+        )
+        rr = radius * (1 + wob * 0.5 * wave)
+        point = QPointF(rr * math.cos(th), -rr * math.sin(th))
+        if i == 0:
+            path.moveTo(point)
+        else:
+            path.lineTo(point)
+    path.closeSubpath()
+    return path
+
+
 def _ease(current: float, target: float, rate: float, dt: float) -> float:
     return current + (target - current) * min(1.0, rate * dt)
 
@@ -309,22 +328,7 @@ class Orb(QWidget):
 
     # drawing ---------------------------------------------------------------
     def _droplet(self, radius: float, wob: float, phi: float) -> QPainterPath:
-        s = self.seed
-        path = QPainterPath()
-        for i, th in enumerate(_ANGLES):
-            wave = (
-                math.sin(2 * th + 0.42 * phi + s)
-                + 0.60 * math.sin(3 * th - 0.30 * phi + 1.7 * s)
-                + 0.28 * math.cos(4 * th + 0.22 * phi - 0.9 * s)
-            )
-            rr = radius * (1 + wob * 0.5 * wave)
-            point = QPointF(rr * math.cos(th), -rr * math.sin(th))
-            if i == 0:
-                path.moveTo(point)
-            else:
-                path.lineTo(point)
-        path.closeSubpath()
-        return path
+        return droplet(radius, wob, phi, self.seed)
 
     def paintEvent(self, _event) -> None:
         now = time.monotonic()

@@ -83,18 +83,19 @@ def _smoothstep(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
 class Sky:
     """One orb's texture. `render` returns a 72 x 72 QImage for this frame."""
 
-    def __init__(self, seed: float, broad: bool) -> None:
+    def __init__(self, seed: float, broad: bool, grid: int = GRID) -> None:
         self.seed = seed
         self.broad = broad
-        coords = (np.arange(GRID, dtype=np.float32) + 0.5) / GRID * 2 - 1
+        self.grid = grid  # finer for a large still picture, like the app icon
+        coords = (np.arange(grid, dtype=np.float32) + 0.5) / grid * 2 - 1
         x, y = np.meshgrid(coords, -coords)  # y points up
         self.x, self.y = x, y
         z = np.sqrt(np.maximum(0.0, 1 - np.minimum(x * x + y * y, 0.99)))
         dome = 1.25 - 0.35 * z  # tighter at the centre
         self.sx, self.sy = (x * dome).astype(np.float32), (y * dome).astype(np.float32)
-        py, px = np.meshgrid(np.arange(GRID), np.arange(GRID), indexing="ij")
+        py, px = np.meshgrid(np.arange(grid), np.arange(grid), indexing="ij")
         self.grain = ((_hash_u32(px, py) - 0.5) * 0.018).astype(np.float32)
-        self._rgb = np.empty((GRID, GRID, 4), dtype=np.uint8)
+        self._rgb = np.empty((grid, grid, 4), dtype=np.uint8)
         self._rgb[..., 3] = 255
         self._image: QImage | None = None
 
@@ -123,7 +124,7 @@ class Sky:
         v = np.clip(v + self.grain, 0, 1)
         self._colorize(v, stops)
         if self._image is None:
-            self._image = QImage(self._rgb.data, GRID, GRID, GRID * 4, QImage.Format.Format_RGBX8888)
+            self._image = QImage(self._rgb.data, self.grid, self.grid, self.grid * 4, QImage.Format.Format_RGBX8888)
         return self._image
 
     def _colorize(self, v: np.ndarray, stops: list[QColor]) -> None:
