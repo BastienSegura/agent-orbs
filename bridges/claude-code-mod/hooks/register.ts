@@ -468,15 +468,18 @@ async function restore($: Engine): Promise<void> {
   if (S.replyId !== undefined || S.spoken !== undefined || S.lastPrompt) return // not a fresh module
   const saved = await readJson($, file('sessions', `${S.sid}.json`))
   if (!saved) return
-  if (typeof saved.title === 'string' && saved.title !== S.name) S.modelTitle = saved.title
-  if (typeof saved.lastPrompt === 'string') S.lastPrompt = saved.lastPrompt
-  if (typeof saved.promptAt === 'number') S.promptAt = saved.promptAt
-  S.turnPrompt = asAsked(saved.turnPrompt)
-  S.replyPrompt = asAsked(saved.replyPrompt)
-  if (typeof saved.replyId === 'string') S.replyId = saved.replyId
-  if (typeof saved.replyText === 'string') S.replyText = saved.replyText
+  // Only what is still unset: while the file was read, the reload's own tool (orb_say) may have
+  // run and set the new spoken version. Taking the file's older one over it relabelled the last
+  // answer's words as the new answer's (19/12/2026, 20:45).
+  if (typeof saved.title === 'string' && saved.title !== S.name && !S.modelTitle) S.modelTitle = saved.title
+  if (typeof saved.lastPrompt === 'string' && !S.lastPrompt) S.lastPrompt = saved.lastPrompt
+  if (typeof saved.promptAt === 'number' && !S.promptAt) S.promptAt = saved.promptAt
+  S.turnPrompt ??= asAsked(saved.turnPrompt)
+  S.replyPrompt ??= asAsked(saved.replyPrompt)
+  if (typeof saved.replyId === 'string' && S.replyId === undefined) S.replyId = saved.replyId
+  if (typeof saved.replyText === 'string' && !S.replyText) S.replyText = saved.replyText
   const spoken = saved.spoken as Partial<Spoken> | null | undefined
-  if (typeof spoken?.turnId === 'string' && typeof spoken.text === 'string') {
+  if (typeof spoken?.turnId === 'string' && typeof spoken.text === 'string' && S.spoken === undefined) {
     S.spoken = { turnId: spoken.turnId, text: spoken.text }
   }
   // a turn under way: only from a fresh file, never from one a crash left behind
