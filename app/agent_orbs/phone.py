@@ -375,9 +375,10 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
             until = time.monotonic() + min(WAIT_S, float(params.get("timeout", WAIT_S) or WAIT_S))
             while True:
                 orbs = server.call(manager.phone_orbs)
-                sig = hashlib.sha1(json.dumps(orbs, sort_keys=True).encode()).hexdigest()[:16]
+                asleep = server.call(manager.asleep)  # closed threads, to wake
+                sig = hashlib.sha1(json.dumps([orbs, asleep], sort_keys=True).encode()).hexdigest()[:16]
                 if not waited or sig != waited or time.monotonic() >= until:
-                    return {"orbs": orbs, "sig": sig, "apk": APK.exists(), "app": app_version()}
+                    return {"orbs": orbs, "asleep": asleep, "sig": sig, "apk": APK.exists(), "app": app_version()}
                 time.sleep(1.0)
 
         # checks ------------------------------------------------------------
@@ -533,6 +534,12 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 else:
                     result = server.call(manager.phone_clear_notes, sid)
                 return self._json(200, {"result": result})
+            if path == "/api/wake-all":  # every sleeping orb, one after the other
+                return self._json(200, {"result": "waking", "count": server.call(manager.phone_wake_all)})
+            match = re.fullmatch(r"/api/orbs/([^/]+)/(wake|forget)", path)
+            if match:  # a sleeping orb: reopen its thread in the Claude app, or remove it
+                act = manager.phone_wake if match.group(2) == "wake" else manager.phone_forget
+                return self._json(200, {"result": server.call(act, unquote(match.group(1)))})
             match = re.fullmatch(r"/api/orbs/([^/]+)/(heard|read)", path)
             if match:
                 voice = str(json.loads(body or b"{}").get("voice", ""))

@@ -84,6 +84,19 @@
           background: var(--panel); color: var(--text); outline: none; }
   #pair-go { padding: 15px; border-radius: 14px; background: #3d6fff; font-size: 17px; font-weight: 600; }
 
+  #asleep { padding: 6px 12px 48px; }
+  .sleep-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 4px; }
+  .sleep-head h2 { margin: 0; font-size: 19px; font-weight: 650; }
+  .sleep-hint { margin: 0 8px 12px; font-size: 13px; color: var(--faint); line-height: 1.45; }
+  #wake-all { padding: 9px 16px; border-radius: 12px; background: #3d6fff; font-size: 15px; font-weight: 600; }
+  #wake-all:disabled { opacity: 0.45; }
+  #sleep-list { display: flex; flex-direction: column; gap: 8px; }
+  .row.sleeping { cursor: default; }
+  .row.sleeping .orb { opacity: 0.55; filter: saturate(0.7); }
+  .row .when { font-size: 12px; color: var(--faint); }
+  .wake { flex: none; padding: 9px 14px; border-radius: 12px; background: var(--panel2); font-size: 15px; font-weight: 600; }
+  .wake:disabled { opacity: 0.5; }
+  .forget { flex: none; width: 34px; height: 34px; border-radius: 10px; color: var(--faint); font-size: 18px; }
   #toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 24px); transform: translateX(-50%);
            background: #2b303b; color: var(--text); padding: 11px 16px; border-radius: 12px; font-size: 14px;
            max-width: 88vw; opacity: 0; transition: opacity 0.25s; pointer-events: none; }
@@ -103,6 +116,11 @@
   <header><h1>Orbs</h1><span class="link" id="link">connecting…</span></header>
   <a id="get-app" href="/orbs.apk" hidden>Get the Android app: notifications, and more</a>
   <main id="list"></main>
+  <section id="asleep" hidden>
+    <div class="sleep-head"><h2>Asleep</h2><button id="wake-all">Wake all</button></div>
+    <p class="sleep-hint">Their thread is closed. Wake reopens it in the Claude app on the laptop; its orb comes back in about ten seconds.</p>
+    <div id="sleep-list"></div>
+  </section>
 </div>
 
 <section id="detail" hidden>
@@ -149,6 +167,7 @@ const fromLink = new URLSearchParams(location.hash.slice(1)).get('token')
 if (fromLink) { token = fromLink; localStorage.setItem('orbs-token', token); history.replaceState(null, '', '/') }
 
 let orbs = []
+let asleep = []
 let openId = null
 let lastStates = {}
 let player = new Audio()
@@ -205,7 +224,8 @@ function renderList() {
   if (!orbs.length) {
     const empty = document.createElement('div')
     empty.className = 'empty'
-    empty.textContent = 'No orbs right now. Give a session an orb on the laptop with $orb.'
+    empty.textContent = asleep.length ? 'No orb is awake. Wake them below.'
+      : 'No orbs right now. Give a session an orb on the laptop with $orb.'
     list.append(empty)
     return
   }
@@ -236,6 +256,82 @@ function renderList() {
   }
 }
 
+function ago(seconds) {
+  if (!seconds) return ''
+  const m = Math.max(0, Math.round((Date.now() / 1000 - seconds) / 60))
+  if (m < 60) return m <= 1 ? 'active a minute ago' : `active ${m} minutes ago`
+  const h = Math.round(m / 60)
+  if (h < 48) return h === 1 ? 'active an hour ago' : `active ${h} hours ago`
+  return `active ${Math.round(h / 24)} days ago`
+}
+
+// orbs whose thread is closed: wake one or all (the laptop reopens the thread in the Claude app)
+function renderAsleep() {
+  $('#asleep').hidden = !asleep.length
+  const list = $('#sleep-list')
+  list.replaceChildren()
+  const wakeable = asleep.filter(o => o.wake && !o.archived && !o.waking)
+  $('#wake-all').disabled = !wakeable.length
+  for (const o of asleep) {
+    const row = document.createElement('div')
+    row.className = 'row sleeping'
+    const dot = document.createElement('span')
+    dot.className = 'orb'
+    paintOrb(dot, { ...o, state: 'idle' })
+    const text = document.createElement('span')
+    text.className = 'text'
+    const title = document.createElement('span')
+    title.className = 'title'
+    title.textContent = o.title
+    const when = document.createElement('span')
+    when.className = 'when'
+    when.textContent = [o.archived ? 'archived thread' : '', o.wake ? '' : 'no link: reopen its session yourself', ago(o.active)]
+      .filter(Boolean).join(' · ')
+    const summary = document.createElement('span')
+    summary.className = 'summary'
+    summary.textContent = o.summary
+    text.append(title)
+    if (when.textContent) text.append(when)
+    if (o.summary) text.append(summary)
+    const go = document.createElement('button')
+    go.className = 'wake'
+    go.textContent = o.waking ? 'Waking…' : 'Wake'
+    go.disabled = !o.wake || o.waking
+    go.onclick = () => wakeOrb(o, go)
+    const drop = document.createElement('button')
+    drop.className = 'forget'
+    drop.textContent = '×'
+    drop.title = 'Remove this orb'
+    drop.onclick = () => forgetOrb(o)
+    row.append(dot, text, go, drop)
+    list.append(row)
+  }
+}
+
+async function wakeOrb(o, button) {
+  button.disabled = true
+  button.textContent = 'Waking…'
+  try {
+    const data = await (await api(`/api/orbs/${encodeURIComponent(o.id)}/wake`, { method: 'POST' })).json()
+    const said = { waking: `Waking ${o.title}: back in about ten seconds`, awake: `${o.title} is awake`,
+                   'no link': 'No link to its thread: reopen it on the laptop', gone: 'That orb was removed' }
+    toast(said[data.result] || data.result)
+  } catch (err) {
+    toast('The laptop can\'t be reached')
+  }
+  refresh()
+}
+
+async function forgetOrb(o) {
+  if (!confirm(`Remove the orb of "${o.title}"? Its thread stays in the Claude app, without an orb.`)) return
+  try {
+    await api(`/api/orbs/${encodeURIComponent(o.id)}/forget`, { method: 'POST' })
+  } catch (err) {
+    toast('The laptop can\'t be reached')
+  }
+  refresh()
+}
+
 function renderDetail() {
   const o = orbs.find(x => x.id === openId)
   if (!o) return
@@ -255,10 +351,11 @@ async function refresh() {
   try {
     const res = await api('/api/orbs')
     const data = await res.json()
-    const signature = JSON.stringify(data.orbs || [])
+    const signature = JSON.stringify([data.orbs || [], data.asleep || []])
     const changed = signature !== refresh.last
     refresh.last = signature
     orbs = data.orbs || []
+    asleep = data.asleep || []
     $('#get-app').hidden = !data.apk
     $('#link').textContent = 'connected'
     $('#link').classList.remove('down')
@@ -271,6 +368,11 @@ async function refresh() {
     }
     if (changed) { // redrawn only when something changed: a tap is never lost
       renderList()
+      renderAsleep()
+      if (location.hash === '#asleep' && asleep.length && !refresh.scrolled) {
+        refresh.scrolled = true
+        $('#asleep').scrollIntoView({ block: 'start' })
+      }
       if (openId) renderDetail()
     }
   } catch (err) {
@@ -289,6 +391,16 @@ function openOrb(id) {
 }
 
 $('#back').onclick = () => { if (rec) stopRec(false); openId = null; show('home') }
+$('#wake-all').onclick = async () => {
+  $('#wake-all').disabled = true
+  try {
+    const data = await (await api('/api/wake-all', { method: 'POST' })).json()
+    toast(data.count ? `Waking ${data.count} orb${data.count > 1 ? 's' : ''}, one every few seconds` : 'Nothing to wake')
+  } catch (err) {
+    toast('The laptop can\'t be reached')
+  }
+  refresh()
+}
 $('#text').oninput = () => { if (openId) localStorage.setItem('draft-' + openId, $('#text').value) }
 
 // listening: the laptop makes the voice if it hasn't yet

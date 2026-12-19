@@ -21,12 +21,12 @@ from typing import NamedTuple
 
 import numpy as np
 from PySide6.QtCore import QLockFile, QMimeData, QObject, QPointF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QColor, QCursor, QGuiApplication, QImage
+from PySide6.QtGui import QAction, QColor, QCursor, QDesktopServices, QGuiApplication, QImage
 from PySide6.QtWidgets import (
     QApplication, QHBoxLayout, QInputDialog, QLabel, QMenu, QSlider, QWidget, QWidgetAction,
 )
 
-from . import look, native, paths, procs
+from . import look, native, paths, procs, wake
 from .artifacts import Artifacts
 from .audio import Player, Voice
 from .bridge.common import write_instructions
@@ -134,6 +134,9 @@ class Manager(QObject):
         self._clean_voices()
         self.artifacts = Artifacts()
         self.artifacts.clean()
+        self.waker = wake.Waker()
+        self._threads: dict[str, dict] = {}
+        self._threads_at = -1e9
         self.phone: PhoneServer | None = None
         phone = self.config.data.get("phone") or {}
         if phone.get("enabled"):
@@ -172,6 +175,8 @@ class Manager(QObject):
         self._heartbeat()
         self._poll()
         QTimer.singleShot(3000, self._preload_stt)
+        if "--login" in sys.argv:  # started by Windows at login (agent_orbs.login)
+            QTimer.singleShot(8000, self._login_page)
         screens = QGuiApplication.instance()
         if screens is not None:
             screens.aboutToQuit.connect(self.pad.stop)  # no motor left running
@@ -1211,6 +1216,7 @@ class Manager(QObject):
                 # for its profile on the phone
                 "name": str(self.state.get(sid).get("name") or ""),  # the name I gave it, if any
                 "palette": orb.color_name,
+                "theme": self._theme_for(sid),  # clouds or spiral, as drawn on the laptop
                 "folder": session.folder,
                 "agent": session.agent,
                 "since": int(session.pid_started or 0),  # epoch s: when its session started
@@ -1259,6 +1265,87 @@ class Manager(QObject):
             return "gone"
         self.clear_notes(sid)
         return "cleared"
+
+    # sleeping orbs: their thread is closed; waking reopens it in the Claude app -----------------
+    def asleep(self) -> list[dict]:
+        """The orbs whose session is closed, the most recently active first: what
+        the wake page lists. `wake`: the Claude app has a link to its thread."""
+        if time.monotonic() - self._threads_at > 10:  # the Claude app's records, read again now and then
+            self._threads, self._threads_at = wake.threads(), time.monotonic()
+        threads = self._threads
+        out = []
+        for path in paths.JOINED.glob("*.json"):
+            sid = path.stem
+            if sid in self.orbs:
+                continue
+            saved = self.state.get(sid)
+            thread = threads.get(sid) or {}
+            joined = read_json(path) or {}
+            name = saved.get("name") if isinstance(saved.get("name"), str) else ""
+            folder = os.path.basename(str(joined.get("cwd") or "").rstrip("\\/"))
+            colour = saved.get("color") if saved.get("color") in look.PALETTES else "blue"
+            out.append({
+                "id": sid,
+                "title": (name or "").strip() or thread.get("title") or folder or "Agent session",
+                "colors": [c.name() for c in look.palette(colour)],
+                "theme": self._theme_for(sid),
+                "summary": str(saved.get("lastSpoken") or ""),
+                "active": int(float(saved.get("active") or saved.get("seen") or 0)),  # epoch s
+                "folder": folder,
+                "wake": bool(thread.get("local")),
+                "archived": bool(thread.get("archived")),
+                "waking": self.waker.waking(sid),
+            })
+        out.sort(key=lambda o: -o["active"])
+        return out
+
+    def phone_wake(self, sid: str) -> str:
+        if sid in self.orbs:
+            return "awake"
+        if not (paths.JOINED / f"{sid}.json").exists():
+            return "gone"
+        thread = wake.threads().get(sid)
+        if not thread or not thread.get("local"):
+            return "no link"  # not a thread of the Claude app (a terminal session): reopen it there
+        self.waker.wake(sid, thread["local"])
+        log.info("waking %s (thread %s)", sid, thread["local"])
+        return "waking"
+
+    def phone_wake_all(self) -> int:
+        """Every sleeping orb with a link, archived threads left out, one every few
+        seconds: each opened thread brings the Claude app's window to it."""
+        todo = [o["id"] for o in self.asleep() if o["wake"] and not o["archived"] and not o["waking"]]
+        for n, sid in enumerate(todo):
+            self.waker.asked[sid] = time.time()  # shown as waking at once
+            QTimer.singleShot(int(n * wake.Waker.GAP_S * 1000), lambda sid=sid: self.phone_wake(sid))
+        log.info("waking %d orbs", len(todo))
+        return len(todo)
+
+    def phone_forget(self, sid: str) -> str:
+        """A sleeping orb removed: its thread, when reopened, has no orb."""
+        if sid in self.orbs:
+            return "awake"
+        (paths.JOINED / f"{sid}.json").unlink(missing_ok=True)
+        self.clear_notes(sid)
+        log.info("sleeping orb %s removed", sid)
+        return "removed"
+
+    def wake_page(self) -> None:
+        """The wake page in the browser, at this laptop's Tailscale address."""
+        address = self._phone_address()
+        if address.startswith("https://"):
+            QDesktopServices.openUrl(QUrl(address + "/#asleep"))
+            log.info("wake page opened in the browser")
+
+    def _login_page(self, tries: int = 0) -> None:
+        """Started by Windows at login: the wake page opens if orbs are asleep,
+        once Tailscale is up (it may start after the orb app)."""
+        if not self.asleep():
+            return
+        if not self._phone_address().startswith("https://") and tries < 24:
+            QTimer.singleShot(5000, lambda: self._login_page(tries + 1))
+            return
+        self.wake_page()
 
     def phone_history(self, sid: str) -> list[dict]:
         path = paths.HISTORY / f"{sid}.json"
@@ -1534,6 +1621,7 @@ class Manager(QObject):
         private_act.setCheckable(True)
         private_act.setChecked(self.private)
         private_act.setVisible(native.CAN_HIDE_FROM_CAPTURE)
+        wake_act = menu.addAction("Wake page…")  # sleeping orbs, and waking them
         quit_act = menu.addAction("Quit orbs")
 
         self.menu_open = sid
@@ -1584,6 +1672,8 @@ class Manager(QObject):
             self.config.set("private", private_act.isChecked())
             for widget in [*self.orbs.values(), self.card, self.pad_menu, self.reply_box]:
                 widget.apply_private(self.private)
+        elif chosen is wake_act:
+            self.wake_page()
         elif chosen is quit_act:
             QApplication.quit()
 

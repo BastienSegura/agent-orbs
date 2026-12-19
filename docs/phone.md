@@ -41,6 +41,10 @@ A small native app does the same, plus a **notification when an orb has a new an
 | --- | --- |
 | `POST /api/pair` `{"code"}` | Without Tailscale: the six-digit code, once: `{"token"}`. |
 | `GET /api/orbs` | Every orb: id, title, four colours, state, latest answer, the prompt of the turn under way (`lastPrompt`, empty for a turn the user didn't start, and `promptAt`, when it came, epoch ms), how much waits for the next prompt, when it was last active, and the name of its current voice (`voice`); with a signature `sig` and whether the Android app can be downloaded (`apk`). With `?wait=<sig>`, it answers only once something changed, or after 25 s: how the Android app learns of a new answer without asking every second. |
+| `GET /api/orbs` → `asleep` | With the orbs, those whose thread is closed: id, title, colours, theme, last answer, when last active (`active`, epoch s), whether the Claude app has a link to its thread (`wake`), whether that thread is archived, and whether a wake was just asked (`waking`). |
+| `POST /api/orbs/<id>/wake` | Reopens that orb's thread in the Claude desktop app (`claude://claude.ai/epitaxy/<thread>`, from the app's own record of it): `waking`, `awake`, `no link` or `gone`. |
+| `POST /api/wake-all` | Every sleeping orb with a link (archived threads left out), one every six seconds: `{"count"}`. |
+| `POST /api/orbs/<id>/forget` | A sleeping orb removed (its `joined` file): its thread, when reopened, has no orb. |
 | `GET /orbs.apk` | The Android app, if one was built (`orbs.apk` in the data folder; the orb list's `app` gives its version from `orbs-version.json`, for the app's update banner). |
 | `GET /api/orbs/<id>/audio` | The answer as WAV (200), still being made (202), or nothing (404). With `?prefetch=1` it isn't counted as heard: the Android app fetches a new answer's voice ahead. |
 | `POST /api/orbs/<id>/heard` | `{"voice"}`: the voice fetched ahead was played; that answer is heard (if it's still the current one). |

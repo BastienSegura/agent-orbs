@@ -62,6 +62,7 @@ public class MainActivity extends Activity implements Audio.Listener {
     private boolean resumed;
     private int chain; // one polling loop at a time
     private String shownSig = "";
+    private android.widget.LinearLayout sleepBox; // below the list: the orbs whose thread is closed
     private long sentAt; // the tap that sent is not also a tap to listen
 
     @Override
@@ -72,8 +73,10 @@ public class MainActivity extends Activity implements Audio.Listener {
         audio = new Audio(this, this);
         status = findViewById(R.id.status);
         grid = findViewById(R.id.grid);
+        sleepBox = new android.widget.LinearLayout(this);
+        sleepBox.setOrientation(android.widget.LinearLayout.VERTICAL);
+        grid.addFooterView(sleepBox, null, false); // before the adapter: older Androids want it so
         grid.setAdapter(adapter);
-        grid.setEmptyView(findViewById(R.id.empty));
         card = findViewById(R.id.card);
         cardTitle = findViewById(R.id.card_title);
         cardStatus = findViewById(R.id.card_status);
@@ -167,6 +170,8 @@ public class MainActivity extends Activity implements Audio.Listener {
             try {
                 JSONObject reply = Api.orbs(this, null);
                 List<Orb> orbs = Orb.parse(reply.getJSONArray("orbs"));
+                org.json.JSONArray sleeping = reply.optJSONArray("asleep");
+                org.json.JSONArray asleep = sleeping == null ? new org.json.JSONArray() : sleeping;
                 String sig = reply.optString("sig", "");
                 if (sig.isEmpty()) {
                     sig = reply.getJSONArray("orbs").toString(); // an older orb app: compare the list itself
@@ -180,6 +185,9 @@ public class MainActivity extends Activity implements Audio.Listener {
                     if (!seen.equals(shownSig)) { // redrawn only when something changed
                         shownSig = seen;
                         adapter.set(orbs);
+                        drawAsleep(asleep);
+                        findViewById(R.id.empty).setVisibility(orbs.isEmpty() && asleep.length() == 0
+                                ? View.VISIBLE : View.GONE);
                     }
                     long newest = 0; // a dot on Artifacts while one came that wasn't looked at
                     for (Orb o : orbs) {
@@ -254,6 +262,134 @@ public class MainActivity extends Activity implements Audio.Listener {
             sentAt = SystemClock.elapsedRealtime();
             audio.stopRecord(true, "tap");
         }
+    }
+
+    // asleep: the orbs whose thread is closed on the laptop; Wake reopens it in the Claude app ----
+    private void drawAsleep(org.json.JSONArray asleep) {
+        sleepBox.removeAllViews();
+        if (asleep.length() == 0) {
+            return;
+        }
+        List<Orb> orbs;
+        try {
+            orbs = Orb.parse(asleep);
+        } catch (Exception e) {
+            return;
+        }
+        int wakeable = 0;
+        for (int i = 0; i < asleep.length(); i++) {
+            JSONObject o = asleep.optJSONObject(i);
+            if (o != null && o.optBoolean("wake") && !o.optBoolean("archived") && !o.optBoolean("waking")) {
+                wakeable++;
+            }
+        }
+        android.widget.LinearLayout head = new android.widget.LinearLayout(this);
+        head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(20), dp(18), dp(16), dp(2));
+        TextView title = new TextView(this);
+        title.setText("Asleep");
+        title.setTextColor(themed(R.attr.oText));
+        title.setTextSize(19);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        head.addView(title, new android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView all = pill("Wake all");
+        all.setEnabled(wakeable > 0);
+        all.setAlpha(wakeable > 0 ? 1f : 0.45f);
+        all.setOnClickListener(v -> wake(null, "all"));
+        head.addView(all);
+        sleepBox.addView(head);
+        TextView hint = new TextView(this);
+        hint.setText("Their thread is closed. Wake reopens it in the Claude app on the laptop; the orb comes back in about ten seconds.");
+        hint.setTextColor(themed(R.attr.oFaint));
+        hint.setTextSize(12);
+        hint.setPadding(dp(20), dp(2), dp(20), dp(6));
+        sleepBox.addView(hint);
+        for (int i = 0; i < orbs.size(); i++) {
+            Orb orb = orbs.get(i);
+            JSONObject o = asleep.optJSONObject(i);
+            orb.state = "idle";
+            android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(6), dp(16), dp(6));
+            OrbView view = new OrbView(this);
+            view.setRestFps(4); // asleep: barely moving
+            view.setAlpha(0.6f);
+            view.setOrb(orb);
+            row.addView(view, new android.widget.LinearLayout.LayoutParams(dp(56), dp(56)));
+            android.widget.LinearLayout text = new android.widget.LinearLayout(this);
+            text.setOrientation(android.widget.LinearLayout.VERTICAL);
+            text.setPadding(dp(10), 0, dp(8), 0);
+            TextView name = new TextView(this);
+            name.setText(orb.title);
+            name.setTextColor(themed(R.attr.oSoft));
+            name.setTextSize(16);
+            name.setTypeface(Typeface.DEFAULT_BOLD);
+            name.setMaxLines(1);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            text.addView(name);
+            String note = o == null ? "" : (o.optBoolean("archived") ? "archived · " : "")
+                    + (o.optBoolean("wake") ? "" : "no link: reopen it on the laptop · ")
+                    + "last active " + when(o.optLong("active"));
+            TextView line = new TextView(this);
+            line.setText(note);
+            line.setTextColor(themed(R.attr.oFaint));
+            line.setTextSize(12);
+            text.addView(line);
+            row.addView(text, new android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            boolean waking = o != null && o.optBoolean("waking");
+            TextView go = pill(waking ? "Waking…" : "Wake");
+            boolean can = o != null && o.optBoolean("wake") && !waking;
+            go.setEnabled(can);
+            go.setAlpha(can ? 1f : 0.45f);
+            go.setOnClickListener(v -> {
+                go.setText("Waking…");
+                go.setEnabled(false);
+                wake(orb, "one");
+            });
+            row.addView(go);
+            sleepBox.addView(row);
+        }
+    }
+
+    private TextView pill(String label) {
+        TextView pill = new TextView(this);
+        pill.setText(label);
+        pill.setTextColor(themed(R.attr.oText));
+        pill.setTextSize(14);
+        pill.setTypeface(Typeface.DEFAULT_BOLD);
+        pill.setPadding(dp(14), dp(8), dp(14), dp(8));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(12));
+        bg.setColor(themed(R.attr.oPanel2));
+        pill.setBackground(bg);
+        return pill;
+    }
+
+    /** One orb (or all) woken by the laptop: it reopens their thread in the Claude app. */
+    private void wake(Orb orb, String which) {
+        Tasks.run(io, () -> {
+            String said;
+            try {
+                if (orb == null) {
+                    JSONObject r = Api.post(this, "/api/wake-all", new byte[0], "application/json", 15_000);
+                    int n = r.optInt("count");
+                    said = n == 0 ? "Nothing to wake" : "Waking " + n + " orb" + (n > 1 ? "s" : "") + ", one every few seconds";
+                } else {
+                    JSONObject r = Api.post(this, "/api/orbs/" + Api.enc(orb.id) + "/wake", new byte[0], "application/json", 15_000);
+                    String result = r.optString("result");
+                    said = "waking".equals(result) ? "Waking " + orb.title + ": back in about ten seconds"
+                            : "no link".equals(result) ? "No link to its thread: reopen it on the laptop"
+                            : "awake".equals(result) ? orb.title + " is awake" : result;
+                }
+            } catch (Exception e) {
+                said = "The laptop can't be reached";
+            }
+            String shown = said;
+            ui.post(() -> {
+                android.widget.Toast.makeText(this, shown, android.widget.Toast.LENGTH_LONG).show();
+                shownSig = ""; // drawn again at the next poll
+            });
+        });
     }
 
     /** Today: the time; this week: the day; before: the date. */
@@ -462,6 +598,11 @@ public class MainActivity extends Activity implements Audio.Listener {
             state.setTextColor(news ? Look.orbText(MainActivity.this, orb.colors) : themed(R.attr.oFaint));
             return cell;
         }
+    }
+
+    private int dp(float value) {
+        return (int) android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_DIP, value,
+                getResources().getDisplayMetrics());
     }
 
     /** A colour of the appearance in use (Look). */

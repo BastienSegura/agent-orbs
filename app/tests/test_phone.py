@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from agent_orbs import paths, phone
+from agent_orbs import paths, phone, wake
 from agent_orbs.phone import Pairing, PhoneServer, transcribe_long
 from agent_orbs.stt import RATE
 from test_dictation import flush, manager  # noqa: F401  (the fixture)
@@ -371,6 +371,36 @@ def test_a_bridge_that_keeps_each_answer_s_prompt_is_believed(server, manager):
     items = json.loads(ask(server, "GET", "/api/orbs/q1/history", token=token)[1])["items"]
     assert [(i["id"], i["prompt"], i.get("promptAt")) for i in items] == [
         ("t1", "Do A", 1000), ("t2", "", None), ("t3", "Do B", 2000)]
+
+
+def test_sleeping_orbs_are_listed_woken_and_removed(server, manager, tmp_path, monkeypatch):
+    """An orb whose thread is closed sleeps: the page lists it, Wake reopens its
+    thread in the Claude app (by the app's own record), Remove forgets it."""
+    token = paired(server)
+    records = tmp_path / "claude-code-sessions"
+    (records / "acct" / "org").mkdir(parents=True)
+    (records / "acct" / "org" / "local_x1.json").write_text(json.dumps(
+        {"sessionId": "local_x1", "cliSessionId": "z1", "title": "Thread one", "isArchived": False,
+         "lastActivityAt": 5}), encoding="utf-8")
+    monkeypatch.setattr(wake, "claude_data_roots", lambda: [records])
+    opened = []
+    manager.waker.opener = opened.append
+    paths.JOINED.mkdir(parents=True, exist_ok=True)
+    (paths.JOINED / "z1.json").write_text(json.dumps({"id": "z1", "cwd": "C:\\work\\proj"}), encoding="utf-8")
+    (paths.JOINED / "z2.json").write_text(json.dumps({"id": "z2", "cwd": "C:\\work\\other"}), encoding="utf-8")
+    manager._threads_at = -1e9
+    asleep = {o["id"]: o for o in json.loads(ask(server, "GET", "/api/orbs", token=token)[1])["asleep"]}
+    assert asleep["z1"]["title"] == "Thread one" and asleep["z1"]["wake"] and not asleep["z1"]["waking"]
+    assert asleep["z2"]["title"] == "other" and not asleep["z2"]["wake"]  # no thread of the Claude app
+    assert json.loads(ask(server, "POST", "/api/orbs/z1/wake", token=token)[1])["result"] == "waking"
+    assert opened == ["local_x1"]
+    asleep = {o["id"]: o for o in json.loads(ask(server, "GET", "/api/orbs", token=token)[1])["asleep"]}
+    assert asleep["z1"]["waking"]
+    assert json.loads(ask(server, "POST", "/api/wake-all", token=token)[1])["count"] == 0  # z1 wakes already
+    assert json.loads(ask(server, "POST", "/api/orbs/z2/wake", token=token)[1])["result"] == "no link"
+    assert json.loads(ask(server, "POST", "/api/orbs/z2/forget", token=token)[1])["result"] == "removed"
+    assert not (paths.JOINED / "z2.json").exists()
+    (paths.JOINED / "z1.json").unlink()
 
 
 def test_notices_added_to_a_prompt_are_not_shown(manager):

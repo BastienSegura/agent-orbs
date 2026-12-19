@@ -81,6 +81,8 @@ Claude Code builds that load mods can use [`bridges/claude-code-mod/`](bridges/c
 - **Xbox controller** (Windows), even in a game: press the Xbox button for a menu of your orbs, press again to move, double press to listen, hold to talk, then press to send; with nothing open, a hold answers the orb you heard last. See [design](docs/design.md#xbox-controller-windows). Turn off the Game Bar's use of that button in Windows settings first.
 - **Right-click** for size, transparency, keep card, auto speak, colour, chime, voice and more.
 - **`$orb off`** or **Remove orb** takes it away.
+- **Sleeping orbs and the wake page.** When a thread closes (the Claude app quit or restarted, or left a thread idle), its orb sleeps. The orb page (right-click → **Wake page…**, or the phone) lists them under **Asleep**: **Wake** reopens that thread in the Claude desktop app and its orb comes back in about ten seconds; **Wake all** wakes them one after the other; **×** forgets one.
+- **Start at login** (Windows): `python -m agent_orbs.login --install` (in the app's virtual environment; `--uninstall` undoes it). At login the orbs app starts and, if orbs sleep, opens the wake page. If your agent runs inside the Claude desktop app, run this from a terminal outside it: that app is an MSIX package with its own copy of `%LOCALAPPDATA%` and `%APPDATA%`, which `agent_orbs.login` finds for the orb data; the virtual environment's Python must also exist outside it (with uv, a junction from `%APPDATA%\uv\python\<version>` to the package's `LocalCache\Roaming\uv\python\<version>` does it).
 
 Just for fun: `uv run python -m agent_orbs.maxing` fills your screen with fake orbs (click one to end).
 
