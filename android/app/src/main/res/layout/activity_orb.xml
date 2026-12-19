@@ -238,6 +238,20 @@
                         android:textColor="?attr/oSoft"
                         android:textSize="15sp"
                         android:visibility="gone" />
+
+                    <!-- kept as a note for the next prompt instead of sent: no answer starts -->
+                    <TextView
+                        android:id="@+id/queue"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:gravity="center"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="8dp"
+                        android:text="Queue"
+                        android:textColor="?attr/oAccent"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
                 </LinearLayout>
             </FrameLayout>
 

@@ -68,6 +68,7 @@ public class ProfileActivity extends Activity {
         super.onCreate(saved);
         applied = Look.apply(this); // the chosen appearance, before anything is drawn
         setContentView(R.layout.activity_profile);
+        NowBar.install(this, "");
         id = getIntent().getStringExtra(EXTRA_ID);
         orbView = findViewById(R.id.orb);
         title = findViewById(R.id.title);

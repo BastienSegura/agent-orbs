@@ -538,11 +538,14 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                              len(audio) / STT_RATE, time.monotonic() - started, ended, voice_profile(audio),
                              len(text.split()))
                     keep_recording(audio, sid[:8])
-                    result = server.call(manager.phone_deliver, sid, text, len(audio) / STT_RATE)
+                    keep = query.get("note") == "1"  # queued: kept for the next prompt, not sent
+                    result = server.call(manager.phone_deliver, sid, text, len(audio) / STT_RATE, keep)
                     return self._json(200, {"result": result, "text": text})
                 if what == "text":
-                    text = str(json.loads(body or b"{}").get("text", ""))
-                    return self._json(200, {"result": server.call(manager.phone_deliver, sid, text, 0.0)})
+                    data = json.loads(body or b"{}")
+                    keep = data.get("note") is True  # queued: kept for the next prompt, not sent
+                    return self._json(200, {"result": server.call(manager.phone_deliver, sid,
+                                                                  str(data.get("text", "")), 0.0, keep)})
                 kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                 ext = {"image/png": "png", "image/webp": "webp", "image/gif": "gif"}.get(kind, "jpg")
                 ok = server.call(manager.phone_attach, sid, body, ext)

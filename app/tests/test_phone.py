@@ -587,3 +587,13 @@ def test_answers_carry_their_voice_length_and_wave(manager):
     entry = next(e for e in manager.phone_history("s1") if e["id"] == "t1")
     assert 1900 <= entry["voiceMs"] <= 2100 and len(entry["peaks"]) == 36 and max(entry["peaks"]) == 100
     assert entry["peaks"][0] < entry["peaks"][-1]  # louder towards its end, like the voice
+
+
+def test_a_queued_message_waits_for_the_next_prompt_even_when_idle(manager):
+    write_session("s1", working=False, notes=True, replyId="t1", replyText="Done.",
+                  spoken={"turnId": "t1", "text": "Done."})
+    manager._poll()
+    assert manager.phone_deliver("s1", "Also check the colours", 4.0, keep=True) == "note"
+    notes = [item for _p, item in manager.staged("s1")]
+    assert notes == [{"kind": "said", "text": "Also check the colours", "queued": True, "at": notes[0]["at"]}]
+    assert not (paths.INBOX / "s1.json").exists()  # nothing sent: no turn starts

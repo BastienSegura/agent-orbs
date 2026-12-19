@@ -126,6 +126,7 @@ public class ArtifactActivity extends Activity {
         body = new FrameLayout(this);
         root.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
+        NowBar.install(this, "");
 
         String json = getIntent().getStringExtra(EXTRA_JSON);
         String id = getIntent().getStringExtra(EXTRA_ID);

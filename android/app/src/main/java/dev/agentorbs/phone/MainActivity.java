@@ -70,6 +70,7 @@ public class MainActivity extends Activity implements Audio.Listener {
         super.onCreate(saved);
         applied = Look.apply(this); // the chosen appearance, before anything is drawn
         setContentView(R.layout.activity_main);
+        NowBar.install(this, ""); // a voice message playing shows at the top
         audio = new Audio(this, this);
         status = findViewById(R.id.status);
         grid = findViewById(R.id.grid);
@@ -250,7 +251,7 @@ public class MainActivity extends Activity implements Audio.Listener {
     }
 
     private void hold(Orb orb, View cell) {
-        if (audio.recording() != null || audio.sending() != null) {
+        if (audio.recording() != null) { // the last message may still be on its way: talk anyway
             return;
         }
         cell.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);

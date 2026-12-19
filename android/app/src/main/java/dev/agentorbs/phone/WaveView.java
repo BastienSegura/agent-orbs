@@ -21,6 +21,7 @@ public class WaveView extends View {
     private boolean active; // playing or paused: the dot shows
     private int color = 0xFFEEF0F4; // heard, and the dot
     private int rest = 0x77EEF0F4; // not heard yet
+    private int dotColor = 0xFFEEF0F4; // where it is: the app's accent, whoever speaks
     private OnSeek onSeek;
     private boolean dragging;
     private float dragAt;
@@ -30,10 +31,11 @@ public class WaveView extends View {
         paint.setStrokeCap(Paint.Cap.ROUND);
     }
 
-    void set(int[] peaks, int color, int rest) {
+    void set(int[] peaks, int color, int rest, int dot) {
         this.peaks = peaks == null ? new int[0] : peaks;
         this.color = color;
         this.rest = rest;
+        this.dotColor = dot;
         invalidate();
     }
 
@@ -101,7 +103,7 @@ public class WaveView extends View {
             canvas.drawLine(x, (h - bar) / 2f, x, (h + bar) / 2f, paint);
         }
         if (dot) { // where it is: drag it like WhatsApp's
-            paint.setColor(color);
+            paint.setColor(dotColor);
             canvas.drawCircle(Math.max(h * 0.18f, Math.min(w - h * 0.18f, at * w)), h / 2f, h * 0.18f, paint);
         }
     }

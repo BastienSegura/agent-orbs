@@ -15,7 +15,7 @@ import java.util.Arrays;
  * a tap plays at once; playing it then tells the computer it was heard.
  */
 final class Voices {
-    private static final int KEEP = 40;
+    private static final int KEEP = 200; // the last two hundred voices: older answers play at once, even offline
 
     private Voices() {
     }
@@ -23,6 +23,48 @@ final class Voices {
     static File file(Context c, String orbId, String voice) {
         String safe = orbId.replaceAll("[^A-Za-z0-9-]", "");
         return new File(new File(c.getCacheDir(), "voices"), safe + "-" + voice + ".wav");
+    }
+
+    /** An older answer's voice (its history entry), kept once heard or fetched ahead. */
+    static File entryFile(Context c, String orbId, String entry) {
+        return file(c, orbId, "e-" + entry.replaceAll("[^A-Za-z0-9-]", ""));
+    }
+
+    /** Writes a voice where it is kept, whole or not at all; then keeps the last KEEP. */
+    static void keep(File target, byte[] wav) throws java.io.IOException {
+        File dir = target.getParentFile();
+        if (dir != null) {
+            dir.mkdirs();
+        }
+        File part = new File(dir, target.getName() + ".part");
+        try (FileOutputStream out = new FileOutputStream(part)) {
+            out.write(wav);
+        }
+        if (!part.renameTo(target)) {
+            throw new java.io.IOException("not kept");
+        }
+        if (dir != null) {
+            tidy(dir);
+        }
+    }
+
+    /** Fetches an older answer's voice ahead, if the computer has it made (blocking; false if not). */
+    static boolean fetchEntry(Context c, String orbId, String entry) {
+        File target = entryFile(c, orbId, entry);
+        if (target.exists()) {
+            return true;
+        }
+        try {
+            Api.Reply reply = Api.call(c, "GET", "/api/orbs/" + Api.enc(orbId) + "/history/" + Api.enc(entry)
+                    + "/audio?prefetch=1", null, null, 30_000);
+            if (reply.status != 200) {
+                return false;
+            }
+            keep(target, reply.body);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     static File ready(Context c, Orb orb) {

@@ -17,7 +17,7 @@ type Spoken = { turnId: string; text: string }
 // begins with the command's text rather than the line typed
 type Asked = { text: string; at: number; any?: boolean }
 // One thing waiting for the next prompt: said (while a turn ran), or attached.
-type Note = { kind: 'said' | 'file' | 'link' | 'text'; text: string; path: string; url: string; image: boolean }
+type Note = { kind: 'said' | 'file' | 'link' | 'text'; text: string; path: string; url: string; image: boolean; queued: boolean }
 // What the session waits on: a question (with its choices), a plan to
 // approve, or a permission for the tool it was about to use.
 type Waiting = { what: string; since: number; question?: string; options?: string[]; detail?: string }
@@ -495,7 +495,7 @@ async function takeNotes($: Engine): Promise<Note[]> {
     }
     const field = (key: string) => (typeof data[key] === 'string' ? (data[key] as string).trim() : '')
     const kind = ['file', 'link', 'text'].includes(field('kind')) ? (field('kind') as Note['kind']) : 'said'
-    const note: Note = { kind, text: field('text'), path: field('path'), url: field('url'), image: data.image === true }
+    const note: Note = { kind, text: field('text'), path: field('path'), url: field('url'), image: data.image === true, queued: data.queued === true }
     if ((kind === 'file' && note.path) || (kind === 'link' && note.url) || note.text) notes.push(note)
   }
   return notes
@@ -509,9 +509,11 @@ function describe(note: Note): string {
 
 function withNotes(notes: Note[], prompt: string): string {
   const attached = notes.filter(note => note.kind !== 'said')
-  const said = notes.filter(note => note.kind === 'said')
+  const said = notes.filter(note => note.kind === 'said' && !note.queued)
+  const queued = notes.filter(note => note.kind === 'said' && note.queued) // kept on purpose for this prompt
   const parts: string[] = []
   if (attached.length) parts.push(`Attached to this prompt:\n${attached.map(describe).join('\n')}`)
+  if (queued.length) parts.push(`Before this prompt, I also said:\n${queued.map(note => `- ${note.text}`).join('\n')}`)
   if (said.length) parts.push(`While you were working, I said:\n${said.map(note => `- ${note.text}`).join('\n')}`)
   return parts.length ? `${parts.join('\n\n')}\n\n${prompt}` : prompt
 }

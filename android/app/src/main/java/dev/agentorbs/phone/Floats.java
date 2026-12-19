@@ -610,8 +610,7 @@ final class Floats implements Audio.Listener {
                 public boolean onSingleTapUp(MotionEvent e) {
                     if (orb.id.equals(audio.recording())) {
                         audio.stopRecord(true, "bubble"); // while listening, a tap sends at once
-                    } else if (audio.recording() == null && audio.sending() == null) {
-                        audio.stopPlay();
+                    } else if (audio.recording() == null) { // opening its chat doesn't stop what plays
                         if (orb.id.equals(PanelActivity.openId())) {
                             PanelActivity.close(); // its chat was open: fold it
                         } else {
@@ -624,7 +623,7 @@ final class Floats implements Audio.Listener {
 
                 @Override
                 public void onLongPress(MotionEvent e) {
-                    if (dragging || audio.recording() != null || audio.sending() != null) {
+                    if (dragging || audio.recording() != null) {
                         return;
                     }
                     view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);

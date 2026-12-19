@@ -75,8 +75,8 @@ final class Look {
      */
     static int waveColor(Context c, int[] colors) {
         boolean light = light(c);
-        int ink = light ? mix(colors[0], 0xFF000000, 0.2f) : colors[1];
-        for (int i = 0; i < 6 && (light ? lum(ink) > 0.22 : lum(ink) < 0.25); i++) {
+        int ink = light ? mix(colors[0], 0xFF000000, 0.35f) : colors[1];
+        for (int i = 0; i < 6 && (light ? lum(ink) > 0.12 : lum(ink) < 0.25); i++) {
             ink = mix(ink, light ? 0xFF000000 : 0xFFFFFFFF, 0.18f);
         }
         return ink;

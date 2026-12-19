@@ -148,6 +148,7 @@ public class SettingsActivity extends Activity {
         footer.setPadding(0, dp(24), 0, 0);
         page.addView(footer);
         setContentView(scroll);
+        NowBar.install(this, "");
 
         if (Api.base(this).isEmpty()) {
             ui.post(this::editAddress); // the first thing to set

@@ -1462,8 +1462,10 @@ class Manager(QObject):
             log.info("phone: read %s", sid)
         return "read"
 
-    def phone_deliver(self, sid: str, text: str, seconds: float) -> str:
-        """Like dictation: sent at once, or a note while the session works."""
+    def phone_deliver(self, sid: str, text: str, seconds: float, keep: bool = False) -> str:
+        """Like dictation: sent at once, or a note while the session works. keep: queued on
+        purpose, a note for my next prompt even when the session is idle (adds to what it knows
+        without starting a turn, like a photo)."""
         text = text.strip()
         session = self.folder.sessions.get(sid)
         if session is None or sid not in self.orbs:
@@ -1474,6 +1476,11 @@ class Manager(QObject):
             return "unsupported"
         if seconds:
             self._log_transcript(sid, text, seconds)
+        if keep and session.keeps_notes:
+            self._write_note(sid, {"kind": "said", "text": text, "queued": True})
+            self._note(sid, "Queued for your next prompt", GRAY_TEXT, 3)
+            log.info("phone: queued for %s", sid)
+            return "note"
         result = "note" if self._takes_note(session) else "sent"
         log.info("phone: %s for %s", result, sid)
         self._deliver(sid, text)

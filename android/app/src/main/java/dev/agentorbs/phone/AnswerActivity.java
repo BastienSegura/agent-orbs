@@ -39,6 +39,8 @@ public class AnswerActivity extends Activity implements Audio.Listener {
 
     private Audio audio;
     private String id;
+    private String title = ""; // its orb's, and its colours: the bar shows them while it plays
+    private int[] colors;
     private String entry;
     private String voice;
     private TextView listen;
@@ -59,7 +61,8 @@ public class AnswerActivity extends Activity implements Audio.Listener {
         id = in.getStringExtra(ID);
         entry = in.getStringExtra(ENTRY);
         voice = in.getStringExtra(VOICE);
-        int[] colors = in.getIntArrayExtra(COLORS);
+        colors = in.getIntArrayExtra(COLORS);
+        title = in.getStringExtra(TITLE) == null ? "" : in.getStringExtra(TITLE);
         if (colors == null || colors.length < 4) {
             colors = new int[]{0xFF0D7DFF, 0xFF47B8FF, 0xFFBDEDFF, 0xFFFAFCFA};
         }
@@ -120,6 +123,7 @@ public class AnswerActivity extends Activity implements Audio.Listener {
         scroll.addView(words);
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
+        NowBar.install(this, id); // its own answer has its Listen button
     }
 
     @Override
@@ -159,9 +163,13 @@ public class AnswerActivity extends Activity implements Audio.Listener {
             Orb orb = new Orb();
             orb.id = id;
             orb.voice = voice;
+            orb.title = title;
+            if (colors != null && colors.length >= 4) {
+                System.arraycopy(colors, 0, orb.colors, 0, 4);
+            }
             audio.play(orb);
         } else {
-            audio.play(id, entry);
+            audio.play(id, entry, title, colors);
         }
     }
 

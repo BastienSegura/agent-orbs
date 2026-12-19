@@ -47,12 +47,22 @@ final class Audio {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newFixedThreadPool(2);
 
-    private MediaPlayer player;
-    private String playingId; // the answer playing, or paused
-    private boolean paused;
-    private String seekKey; // an answer to start where the wave was touched
-    private float seekTo;
-    private String fetchingId;
+    // One player for the whole app: every screen, the floating orbs and auto speak play through it,
+    // so one thing plays at a time, it goes on while you move around the app (the bar at the top
+    // of each screen shows it), and talking pauses it.
+    private static MediaPlayer player;
+    private static String playingId; // what plays, or is paused: "orb", "orb#entry", "clip:/path"
+    private static boolean paused;
+    private static String seekKey; // something to start where its wave was touched
+    private static float seekTo;
+    private static String fetchingId;
+    private static Audio owner; // the screen that started it: it hears what becomes of it
+    private static String nowOrb = "", nowTitle = "";
+    private static int[] nowColors;
+    private static final java.util.ArrayDeque<String> next = new java.util.ArrayDeque<>(); // answers to play after
+    private static final java.util.List<Runnable> watchers = new java.util.ArrayList<>();
+    private static final ExecutorService FETCH = Executors.newSingleThreadExecutor();
+    static final int KEEP_PLAYED = 400;
 
     // One recording for the whole app, whichever screen started it: it goes on while you move
     // around the app (or leave it), and any screen can show it, send it or drop it.
@@ -64,7 +74,8 @@ final class Audio {
     private static ByteArrayOutputStream pcm;
     private static long started;
     private static String recordingId;
-    private static String sendingId;
+    private static String sendingId; // the last message on its way
+    private static int sendsOnTheWay; // you can record the next one meanwhile
     private String wantMic; // an orb waiting for the microphone permission
     // the last voice message, kept on the phone to hear it again in the chat
     File lastClip;
@@ -81,47 +92,87 @@ final class Audio {
         this.listener = listener;
     }
 
-    /** The answer you hear now (null while paused). */
+    /** What you hear now (null while paused). */
     String playing() {
         return paused ? null : playingId;
     }
 
-    /** The answer playing or paused. */
+    /** What plays or is paused. */
     String current() {
         return playingId;
+    }
+
+    static String now() {
+        return playingId;
+    }
+
+    static boolean nowPaused() {
+        return paused;
+    }
+
+    /** The orb of what plays ("" for none), its title and colours: the bar at the top shows them. */
+    static String nowOrb() {
+        return nowOrb;
+    }
+
+    static String nowTitle() {
+        return nowTitle;
+    }
+
+    static int[] nowColors() {
+        return nowColors;
     }
 
     boolean paused() {
         return paused;
     }
 
-    /** The chat's pause: the answer stays where it is, ▶ goes on from there. */
-    void pause() {
+    /** Screens and the bar follow the player: called on the main thread at each change. */
+    static void watch(Runnable r) {
+        watchers.add(r);
+    }
+
+    static void unwatch(Runnable r) {
+        watchers.remove(r);
+    }
+
+    private static void tell(String key, String what) {
+        Audio o = owner;
+        if (o != null && key != null) {
+            o.listener.onPlay(key, what);
+        }
+        for (Runnable r : new java.util.ArrayList<>(watchers)) {
+            r.run();
+        }
+    }
+
+    /** Pause: it stays where it is, ▶ goes on from there. */
+    static void pause() {
         if (player != null && !paused) {
             try {
                 player.pause();
                 paused = true;
-                listener.onPlay(playingId, "paused");
+                tell(playingId, "paused");
             } catch (Exception ignored) {
                 // released meanwhile
             }
         }
     }
 
-    void resume() {
+    static void resume() {
         if (player != null && paused) {
             try {
                 player.start();
                 paused = false;
-                listener.onPlay(playingId, "playing");
+                tell(playingId, "playing");
             } catch (Exception e) {
                 stopPlay();
             }
         }
     }
 
-    /** Moves the answer playing (or paused) to this point, 0 to 1. */
-    void seek(float fraction) {
+    /** Moves what plays (or is paused) to this point, 0 to 1. */
+    static void seek(float fraction) {
         try {
             if (player != null && player.getDuration() > 0) {
                 player.seekTo((int) (Math.max(0f, Math.min(1f, fraction)) * player.getDuration()));
@@ -131,18 +182,25 @@ final class Audio {
         }
     }
 
-    /** The next time this answer starts, it starts at this point (its wave was touched). */
+    /** The next time this starts, it starts at this point (its wave was touched). */
     void startAt(String key, float fraction) {
         seekKey = key;
         seekTo = fraction;
+    }
+
+    /** After this answer, the ones that follow it (entries of the same orb), each in turn. */
+    void then(String orbId, java.util.List<String> entries) {
+        next.clear();
+        for (String e : entries) {
+            next.add(orbId + "#" + e);
+        }
     }
 
     String fetching() {
         return fetchingId;
     }
 
-    /** How far the answer playing (or paused) has got, 0 to 1 (0 when none). */
-    float progress() {
+    static float progress() {
         try {
             if (player != null && player.getDuration() > 0) {
                 return Math.min(1f, player.getCurrentPosition() / (float) player.getDuration());
@@ -151,6 +209,38 @@ final class Audio {
             // released meanwhile
         }
         return 0f;
+    }
+
+    /** Where it is and how long it is, in ms: the bar's "0:07 / 0:18". */
+    static int[] times() {
+        try {
+            if (player != null) {
+                return new int[]{player.getCurrentPosition(), player.getDuration()};
+            }
+        } catch (Exception ignored) {
+            // released meanwhile
+        }
+        return new int[]{0, 0};
+    }
+
+    /** Answers already heard on this phone (the next one plays by itself only if it wasn't). */
+    static boolean played(Context c, String key) {
+        return Api.prefs(c).getString("played", "").contains("|" + key + "|");
+    }
+
+    private static void markPlayed(Context c, String key) {
+        String all = Api.prefs(c).getString("played", "|");
+        if (all.contains("|" + key + "|")) {
+            return;
+        }
+        String[] keys = (all + key + "|").split("\\|");
+        StringBuilder kept = new StringBuilder("|");
+        for (int k = Math.max(0, keys.length - KEEP_PLAYED); k < keys.length; k++) {
+            if (!keys[k].isEmpty()) {
+                kept.append(keys[k]).append('|');
+            }
+        }
+        Api.prefs(c).edit().putString("played", kept.toString()).apply();
     }
 
     String recording() {
@@ -174,9 +264,11 @@ final class Audio {
         return recording ? SystemClock.elapsedRealtime() - started : 0;
     }
 
-    /** The screen closes: its playing stops; a recording goes on (another screen sends it). */
+    /** The screen closes: what plays goes on (the bar shows it), and so does a recording. */
     void release() {
-        stopPlay();
+        if (owner == this) {
+            owner = null;
+        }
         io.shutdown(); // a message on its way still goes (the screen turned, the chat closed)
     }
 
@@ -191,21 +283,26 @@ final class Audio {
         File kept = Voices.ready(context, orb);
         if (kept != null && !orb.id.equals(playingId) && fetchingId == null && !recording) {
             stopPlay();
+            playingFor(orb.id, orb.title, orb.colors);
             start(orb.id, kept);
             if (orb.id.equals(playingId)) {
                 Voices.heard(context, orb.id, orb.voice);
             }
             return;
         }
-        play(orb.id, null);
+        play(orb.id, null, orb.title, orb.colors);
+    }
+
+    void play(String id, String entry) {
+        play(id, entry, "", null);
     }
 
     /**
      * Plays an answer from the orb's history (entry: its id), or the latest
      * (null). The key the listener gets is the orb's id, with "#entry" for an
-     * older answer.
+     * older answer. An older answer's voice is kept on the phone: played again, it plays at once.
      */
-    void play(String id, String entry) {
+    void play(String id, String entry, String title, int[] colors) {
         String key = entry == null ? id : id + "#" + entry;
         if (key.equals(playingId)) {
             stopPlay();
@@ -215,19 +312,24 @@ final class Audio {
             return;
         }
         stopPlay();
+        playingFor(id, title, colors);
+        File wav = entry == null ? new File(context.getCacheDir(), "answer" + (activity == null ? "-float" : "") + ".wav")
+                : Voices.entryFile(context, id, entry);
+        if (entry != null && wav.exists()) { // kept from before: at once
+            start(key, wav);
+            return;
+        }
         fetchingId = key;
-        listener.onPlay(key, "preparing");
-        File wav = new File(context.getCacheDir(), "answer" + (activity == null ? "-float" : "") + ".wav");
+        tell(key, "preparing");
         String path = "/api/orbs/" + Api.enc(id) + (entry == null ? "" : "/history/" + Api.enc(entry)) + "/audio";
-        Tasks.run(io, () -> {
+        Context c = context;
+        Tasks.run(FETCH, () -> {
             String problem = null;
             try {
                 for (int i = 0; ; i++) { // the computer makes the voice if it hasn't yet
-                    Api.Reply reply = Api.call(context, "GET", path, null, null, 30_000);
+                    Api.Reply reply = Api.call(c, "GET", path, null, null, 30_000);
                     if (reply.status == 200) {
-                        try (FileOutputStream out = new FileOutputStream(wav)) {
-                            out.write(reply.body);
-                        }
+                        Voices.keep(wav, reply.body);
                         break;
                     }
                     if (reply.status != 202 || i >= 90) {
@@ -243,23 +345,55 @@ final class Audio {
             ui.post(() -> {
                 fetchingId = null;
                 if (failed != null) {
-                    listener.onPlay(key, failed);
-                } else if (!recording) {
+                    tell(key, failed);
+                } else if (!recording && playingId == null) {
                     start(key, wav);
                 }
             });
         });
     }
 
+    /** Your own voice message (its file), from a point (0 to 1); again: pause, then on from there. */
+    void playClip(String file, float from, String orbId, String title, int[] colors) {
+        String key = "clip:" + file;
+        if (key.equals(playingId) && player != null) {
+            if (paused) {
+                resume();
+            } else {
+                pause();
+            }
+            return;
+        }
+        if (recording) {
+            return;
+        }
+        stopPlay();
+        if (file.isEmpty() || !new File(file).exists()) {
+            listener.onPlay(key, "This voice message is no longer on the phone");
+            return;
+        }
+        playingFor(orbId, title, colors);
+        startAt(key, from);
+        start(key, new File(file));
+    }
+
+    private void playingFor(String orbId, String title, int[] colors) {
+        owner = this;
+        nowOrb = orbId == null ? "" : orbId;
+        nowTitle = title == null ? "" : title;
+        nowColors = colors;
+    }
+
     private void start(String id, File wav) {
         try {
+            owner = this;
             player = new MediaPlayer();
             player.setAudioAttributes(new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build());
             player.setDataSource(wav.getPath());
-            player.setOnCompletionListener(p -> stopPlay());
+            player.setOnCompletionListener(p -> finished(id));
             player.prepare();
             if (id.equals(seekKey) && player.getDuration() > 0) {
                 player.seekTo((int) (Math.max(0f, Math.min(1f, seekTo)) * player.getDuration()));
@@ -268,14 +402,29 @@ final class Audio {
             player.start();
             paused = false;
             playingId = id;
-            listener.onPlay(id, "playing");
+            if (!id.startsWith("clip:")) {
+                markPlayed(context, id);
+            }
+            tell(id, "playing");
         } catch (Exception e) {
             stopPlay();
-            listener.onPlay(id, "Could not play it");
+            tell(id, "Could not play it");
         }
     }
 
-    void stopPlay() {
+    /** It played to the end: the next answer that follows it, if any, else nothing. */
+    private void finished(String id) {
+        String following = next.poll();
+        stopPlay();
+        if (following != null && !recording && !id.startsWith("clip:")) {
+            int hash = following.indexOf('#');
+            play(following.substring(0, hash), following.substring(hash + 1), nowTitle, nowColors);
+        } else {
+            next.clear();
+        }
+    }
+
+    static void stopPlay() {
         String id = playingId;
         if (player != null) {
             try {
@@ -288,14 +437,20 @@ final class Audio {
         playingId = null;
         paused = false;
         if (id != null) {
-            listener.onPlay(id, "stopped");
+            tell(id, "stopped");
         }
+    }
+
+    /** The bar's ✕: stops it, and what was to follow. */
+    static void stopAll() {
+        next.clear();
+        stopPlay();
     }
 
     // talking ---------------------------------------------------------------------
     /** Starts listening for this orb; false if the microphone isn't allowed yet. */
     boolean startRecord(String id) {
-        if (recording || sendingId != null) {
+        if (recording) {
             return false;
         }
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -316,7 +471,7 @@ final class Audio {
             listener.onSent(id, "The microphone can't be used", "");
             return false;
         }
-        stopPlay(); // talking stops the voice, as on the computer
+        pause(); // talking pauses what plays: ▶ goes on from there afterwards
         pcm = new ByteArrayOutputStream();
         recordingId = id;
         recording = true;
@@ -427,6 +582,11 @@ final class Audio {
      * computer with the recording, so a message cut short can be traced.
      */
     void stopRecord(boolean send, String why) {
+        stopRecord(send, why, false);
+    }
+
+    /** keep: queued, a note for the orb's next prompt rather than a prompt (no turn starts). */
+    void stopRecord(boolean send, String why, boolean keep) {
         if (!recording) {
             return;
         }
@@ -476,12 +636,14 @@ final class Audio {
             // not kept: the chat shows the words when the answer comes
         }
         sendingId = id;
+        sendsOnTheWay++;
         Tasks.run(io, () -> {
             String message;
             String words = "";
             try {
+                String query = (why == null || why.isEmpty() ? "" : "end=" + Api.enc(why)) + (keep ? "&note=1" : "");
                 JSONObject reply = Api.post(context, "/api/orbs/" + Api.enc(id) + "/say"
-                                + (why == null || why.isEmpty() ? "" : "?end=" + Api.enc(why)), audio,
+                                + (query.isEmpty() ? "" : "?" + query.replaceFirst("^&", "")), audio,
                         "application/octet-stream", 180_000);
                 words = reply.optString("text");
                 message = Api.describe(reply);
@@ -492,7 +654,10 @@ final class Audio {
             String shown = message;
             String said = words;
             ui.post(() -> {
-                sendingId = null;
+                if (--sendsOnTheWay <= 0) {
+                    sendsOnTheWay = 0;
+                    sendingId = null;
+                }
                 listener.onSent(id, shown, said);
             });
         });
