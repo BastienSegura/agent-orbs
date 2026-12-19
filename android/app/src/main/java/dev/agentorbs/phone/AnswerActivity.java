@@ -115,7 +115,7 @@ public class AnswerActivity extends Activity implements Audio.Listener {
         words.setTextIsSelectable(true);
         words.setPadding(dp(20), dp(10), dp(20), dp(36));
         String body = reply.trim().isEmpty() ? spoken : reply;
-        words.setText(Markdown.render(this, body, Look.orbText(this, colors)));
+        words.setText(Markdown.render(this, body, Look.accent(this)));
         words.setAutoLinkMask(Linkify.WEB_URLS); // after the text: its own links stay, a tap opens them
         scroll.addView(words);
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));

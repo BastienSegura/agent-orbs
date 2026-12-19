@@ -300,8 +300,9 @@ public class ArtifactActivity extends Activity {
         box.setPadding(dp(28), 0, dp(28), 0);
         playButton = text("…", 40, Color.WHITE);
         playButton.setGravity(Gravity.CENTER);
+        int accent = Look.accent(this);
         GradientDrawable ball = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{artifact.colors[2], artifact.colors[1], artifact.colors[0]});
+                new int[]{Look.mix(accent, 0xFFFFFFFF, 0.45f), accent, Look.mix(accent, 0xFF000000, 0.25f)});
         ball.setShape(GradientDrawable.OVAL);
         ball.setGradientType(GradientDrawable.RADIAL_GRADIENT);
         ball.setGradientRadius(dp(80));
@@ -498,7 +499,7 @@ public class ArtifactActivity extends Activity {
             t.setPadding(dp(18), dp(12), dp(18), dp(28));
             String lower = artifact.name.toLowerCase(Locale.ROOT);
             if (lower.endsWith(".md") || lower.endsWith(".markdown")) {
-                t.setText(Markdown.render(this, words, Look.orbText(this, artifact.colors)));
+                t.setText(Markdown.render(this, words, Look.accent(this)));
                 t.setAutoLinkMask(Linkify.WEB_URLS);
             } else {
                 t.setText(words);

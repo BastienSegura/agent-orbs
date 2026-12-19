@@ -560,7 +560,7 @@ public class MainActivity extends Activity implements Audio.Listener {
             boolean news = orb.hasNews();
             TextView time = cell.findViewById(R.id.time);
             time.setText(when(orb.active));
-            time.setTextColor(news ? orb.colors[1] : themed(R.attr.oFaint));
+            time.setTextColor(news ? Look.accent(MainActivity.this) : themed(R.attr.oFaint));
             TextView summary = cell.findViewById(R.id.summary);
             CharSequence preview; // like a chat app: "You: …" when you spoke last, else its answer
             if ("working".equals(orb.state) && !orb.lastPrompt.isEmpty()) {
@@ -579,7 +579,7 @@ public class MainActivity extends Activity implements Audio.Listener {
             if (news) {
                 GradientDrawable dot = new GradientDrawable();
                 dot.setShape(GradientDrawable.OVAL);
-                dot.setColor(orb.colors[1]);
+                dot.setColor(Look.accent(MainActivity.this));
                 unread.setBackground(dot);
             }
             TextView state = cell.findViewById(R.id.state);
@@ -598,7 +598,7 @@ public class MainActivity extends Activity implements Audio.Listener {
             }
             state.setText(line);
             state.setVisibility(line.isEmpty() ? View.GONE : View.VISIBLE);
-            state.setTextColor(news ? Look.orbText(MainActivity.this, orb.colors) : themed(R.attr.oFaint));
+            state.setTextColor(news ? Look.accent(MainActivity.this) : themed(R.attr.oFaint));
             return cell;
         }
     }

@@ -274,10 +274,11 @@ public class ArtifactsActivity extends Activity {
         return row;
     }
 
-    /** A square: the image's preview, or the kind's mark on the orb's colours. */
+    /** A square: the image's preview, or the kind's mark on the app's tile colours (the same for every orb). */
     static View preview(Context c, Artifact a, int px, ExecutorService io, Handler ui) {
         FrameLayout box = new FrameLayout(c);
-        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{a.colors[1], a.colors[0]});
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{Look.color(c, R.attr.oTileA), Look.color(c, R.attr.oTileB)});
         bg.setCornerRadius(px * 0.22f);
         box.setBackground(bg);
         box.setClipToOutline(true);

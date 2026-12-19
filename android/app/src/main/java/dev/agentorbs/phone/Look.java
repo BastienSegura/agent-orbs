@@ -61,8 +61,24 @@ final class Look {
         return c.getTheme().resolveAttribute(R.attr.oLight, v, true) && v.data != 0;
     }
 
-    /** An orb's colour for text: its light tone on dark screens, its deep tone on light ones. */
-    static int orbText(Context c, int[] colors) {
-        return light(c) ? colors[0] : colors[2];
+    /**
+     * The app's one accent (links, play buttons, waves, the spinner, what's new): the same for
+     * every orb, so a chat looks the same whichever orb it is with; the orb itself carries its colour.
+     */
+    static int accent(Context c) {
+        return color(c, R.attr.oAccent);
+    }
+
+    /** A wave's bars not heard yet. */
+    static int restBars(Context c) {
+        return (color(c, R.attr.oText) & 0x00FFFFFF) | 0x4D000000;
+    }
+
+    /** Between two colours, t from 0 (a) to 1 (b). */
+    static int mix(int a, int b, float t) {
+        int r = Math.round(((a >> 16) & 0xFF) * (1 - t) + ((b >> 16) & 0xFF) * t);
+        int g = Math.round(((a >> 8) & 0xFF) * (1 - t) + ((b >> 8) & 0xFF) * t);
+        int bl = Math.round((a & 0xFF) * (1 - t) + (b & 0xFF) * t);
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
     }
 }

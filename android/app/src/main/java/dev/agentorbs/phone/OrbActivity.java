@@ -655,7 +655,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         TextView play = new TextView(this);
         play.setText(file.equals(clipPlaying) && !clipPaused ? PAUSE : "▶");
         play.setTextSize(18);
-        play.setTextColor(themed(R.attr.oText));
+        play.setTextColor(Look.accent(this));
         play.setGravity(Gravity.CENTER);
         play.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         WaveView wave = new WaveView(this);
@@ -664,7 +664,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         for (int i = 0; i < peaks.length; i++) {
             peaks[i] = p.optInt(i);
         }
-        wave.set(peaks, themed(R.attr.oText));
+        wave.set(peaks, Look.accent(this), Look.restBars(this));
         wave.setLayoutParams(new LinearLayout.LayoutParams(dp(150), dp(30)));
         wave.setTag(file);
         wave.setOnSeek(f -> seekClip(file, f));
@@ -698,7 +698,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 box.addView(said);
             } else {
                 TextView show = small("Show transcript", Gravity.END);
-                show.setTextColor(orb != null ? Look.orbText(this, orb.colors) : themed(R.attr.oSoft));
+                show.setTextColor(Look.accent(this));
                 show.setOnClickListener(v -> {
                     unfolded.add(at);
                     redraw();
@@ -811,7 +811,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         row.setPadding(dp(6), dp(14), dp(6), dp(4));
         ProgressBar spin = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
         spin.setIndeterminate(true);
-        spin.setIndeterminateTintList(ColorStateList.valueOf(orb != null ? Look.orbText(this, orb.colors) : themed(R.attr.oSoft)));
+        spin.setIndeterminateTintList(ColorStateList.valueOf(Look.accent(this)));
         row.addView(spin, new LinearLayout.LayoutParams(dp(20), dp(20)));
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
@@ -870,7 +870,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         pill.setGravity(Gravity.CENTER_VERTICAL);
         pill.setBackgroundResource(R.drawable.bg_bubble_orb);
         pill.setPadding(dp(6), dp(6), dp(14), dp(6));
-        int ink = orb != null ? Look.orbText(this, orb.colors) : themed(R.attr.oText);
+        int ink = Look.accent(this);
         TextView play = new TextView(this);
         boolean latest = entry == null || entry.equals(latestEntry());
         boolean viaOrb = latest && orb != null && !orb.voice.isEmpty(); // played as the orb's answer
@@ -884,7 +884,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         playButtons.add(play);
         WaveView wave = new WaveView(this);
         JSONArray p = shape == null ? null : shape.optJSONArray("peaks");
-        wave.set(p != null && p.length() > 0 ? ints(p) : wordWave(spoken), ink);
+        wave.set(p != null && p.length() > 0 ? ints(p) : wordWave(spoken), ink, Look.restBars(this));
         wave.setLayoutParams(new LinearLayout.LayoutParams(dp(150), dp(30)));
         wave.setTag(key);
         answerWaves.add(wave);
@@ -1011,7 +1011,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         TextView t = new TextView(this);
         t.setText(label);
         t.setTextSize(13);
-        t.setTextColor(orb != null ? Look.orbText(this, orb.colors) : themed(R.attr.oSoft));
+        t.setTextColor(Look.accent(this));
         t.setPadding(dp(4), dp(6), dp(14), dp(6));
         return t;
     }

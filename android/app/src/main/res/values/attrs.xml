@@ -19,6 +19,9 @@
     <attr name="oCodeText" format="color" />
     <attr name="oChipOn" format="color" />
     <attr name="oCardStroke" format="color" />
+    <!-- a file's tile, where it has no picture: the same for every orb -->
+    <attr name="oTileA" format="color" />
+    <attr name="oTileB" format="color" />
     <!-- light backgrounds: the orbs' text uses their deep tone, not their light one -->
     <attr name="oLight" format="boolean" />
 </resources>

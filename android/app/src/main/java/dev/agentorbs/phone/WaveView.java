@@ -19,7 +19,8 @@ public class WaveView extends View {
     private int[] peaks = new int[0];
     private float progress; // 0..1 while it plays
     private boolean active; // playing or paused: the dot shows
-    private int color = 0xFFEEF0F4;
+    private int color = 0xFFEEF0F4; // heard, and the dot
+    private int rest = 0x77EEF0F4; // not heard yet
     private OnSeek onSeek;
     private boolean dragging;
     private float dragAt;
@@ -29,9 +30,10 @@ public class WaveView extends View {
         paint.setStrokeCap(Paint.Cap.ROUND);
     }
 
-    void set(int[] peaks, int color) {
+    void set(int[] peaks, int color, int rest) {
         this.peaks = peaks == null ? new int[0] : peaks;
         this.color = color;
+        this.rest = rest;
         invalidate();
     }
 
@@ -89,13 +91,13 @@ public class WaveView extends View {
         float h = getHeight();
         float step = w / n;
         float at = dragging ? dragAt : progress;
-        boolean dot = dragging || active;
+        boolean dot = true; // always, at the start until it plays, as in WhatsApp
         paint.setStrokeWidth(Math.max(2f, step * 0.55f));
         for (int i = 0; i < peaks.length; i++) {
             float x = step * (i + 0.5f);
             float bar = Math.max(h * 0.12f, h * 0.9f * Math.min(100, peaks[i]) / 100f);
-            boolean heard = (dot || at > 0) && (i + 0.5f) / n <= at;
-            paint.setColor(heard ? color : (color & 0x00FFFFFF) | 0x77000000);
+            boolean heard = (dragging || active) && (i + 0.5f) / n <= at;
+            paint.setColor(heard ? color : rest);
             canvas.drawLine(x, (h - bar) / 2f, x, (h + bar) / 2f, paint);
         }
         if (dot) { // where it is: drag it like WhatsApp's
