@@ -77,6 +77,8 @@ const S = {
   lastLaunch: 0,
   asking: undefined as Waiting | undefined, // a question or plan dialog is open
   lastTool: undefined as ToolSeen | undefined, // the tool a permission prompt would be about
+  plan: undefined as { items: string[]; current: number } | undefined, // the turn's task list, and the step under way
+  action: '', // what the turn is doing right now, in words for the phone
   instructed: false, // the full orb instructions are in the conversation
   spokenFresh: false, // orb_say ran since the last turn started
   delivering: false, // a dictated prompt is being picked up
@@ -116,6 +118,67 @@ function toolDetail(tool: string, args: Record<string, unknown>): string {
   if (tool === 'WebSearch') return 'search the web'
   const parts = tool.split('__')
   return `use ${(parts[parts.length - 1] ?? tool).replace(/_/g, ' ')}`
+}
+
+// What a tool call does, in words for the phone ("Editing OrbActivity.java"); "" for the
+// calls that say nothing about the work (the orb's own tools, the task list, tool loading).
+function toolDoing(tool: string, args: Record<string, unknown>): string {
+  const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
+  const first = (what: string) => what.charAt(0).toUpperCase() + what.slice(1)
+  const named = (path: unknown) => folderName(text(path))
+  if (tool === TOOL_LISTED || tool === SEND_LISTED || /update_plan$/.test(tool)) return ''
+  if (tool === 'TodoWrite' || tool === 'ToolSearch' || tool === 'AskUserQuestion' || tool === 'ExitPlanMode') return ''
+  if (tool === 'Bash' || tool === 'PowerShell') return first(text(args.description)) || 'Running a command'
+  if (tool === 'Read') return named(args.file_path) ? `Reading ${named(args.file_path)}` : 'Reading a file'
+  if (tool === 'Edit' || tool === 'Write' || tool === 'NotebookEdit') {
+    const name = named(args.file_path) || named(args.notebook_path)
+    return name ? `Editing ${name}` : 'Editing a file'
+  }
+  if (tool === 'Grep' || tool === 'Glob') return 'Searching the code'
+  if (tool === 'WebSearch') return 'Searching the web'
+  if (tool === 'WebFetch') {
+    const host = text(args.url).replace(/^[a-z]+:\/\//i, '').split('/')[0] ?? ''
+    return host ? `Reading a page on ${host}` : 'Reading a web page'
+  }
+  if (tool === 'Agent' || tool === 'Task') return text(args.description) ? `Agent: ${text(args.description)}` : 'Running an agent'
+  if (tool === 'Skill') return text(args.skill) ? `Using the ${text(args.skill)} skill` : 'Using a skill'
+  if (/Browser|chrome/i.test(tool)) return 'Using the browser'
+  const parts = tool.split('__')
+  return first((parts[parts.length - 1] ?? tool).replace(/_/g, ' '))
+}
+
+// The task list a turn keeps (the desktop app's update_plan, or TodoWrite): its steps and the
+// one under way. True when the call was one.
+function readPlan(tool: string, args: Record<string, unknown>): boolean {
+  if (/update_plan$/.test(tool)) {
+    const items = Array.isArray(args.items) ? (args.items as Array<Record<string, unknown>>) : undefined
+    if (items) {
+      S.plan = { items: items.map(i => String(i.content ?? '')), current: items.findIndex(i => i.status === 'in_progress') }
+    } else if (S.plan) {
+      let current = S.plan.current
+      if (args.advance === true) current = Math.min(current + 1, S.plan.items.length - 1)
+      if (typeof args.start === 'number') current = args.start - 1
+      S.plan = { ...S.plan, current }
+    }
+    return true
+  }
+  if (tool === 'TodoWrite') {
+    const todos = Array.isArray(args.todos) ? (args.todos as Array<Record<string, unknown>>) : []
+    S.plan = {
+      items: todos.map(t => String((t.status === 'in_progress' && t.activeForm) || t.content || '')),
+      current: todos.findIndex(t => t.status === 'in_progress'),
+    }
+    return true
+  }
+  return false
+}
+
+// What the phone shows under a working orb: the step under way, and the last thing done.
+function doingNow(): { step: string; number: number; steps: number; action: string } | null {
+  if (!S.working) return null
+  const plan = S.plan
+  const step = plan && plan.current >= 0 && plan.current < plan.items.length ? plan.items[plan.current] ?? '' : ''
+  return { step, number: step ? plan!.current + 1 : 0, steps: step ? plan!.items.length : 0, action: S.action }
 }
 
 function describeAsk(tool: string, args: Record<string, unknown>, since: number): Waiting {
@@ -208,6 +271,7 @@ async function save($: Engine): Promise<void> {
     replyId: S.replyId ?? null,
     replyText: S.replyText.slice(0, 12_000),
     spoken: S.spoken ?? null,
+    doing: doingNow(),
     heartbeat: now,
   }
   try {
@@ -549,6 +613,8 @@ export const register: Register = on => {
       S.turnId = started.turnId
       S.turnPrompt = takeAsked(typeof e.text === 'string' ? e.text : '', await $.clock.now())
       S.spokenFresh = false
+      S.plan = undefined
+      S.action = ''
       await save($)
     }
     return started
@@ -566,6 +632,8 @@ export const register: Register = on => {
         S.replyPrompt = S.turnPrompt
       }
       S.turnPrompt = undefined
+      S.plan = undefined
+      S.action = ''
       // A reload mid-turn forgets the turn's id: the spoken version given
       // since the turn began belongs to the turn that ends now.
       if (S.spokenFresh && S.spoken) S.spoken = { ...S.spoken, turnId: e.turnId }
@@ -599,7 +667,13 @@ export const register: Register = on => {
     const tool = String(e.tool)
     const args = e as unknown as Record<string, unknown>
     S.lastTool = { tool, detail: toolDetail(tool, args) }
-    if (tool !== 'AskUserQuestion' && tool !== 'ExitPlanMode') return next(e)
+    if (tool !== 'AskUserQuestion' && tool !== 'ExitPlanMode') {
+      const doing = toolDoing(tool, args)
+      const changed = readPlan(tool, args) || (doing !== '' && doing !== S.action)
+      if (doing) S.action = doing
+      if (changed && S.working) await save($)
+      return next(e)
+    }
     S.asking = describeAsk(tool, args, await $.clock.now())
     S.waiting = S.asking
     await save($)

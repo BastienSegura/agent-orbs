@@ -86,6 +86,18 @@ final class Audio {
         return fetchingId;
     }
 
+    /** How far the answer playing has got, 0 to 1 (0 when none plays). */
+    float progress() {
+        try {
+            if (player != null && player.isPlaying() && player.getDuration() > 0) {
+                return Math.min(1f, player.getCurrentPosition() / (float) player.getDuration());
+            }
+        } catch (Exception ignored) {
+            // released meanwhile
+        }
+        return 0f;
+    }
+
     String recording() {
         return recording ? recordingId : null;
     }

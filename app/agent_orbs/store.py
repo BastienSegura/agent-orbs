@@ -74,6 +74,7 @@ class Session:
     spoken_id: str | None = None  # turn the spoken version belongs to
     spoken_text: str = ""
     heartbeat: int = 0  # epoch ms; 0: the bridge keeps no heartbeat
+    doing: dict = field(default_factory=dict)  # while it works: the step under way, the last action
     agent: str = ""  # claude-code, codex, opencode, ...
     app: str = ""  # the app that shows the session, for "Open session"
     pid: int = 0  # the agent's process, when the bridge knows it
@@ -108,6 +109,7 @@ class Session:
             spoken_id=spoken.get("turnId"),
             spoken_text=str(spoken.get("text") or ""),
             heartbeat=int(data.get("heartbeat") or 0),
+            doing=dict(data["doing"]) if isinstance(data.get("doing"), dict) else {},
             agent=str(data.get("agent") or ""),
             app=str(data.get("app") or ""),
             pid=int(data.get("pid") or 0),

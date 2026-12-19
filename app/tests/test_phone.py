@@ -564,3 +564,26 @@ def test_made_voices_are_kept_on_disk_across_restarts(manager):
     flush()
     assert not rendered and item.render_key in manager.audio["k1"]  # loaded, not made again
     assert np.allclose(manager.audio["k1"][item.render_key], voice, atol=1e-3)
+
+
+def test_a_working_orb_tells_the_phone_its_step(manager):
+    doing = {"step": "Test on the emulator", "number": 3, "steps": 4, "action": "Bump the app and build it"}
+    write_session("s1", working=True, lastPrompt="Do it", doing=doing)
+    manager._poll()
+    orb = next(o for o in manager.phone_orbs() if o["id"] == "s1")
+    assert orb["state"] == "working" and orb["doing"] == doing
+    write_session("s1", working=False, replyId="t1", replyText="Done.", spoken={"turnId": "t1", "text": "Done."},
+                  doing=None)
+    manager._poll()
+    assert next(o for o in manager.phone_orbs() if o["id"] == "s1")["doing"] is None
+
+
+def test_answers_carry_their_voice_length_and_wave(manager):
+    write_session("s1", working=False, replyId="t1", replyText="Done, sir.", spoken={"turnId": "t1", "text": "Done, sir."})
+    manager._poll()
+    item = manager._item("t1", "Done, sir.")
+    voice = (np.sin(np.linspace(0, 900, 24000 * 2)) * np.linspace(0, 1, 24000 * 2)).astype(np.float32)
+    manager._keep_voice(item.render_key, voice)
+    entry = next(e for e in manager.phone_history("s1") if e["id"] == "t1")
+    assert 1900 <= entry["voiceMs"] <= 2100 and len(entry["peaks"]) == 36 and max(entry["peaks"]) == 100
+    assert entry["peaks"][0] < entry["peaks"][-1]  # louder towards its end, like the voice

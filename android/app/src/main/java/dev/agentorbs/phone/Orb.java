@@ -28,6 +28,9 @@ final class Orb {
     String agent = ""; // claude-code, codex, ...
     long since; // epoch seconds: when its session started
     Artifact artifact; // the newest file it sent to the phone, or null
+    String step = ""; // while it works: the step of its task list under way ("": none)
+    int stepNumber, steps; // that step's number, of how many
+    String action = ""; // while it works: the last thing it did, in words
     final int[] colors = {0xFF0D7DFF, 0xFF47B8FF, 0xFFBDEDFF, 0xFFFAFCFA}; // deep, mid, light, cloud
 
     static List<Orb> parse(JSONArray array) throws JSONException {
@@ -51,6 +54,13 @@ final class Orb {
             orb.folder = o.optString("folder");
             orb.agent = o.optString("agent");
             orb.since = o.optLong("since");
+            JSONObject doing = o.optJSONObject("doing");
+            if (doing != null) {
+                orb.step = doing.optString("step");
+                orb.stepNumber = doing.optInt("number");
+                orb.steps = doing.optInt("steps");
+                orb.action = doing.optString("action");
+            }
             JSONObject sent = o.optJSONObject("artifact");
             if (sent != null) {
                 orb.artifact = Artifact.from(sent);
@@ -89,6 +99,17 @@ final class Orb {
 
     String stateLine() {
         return stateLine(true);
+    }
+
+    /** While it works: the step under way ("Test it · 3 of 4"), else what it last did; "" if unknown. */
+    String doingLine() {
+        if (!"working".equals(state)) {
+            return "";
+        }
+        if (!step.isEmpty()) {
+            return steps > 1 ? step + " · " + stepNumber + " of " + steps : step;
+        }
+        return action;
     }
 
     /** Without "New answer" in the list, where the unread dot says it. */

@@ -68,6 +68,18 @@ CANCEL_DISTANCE = 60  # drag this far from the press point to cancel a dictation
 DELIVERY_TIMEOUT_S = 8.0
 
 
+def voice_shape(samples, rate: int, bars: int = 36) -> dict:
+    """A voice's length (ms) and its wave as the phone draws a voice message: 36 bars, 0 to 100,
+    each the bar's loudness against the loudest."""
+    a = np.asarray(samples, dtype=np.float32)
+    if len(a) == 0:
+        return {}
+    per = max(1, len(a) // bars)
+    loud = [float(np.sqrt(np.mean(a[i * per:(i + 1) * per] ** 2))) if i * per < len(a) else 0.0 for i in range(bars)]
+    top = max(loud) or 1.0
+    return {"voiceMs": int(len(a) * 1000 / rate), "peaks": [int(round(min(100.0, 100 * v / top))) for v in loud]}
+
+
 class Item(NamedTuple):
     key: str  # what "heard" is recorded against: the reply's turn id
     text: str
@@ -145,6 +157,7 @@ class Manager(QObject):
                 self.phone = None
         self._pair_box = None
         self._history_seen: dict[str, tuple] = {}
+        self._shapes: dict[str, dict] = {}  # each made voice's length and wave, by voice id
         self._history_items: dict[str, list] = {}  # session -> its history, as last read or written
         self._spoken_for: dict[str, dict[str, str]] = {}  # session -> turn -> its spoken version (_known_spoken)
         self.taps = Taps()
@@ -1221,6 +1234,7 @@ class Manager(QObject):
                 "agent": session.agent,
                 "since": int(session.pid_started or 0),  # epoch s: when its session started
                 "artifact": self.artifacts.public(latest[sid]) if sid in latest else None,  # its newest
+                "doing": self._doing(session) if state == "working" else None,
             })
         return out
 
@@ -1350,7 +1364,44 @@ class Manager(QObject):
     def phone_history(self, sid: str) -> list[dict]:
         path = paths.HISTORY / f"{sid}.json"
         items = list((read_json(path) or {}).get("items", [])) if path.exists() else []
-        return [{**e, "prompt": self.clean_prompt(str(e.get("prompt") or ""))} for e in items]
+        return [{**e, "prompt": self.clean_prompt(str(e.get("prompt") or "")),
+                 **self._voice_shape(sid, str(e.get("id") or ""), str(e.get("spoken") or ""))} for e in items]
+
+    @staticmethod
+    def _doing(session: Session) -> dict | None:
+        """What a working session is at, for the phone: the step of its task list under way
+        (number of steps), and the last thing it did."""
+        d = session.doing
+        step, action = str(d.get("step") or "")[:200], str(d.get("action") or "")[:200]
+        if not step and not action:
+            return None
+        number, steps = d.get("number"), d.get("steps")
+        return {"step": step, "number": number if isinstance(number, int) else 0,
+                "steps": steps if isinstance(steps, int) else 0, "action": action}
+
+    def _voice_shape(self, sid: str, key: str, text: str) -> dict:
+        """An answer's voice length and wave, once its voice is made: the phone draws the answer
+        as a voice message. Kept in memory: a voice once made doesn't change."""
+        if not text:
+            return {}
+        for item in (self._item(key, text), self._item("replay", text)):
+            vid = self.voice_id(item.render_key)
+            if vid in self._shapes:
+                return self._shapes[vid]
+            samples = self.audio.get(sid, {}).get(item.render_key)
+            if samples is None:
+                kept = self._voice_file(item.render_key)
+                if not kept.exists():
+                    continue
+                try:
+                    samples = np.load(kept).astype(np.float32) / 32767.0
+                except (OSError, ValueError):
+                    continue
+            if len(self._shapes) > 400:
+                self._shapes.clear()
+            self._shapes[vid] = voice_shape(samples, SPEECH_RATE)
+            return self._shapes[vid]
+        return {}
 
     def phone_audio(self, sid: str, entry: str = "", mark: bool = True) -> tuple[str, bytes | None]:
         """The answer's voice: ready (WAV), pending (being made), or none.

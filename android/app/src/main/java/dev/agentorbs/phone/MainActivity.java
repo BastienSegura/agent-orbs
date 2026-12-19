@@ -584,6 +584,9 @@ public class MainActivity extends Activity implements Audio.Listener {
             }
             TextView state = cell.findViewById(R.id.state);
             String line = orb.stateLine(false);
+            if (!orb.doingLine().isEmpty()) { // the step under way says more than "Working…"
+                line = line.replace("Working…", orb.doingLine());
+            }
             if (Api.autospeak(MainActivity.this, orb.id)) {
                 line = line.isEmpty() ? "Auto speak" : line + " · auto speak";
             }

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.NotificationManager;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioAttributes;
@@ -22,6 +23,7 @@ import android.view.View;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -56,6 +58,10 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private static final int PICK_PHOTO = 3;
     private static final long WORDS_SHOWN_MS = 5000;
     private final Set<Long> unfolded = new HashSet<>(); // voice messages whose words were opened
+    private final Set<String> transcripts = new HashSet<>(); // answers whose transcript is open
+    private final List<WaveView> answerWaves = new ArrayList<>(); // tagged with what plays them
+    private final List<WaveView> clipWaves = new ArrayList<>(); // your voice messages, tagged with their file
+    private TextView workStep, workAction; // the working row, updated in place
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -402,6 +408,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
             history = items;
             redraw();
         }
+        updateWorking();
     }
 
     /** Drawn again, where you were: at the bottom it follows the new messages, above it stays put. */
@@ -458,6 +465,9 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private void draw() {
         thread.removeAllViews();
         playButtons.clear();
+        answerWaves.clear();
+        clipWaves.clear();
+        workStep = workAction = null;
         List<JSONObject> mine = Sent.list(this, id);
         List<Artifact> files = new ArrayList<>();
         for (Artifact a : artifacts) {
@@ -500,7 +510,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 turn.add(mine.get(next++));
             }
             fileAt = place(turnItems(turn, e.optString("prompt"), e.optLong("promptAt")), files, fileAt, end);
-            thread.addView(answer(e.optString("id"), e.optString("spoken"), e.optString("reply"), e.optLong("at")));
+            thread.addView(answer(e.optString("id"), e.optString("spoken"), e.optString("reply"), e.optLong("at"), e));
         }
         List<JSONObject> later = new ArrayList<>(mine.subList(next, mine.size())); // since the last answer
         boolean working = orb != null && "working".equals(orb.state);
@@ -512,11 +522,11 @@ public class OrbActivity extends Activity implements Audio.Listener {
             return;
         }
         if (working) {
-            thread.addView(note("Working…"));
+            thread.addView(workingRow());
         } else if ("waiting".equals(orb.state) && !orb.summary.isEmpty()) {
-            thread.addView(answer(null, orb.summary, "", 0));
+            thread.addView(answer(null, orb.summary, "", 0, null));
         } else if (history.length() == 0 && !orb.summary.isEmpty()) {
-            thread.addView(answer(null, orb.summary, "", 0)); // before the history began
+            thread.addView(answer(null, orb.summary, "", 0, null)); // before the history began
         } else if (thread.getChildCount() == 0) {
             thread.addView(note("No messages yet. Tap the mic to send a voice message."));
         }
@@ -654,6 +664,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
         }
         wave.set(peaks, themed(R.attr.oText));
         wave.setLayoutParams(new LinearLayout.LayoutParams(dp(150), dp(30)));
+        wave.setTag(file);
+        clipWaves.add(wave);
         TextView length = new TextView(this);
         long s = Math.round(m.optLong("ms") / 1000.0);
         length.setText(String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60));
@@ -682,7 +694,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 }
                 box.addView(said);
             } else {
-                TextView show = small("Show text", Gravity.END);
+                TextView show = small("Show transcript", Gravity.END);
                 show.setTextColor(orb != null ? Look.orbText(this, orb.colors) : themed(R.attr.oSoft));
                 show.setOnClickListener(v -> {
                     unfolded.add(at);
@@ -788,20 +800,74 @@ public class OrbActivity extends Activity implements Audio.Listener {
         return card;
     }
 
-    /** The orb's answer: a play button, the spoken version, the full reply on a tap. */
-    private View answer(String entry, String spoken, String reply, long at) {
+    /** While it works: a spinner, the step of its task list under way, and what it last did. */
+    private View workingRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(6), dp(14), dp(6), dp(4));
+        ProgressBar spin = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+        spin.setIndeterminate(true);
+        spin.setIndeterminateTintList(ColorStateList.valueOf(orb != null ? Look.orbText(this, orb.colors) : themed(R.attr.oSoft)));
+        row.addView(spin, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(dp(12), 0, dp(6), 0);
+        workStep = new TextView(this);
+        workStep.setTextColor(themed(R.attr.oSoft));
+        workStep.setTextSize(14);
+        workAction = new TextView(this);
+        workAction.setTextColor(themed(R.attr.oFaint));
+        workAction.setTextSize(13);
+        workAction.setSingleLine();
+        workAction.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        words.addView(workStep);
+        words.addView(workAction);
+        row.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        updateWorking();
+        return row;
+    }
+
+    /** The working row's words: the step ("Test it · 3 of 4") above what it last did; else that alone. */
+    private void updateWorking() {
+        if (workStep == null || orb == null) {
+            return;
+        }
+        String step = orb.step.isEmpty() ? "" : orb.steps > 1 ? orb.step + " · " + orb.stepNumber + " of " + orb.steps : orb.step;
+        String action = orb.action;
+        if (step.isEmpty()) {
+            step = action.isEmpty() ? "Working…" : action;
+            action = "";
+        }
+        if (!step.contentEquals(workStep.getText())) {
+            workStep.setText(step);
+        }
+        if (!action.contentEquals(workAction.getText())) {
+            workAction.setText(action);
+        }
+        workAction.setVisibility(action.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    /**
+     * The orb's answer, as a voice message: ▶, its wave and length (a tap plays it, again: stop;
+     * holding it opens it to read). Under it: Show transcript (the spoken words), Full answer
+     * (the written reply, full screen) and the time.
+     */
+    private View answer(String entry, String spoken, String reply, long at, JSONObject shape) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams( // the links under it may be wider than the bubble
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(8);
         lp.gravity = Gravity.START;
         box.setLayoutParams(lp);
 
-        LinearLayout bubble = new LinearLayout(this);
-        bubble.setOrientation(LinearLayout.HORIZONTAL);
-        bubble.setGravity(Gravity.TOP);
-        bubble.setBackgroundResource(R.drawable.bg_bubble_orb);
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setBackgroundResource(R.drawable.bg_bubble_orb);
+        pill.setPadding(dp(6), dp(6), dp(14), dp(6));
+        int ink = orb != null ? Look.orbText(this, orb.colors) : themed(R.attr.oText);
         TextView play = new TextView(this);
         boolean latest = entry == null || entry.equals(latestEntry());
         boolean viaOrb = latest && orb != null && !orb.voice.isEmpty(); // played as the orb's answer
@@ -810,9 +876,28 @@ public class OrbActivity extends Activity implements Audio.Listener {
         play.setTag(key);
         play.setTextSize(18);
         play.setGravity(Gravity.CENTER);
-        play.setTextColor(orb != null ? Look.orbText(this, orb.colors) : themed(R.attr.oText));
-        play.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(44)));
-        View.OnClickListener hear = v -> { // the ▶, or a tap anywhere on the answer: its voice (again: stop)
+        play.setTextColor(ink);
+        play.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+        playButtons.add(play);
+        WaveView wave = new WaveView(this);
+        JSONArray p = shape == null ? null : shape.optJSONArray("peaks");
+        wave.set(p != null && p.length() > 0 ? ints(p) : wordWave(spoken), ink);
+        wave.setLayoutParams(new LinearLayout.LayoutParams(dp(150), dp(30)));
+        wave.setTag(key);
+        answerWaves.add(wave);
+        pill.addView(play);
+        pill.addView(wave);
+        long ms = shape == null ? 0 : shape.optLong("voiceMs");
+        if (ms > 0) { // known once its voice is made
+            TextView length = new TextView(this);
+            long sec = Math.round(ms / 1000.0);
+            length.setText(String.format(Locale.ROOT, "%d:%02d", sec / 60, sec % 60));
+            length.setTextColor(themed(R.attr.oSoft));
+            length.setTextSize(13);
+            length.setPadding(dp(10), 0, 0, 0);
+            pill.addView(length);
+        }
+        View.OnClickListener hear = v -> { // a tap: its voice (again: stop)
             stopClip();
             if (viaOrb) {
                 audio.play(orb); // its voice may be on the phone already: at once
@@ -820,32 +905,41 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 audio.play(id, entry);
             }
         };
-        play.setOnClickListener(hear);
-        playButtons.add(play);
-        TextView words = bubbleText(spoken, themed(R.attr.oText));
-        words.setTextIsSelectable(false); // a tap plays it (selectable text takes the first tap); select in the reader
-        words.setPadding(0, dp(10), dp(14), dp(10));
-        words.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.74));
-        bubble.addView(play);
-        bubble.addView(words);
-        box.addView(bubble);
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(dp(6), dp(2), 0, 0);
-        // a tap on the answer plays it; Full answer (or holding the answer) opens it to read, full screen
         View.OnClickListener read = v -> AnswerActivity.open(this, id, viaOrb ? null : entry,
                 orb != null ? orb.title : "", orb != null ? orb.colors : null, spoken, reply == null ? "" : reply, at,
                 viaOrb ? orb.voice : null);
-        bubble.setOnClickListener(hear);
-        words.setOnClickListener(hear);
-        View.OnLongClickListener readHeld = v -> {
+        pill.setOnClickListener(hear);
+        pill.setOnLongClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             read.onClick(v);
             return true;
-        };
-        bubble.setOnLongClickListener(readHeld);
-        words.setOnLongClickListener(readHeld);
+        });
+        box.addView(pill, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        String fold = entry == null ? "" : entry;
+        boolean open = transcripts.contains(fold);
+        if (open && !spoken.trim().isEmpty()) {
+            TextView said = small(spoken, Gravity.START);
+            said.setTextColor(themed(R.attr.oText));
+            said.setTextSize(14);
+            said.setPadding(dp(8), dp(6), dp(8), 0);
+            said.setTextIsSelectable(true);
+            box.addView(said);
+        }
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(6), dp(2), 0, 0);
+        if (!spoken.trim().isEmpty()) {
+            TextView words = link(open ? "Hide transcript" : "Show transcript");
+            words.setOnClickListener(v -> {
+                if (!transcripts.remove(fold)) {
+                    transcripts.add(fold);
+                }
+                redraw();
+            });
+            row.addView(words);
+        }
         boolean longer = reply != null && !reply.trim().isEmpty() && !reply.trim().equals(spoken.trim());
         if (longer) {
             TextView full = link("Full answer");
@@ -861,6 +955,25 @@ public class OrbActivity extends Activity implements Audio.Listener {
             box.addView(row);
         }
         return box;
+    }
+
+    private static int[] ints(JSONArray a) {
+        int[] out = new int[a.length()];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = a.optInt(i);
+        }
+        return out;
+    }
+
+    /** Until its voice is made, a wave in the rhythm of its words. */
+    private static int[] wordWave(String words) {
+        String[] w = words.trim().isEmpty() ? new String[] {""} : words.trim().split("\\s+");
+        int[] out = new int[36];
+        for (int i = 0; i < out.length; i++) {
+            String word = w[Math.min(w.length - 1, i * w.length / out.length)];
+            out[i] = 25 + Math.min(60, word.length() * 9) - (i % 3) * 6;
+        }
+        return out;
     }
 
     private String latestEntry() {
@@ -922,6 +1035,17 @@ public class OrbActivity extends Activity implements Audio.Listener {
         redraw();
     }
 
+    private float clipProgress() {
+        try {
+            if (clipPlayer != null && clipPlayer.isPlaying() && clipPlayer.getDuration() > 0) {
+                return Math.min(1f, clipPlayer.getCurrentPosition() / (float) clipPlayer.getDuration());
+            }
+        } catch (Exception ignored) {
+            // released meanwhile
+        }
+        return 0f;
+    }
+
     private void stopClip() {
         if (clipPlayer != null) {
             try {
@@ -946,6 +1070,14 @@ public class OrbActivity extends Activity implements Audio.Listener {
             lock(mic);
         }
         String playing = audio.playing();
+        float heard = audio.progress();
+        for (WaveView w : answerWaves) {
+            w.setProgress(playing != null && playing.equals(w.getTag()) ? heard : 0f);
+        }
+        float clip = clipProgress();
+        for (WaveView w : clipWaves) {
+            w.setProgress(clipPlaying != null && clipPlaying.equals(w.getTag()) ? clip : 0f);
+        }
         orbView.setLive(playing != null && playing.startsWith(id), talking,
                 id.equals(audio.sending()) || (audio.fetching() != null && audio.fetching().startsWith(id)),
                 talking ? audio.level() : 0);

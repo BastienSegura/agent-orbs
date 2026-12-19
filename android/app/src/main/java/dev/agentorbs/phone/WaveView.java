@@ -24,8 +24,10 @@ public class WaveView extends View {
     }
 
     void setProgress(float progress) {
-        this.progress = progress;
-        invalidate();
+        if (progress != this.progress) {
+            this.progress = progress;
+            invalidate();
+        }
     }
 
     @Override
