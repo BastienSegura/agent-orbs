@@ -442,7 +442,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
     // the chat ----------------------------------------------------------------------------------
     /**
      * Oldest first: each exchange (your messages, its answer), then what is still on its way.
-     * What this phone sent goes where it was sent in time, before the answer that came next;
+     * What this phone sent and the files the orb sent go where they came in time, before the
+     * answer that came next;
      * the prompt the computer got shows as yours when one of them is that prompt, else as text
      * (typed on the laptop). Nothing you sent disappears: notes, photos, failed sends included.
      */
@@ -490,20 +491,15 @@ public class OrbActivity extends Activity implements Audio.Listener {
             while (next < mine.size() && mine.get(next).optLong("at") <= end) {
                 turn.add(mine.get(next++));
             }
-            placeTurn(turn, e.optString("prompt"), e.optLong("promptAt"));
-            while (fileAt < files.size() && files.get(fileAt).at <= end) {
-                thread.addView(artifactCard(files.get(fileAt++)));
-            }
+            fileAt = place(turnItems(turn, e.optString("prompt"), e.optLong("promptAt")), files, fileAt, end);
             thread.addView(answer(e.optString("id"), e.optString("spoken"), e.optString("reply"), e.optLong("at")));
         }
         List<JSONObject> later = new ArrayList<>(mine.subList(next, mine.size())); // since the last answer
         boolean working = orb != null && "working".equals(orb.state);
         boolean busy = working || (orb != null && "waiting".equals(orb.state)); // a turn under way
-        // the prompt the orb works on (none for a turn a task or a timer started)
-        placeTurn(later, busy ? orb.lastPrompt : "", orb == null ? 0 : orb.promptAt > 0 ? orb.promptAt : orb.active * 1000);
-        while (fileAt < files.size()) { // sent during the turn under way
-            thread.addView(artifactCard(files.get(fileAt++)));
-        }
+        // the prompt the orb works on (none for a turn a task or a timer started), and what it sent since
+        place(turnItems(later, busy ? orb.lastPrompt : "", orb == null ? 0 : orb.promptAt > 0 ? orb.promptAt : orb.active * 1000),
+                files, fileAt, Long.MAX_VALUE);
         if (orb == null) {
             return;
         }
@@ -518,11 +514,23 @@ public class OrbActivity extends Activity implements Audio.Listener {
         }
     }
 
+    /** One message of yours in the chat, with when it was sent. */
+    private static final class Item {
+        final long at;
+        final View view;
+
+        Item(long at, View view) {
+            this.at = at;
+            this.view = view;
+        }
+    }
+
     /**
      * Your messages of one exchange, in time order, and the prompt the computer got among them:
      * one of yours when it is that prompt, else the prompt as text, where it came in time.
      */
-    private void placeTurn(List<JSONObject> turn, String prompt, long promptAt) {
+    private List<Item> turnItems(List<JSONObject> turn, String prompt, long promptAt) {
+        List<Item> out = new ArrayList<>();
         JSONObject same = null;
         for (JSONObject m : turn) {
             if (same == null && !prompt.isEmpty() && Sent.delivered(m) && isPrompt(m, prompt)) {
@@ -532,14 +540,32 @@ public class OrbActivity extends Activity implements Audio.Listener {
         boolean drawn = prompt.isEmpty() || same != null;
         for (JSONObject m : turn) {
             if (!drawn && promptAt > 0 && m.optLong("at") > promptAt) {
-                thread.addView(bubbleMine(prompt));
+                out.add(new Item(promptAt, bubbleMine(prompt)));
                 drawn = true;
             }
-            thread.addView(mineView(m));
+            out.add(new Item(m.optLong("at"), mineView(m)));
         }
-        if (!drawn) {
-            thread.addView(bubbleMine(prompt));
+        if (!drawn) { // with no time known, right after your messages, before what it sent
+            out.add(new Item(promptAt > 0 ? promptAt : out.isEmpty() ? 0 : out.get(out.size() - 1).at, bubbleMine(prompt)));
         }
+        return out;
+    }
+
+    /**
+     * Your messages and the files it sent up to {@code end}, together in time order: a file it
+     * sent before you spoke shows before your message, like any message would.
+     */
+    private int place(List<Item> items, List<Artifact> files, int fileAt, long end) {
+        for (Item item : items) {
+            while (fileAt < files.size() && files.get(fileAt).at <= end && files.get(fileAt).at < item.at) {
+                thread.addView(artifactCard(files.get(fileAt++)));
+            }
+            thread.addView(item.view);
+        }
+        while (fileAt < files.size() && files.get(fileAt).at <= end) {
+            thread.addView(artifactCard(files.get(fileAt++)));
+        }
+        return fileAt;
     }
 
     private static String squash(String text) {
