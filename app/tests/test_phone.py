@@ -623,3 +623,33 @@ def test_a_sleeping_orb_s_answers_play_from_the_kept_voices(manager):
     state, wav = manager.phone_audio("z2", "t9")
     assert state == "ready" and wav[:4] == b"RIFF"
     assert manager.phone_audio("z2", "")[0] == "ready"  # its last answer
+
+
+def test_any_file_from_the_phone_waits_for_the_next_prompt_under_its_name(server, manager):
+    write_session("f1", working=False, notes=True)
+    manager._poll()
+    token = paired(server)
+    status, body, _ = ask(server, "POST", "/api/orbs/f1/file?name=my%20notes.txt", b"hello, orb", token=token,
+                          kind="text/plain")
+    assert status == 200 and json.loads(body)["result"] == "attached"
+    (note,) = [item for _p, item in manager.staged("f1")]
+    assert note["kind"] == "file" and note["path"].endswith("my notes.txt") and not note["image"]
+    assert Path(note["path"]).read_bytes() == b"hello, orb"
+
+
+def test_a_video_comes_with_its_frames_and_what_is_said_in_it(tmp_path):
+    from agent_orbs import uploads
+
+    tool = uploads.ffmpeg()
+    if tool is None:
+        pytest.skip("no FFmpeg here")
+    import subprocess
+
+    video = tmp_path / "screen.mp4"
+    subprocess.run([tool, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=320x640:rate=10",
+                    "-f", "lavfi", "-i", "sine=frequency=300", "-t", "3", "-pix_fmt", "yuv420p", str(video)], check=True)
+    heard = []
+    note = uploads.describe(video, "video/mp4", lambda audio: heard.append(len(audio)) or "look at the list")
+    assert note["video"] and note["kind"] == "file"
+    assert "its frames, one every 1 s (3)" in note["line"] and len(list((tmp_path / "screen.mp4-frames").glob("*.jpg"))) == 3
+    assert 'what is said in it: "look at the list"' in note["line"] and heard and heard[0] > 16000 * 2

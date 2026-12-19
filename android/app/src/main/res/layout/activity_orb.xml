@@ -165,8 +165,8 @@
                         android:layout_width="48dp"
                         android:layout_height="48dp"
                         android:background="@drawable/bg_pill"
-                        android:contentDescription="Attach a photo"
-                        android:src="@drawable/ic_photo" />
+                        android:contentDescription="Attach a photo, a video or any file"
+                        android:src="@drawable/ic_attach" />
 
                     <EditText
                         android:id="@+id/text"

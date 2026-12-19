@@ -176,7 +176,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
             return true;
         });
         findViewById(R.id.photo).setOnClickListener(v -> startActivityForResult(
-                new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), PICK_PHOTO));
+                new Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), PICK_PHOTO));
 
         marks = findViewById(R.id.marks);
         View.OnClickListener profile = v -> ProfileActivity.open(this, id); // as a contact's, in chat apps
@@ -643,7 +643,11 @@ public class OrbActivity extends Activity implements Audio.Listener {
         if ("voice".equals(m.optString("kind"))) {
             return voiceBubble(m);
         }
-        String words = "photo".equals(m.optString("kind")) ? "📷 Photo attached" : m.optString("text");
+        String kind = m.optString("kind");
+        String words = "photo".equals(kind) ? "📷 " + (m.has("name") ? m.optString("name") : "Photo attached")
+                : "file".equals(kind) ? (m.optString("mime").startsWith("video/") ? "🎬 " : "📎 ") + m.optString("name")
+                + (m.optLong("size") > 0 ? " · " + Artifact.size(m.optLong("size")) : "")
+                : m.optString("text");
         String status = status(m);
         LinearLayout box = rightBox();
         box.addView(bubbleMine(words));
@@ -1228,33 +1232,70 @@ public class OrbActivity extends Activity implements Audio.Listener {
         }
         Uri uri = data.getData();
         String type = getContentResolver().getType(uri);
+        String mime = type == null ? "application/octet-stream" : type;
+        String name = "file";
+        long size = -1;
+        try (android.database.Cursor cur = getContentResolver().query(uri, new String[]{
+                android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE}, null, null, null)) {
+            if (cur != null && cur.moveToFirst()) {
+                name = cur.isNull(0) ? name : cur.getString(0);
+                size = cur.isNull(1) ? -1 : cur.getLong(1);
+            }
+        } catch (Exception ignored) {
+            // its name stays "file"
+        }
+        if (size > 200L * 1024 * 1024) {
+            toast("Too large: up to 200 MB");
+            return;
+        }
+        sendFile(uri, name, mime, size);
+    }
+
+    /**
+     * A photo, a video or any file, for the orb's next prompt: shown at once in the chat, sent as it
+     * is read (copied first, so its length is known), kept even if the chat closes meanwhile.
+     */
+    private void sendFile(Uri uri, String name, String mime, long size) {
         long at = System.currentTimeMillis();
+        boolean image = mime.startsWith("image/");
+        try {
+            Sent.remember(this, id, new JSONObject().put("at", at).put("kind", image ? "photo" : "file")
+                    .put("name", name).put("mime", mime).put("size", Math.max(0, size)).put("result", ""));
+        } catch (Exception ignored) {
+            // shown once sent
+        }
+        followSent();
         android.content.Context app = getApplicationContext();
         String orbId = id;
         Tasks.run(SENDS, () -> {
             String done;
-            try (InputStream in = app.getContentResolver().openInputStream(uri)) {
-                byte[] image = Api.readAll(in);
-                JSONObject reply = Api.post(app, "/api/orbs/" + Api.enc(orbId) + "/photo", image,
-                        type == null ? "image/jpeg" : type, 60_000);
-                done = "attached".equals(reply.optString("result")) ? "attached" : "This session can't take photos";
+            File copy = new File(app.getCacheDir(), "upload-" + at);
+            try {
+                try (InputStream in = app.getContentResolver().openInputStream(uri);
+                     java.io.OutputStream out = new java.io.FileOutputStream(copy)) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int n;
+                    while (in != null && (n = in.read(buffer)) > 0) {
+                        out.write(buffer, 0, n);
+                    }
+                }
+                JSONObject reply = Api.upload(app, "/api/orbs/" + Api.enc(orbId) + "/file?name=" + Api.enc(name),
+                        copy, mime, 300_000); // a video's frames and words take the laptop a moment
+                done = "attached".equals(reply.optString("result")) ? "attached"
+                        : "This session can't take files: " + Api.describe(reply);
             } catch (Exception e) {
                 done = "Not sent: the laptop can't be reached";
+            } finally {
+                copy.delete();
             }
+            Sent.update(app, orbId, at, null, done); // kept even if the chat closed meanwhile
             String outcome = done;
-            if ("attached".equals(outcome)) { // kept even if the chat closed meanwhile
-                try {
-                    Sent.remember(app, orbId, new JSONObject().put("at", at).put("kind", "photo").put("result", "attached"));
-                } catch (Exception ignored) {
-                    // just not shown
-                }
-            }
             ui.post(() -> {
-                if ("attached".equals(outcome)) {
-                    followSent();
-                } else {
+                if (!"attached".equals(outcome)) {
                     toast(outcome);
                 }
+                shown = "";
+                redraw();
             });
         });
     }

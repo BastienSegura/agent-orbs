@@ -1549,6 +1549,20 @@ class Manager(QObject):
         self._deliver(sid, text)
         return result
 
+    def can_attach(self, sid: str) -> bool:
+        """The phone may send it a file: it keeps notes (awake), or sleeps (they wait for it)."""
+        return self.can_stage(sid) or self._asleep(sid)
+
+    def phone_attach_note(self, sid: str, note: dict) -> bool:
+        """A file sent from the phone, kept for the orb's next prompt."""
+        if not self.can_attach(sid):
+            return False
+        self._write_note(sid, note)
+        what = "Video" if note.get("video") else "Photo" if note.get("image") else "File"
+        self._note(sid, f"{what} attached · goes with your next prompt", GRAY_TEXT, 2.5)
+        log.info("phone: %s for %s", what.lower(), sid)
+        return True
+
     def phone_attach(self, sid: str, data: bytes, ext: str) -> bool:
         if not data or not (self.can_stage(sid) or self._asleep(sid)):  # asleep: it waits for the next prompt
             return False

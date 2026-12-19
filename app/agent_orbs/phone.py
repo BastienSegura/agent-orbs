@@ -43,7 +43,7 @@ from urllib.parse import unquote
 
 import numpy as np
 
-from . import paths
+from . import paths, uploads
 from .stt import RATE as STT_RATE
 from .stt import find_pause, keep_recording, normalize, voiced as voiced_frames
 
@@ -401,6 +401,30 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 raise ValueError("too large")
             return self.rfile.read(length) if length else b""
 
+        def _upload(self, sid: str) -> None:
+            """A file from the phone (?name=, its type in Content-Type), for the orb's next
+            prompt; a video also gets its frames and the words said in it."""
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0:
+                return self._json(400, {"error": "empty"})
+            if length > uploads.MAX_UPLOAD:
+                return self._json(413, {"error": "too large"})
+            query = dict(p.split("=", 1) for p in (self.path.split("?", 1)[1] if "?" in self.path else "").split("&") if "=" in p)
+            name = unquote(query.get("name", "")) or "file"
+            mime = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            try:
+                if not server.call(manager.can_attach, sid):
+                    return self._json(409, {"result": "refused"})
+                path = uploads.save(sid, self.rfile.read, length, name)
+                note = uploads.describe(path, mime, manager.transcriber.text)
+                ok = server.call(manager.phone_attach_note, sid, note)
+            except TimeoutError:
+                return self._json(503, {"error": "the orb app is busy"})
+            except Exception:  # noqa: BLE001
+                log.exception("phone file for %s", sid)
+                return self._json(500, {"error": "failed"})
+            return self._json(200 if ok else 409, {"result": "attached" if ok else "refused"})
+
         # routes ------------------------------------------------------------
         def do_GET(self) -> None:  # noqa: N802
             if not self._host_ok():
@@ -474,6 +498,11 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
             path = self.path.split("?", 1)[0]
             if not self._from_page():
                 return self._json(403, {"error": "not from the orb page"})
+            sent = re.fullmatch(r"/api/orbs/([^/]+)/file", path)
+            if sent:  # any file, up to 200 MB: written as it comes, not held in memory
+                if not self._authorized():
+                    return self._json(401, {"error": "pair this phone first"})
+                return self._upload(unquote(sent.group(1)))
             try:
                 body = self._body()
             except ValueError:

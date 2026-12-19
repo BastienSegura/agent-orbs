@@ -96,6 +96,36 @@ final class Api {
         }
     }
 
+    /** A file sent as it is read, never whole in memory (videos: up to 200 MB). */
+    static JSONObject upload(Context c, String path, java.io.File file, String type, int readTimeoutMs) throws Exception {
+        String base = base(c);
+        if (base.isEmpty()) {
+            throw new IOException("no address");
+        }
+        HttpURLConnection http = (HttpURLConnection) new URL(base + path).openConnection();
+        try {
+            http.setRequestMethod("POST");
+            http.setConnectTimeout(10_000);
+            http.setReadTimeout(readTimeoutMs);
+            http.setRequestProperty("X-Orbs", "1");
+            http.setDoOutput(true);
+            http.setRequestProperty("Content-Type", type);
+            http.setFixedLengthStreamingMode(file.length());
+            try (OutputStream out = http.getOutputStream(); InputStream in = new java.io.FileInputStream(file)) {
+                byte[] buffer = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(buffer)) > 0) {
+                    out.write(buffer, 0, n);
+                }
+            }
+            int status = http.getResponseCode();
+            InputStream in = status >= 400 ? http.getErrorStream() : http.getInputStream();
+            return new Reply(status, in == null ? new byte[0] : readAll(in)).json();
+        } finally {
+            http.disconnect();
+        }
+    }
+
     static byte[] readAll(InputStream in) throws IOException {
         try (InputStream input = in) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
