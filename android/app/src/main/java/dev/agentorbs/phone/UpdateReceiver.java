@@ -26,9 +26,16 @@ public class UpdateReceiver extends BroadcastReceiver {
                 OrbsApp.report(context, "update: confirmation by " + (confirm.getComponent() != null
                         ? confirm.getComponent().flattenToShortString() : confirm.getAction()));
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                context.startActivity(confirm);
+                Updater.pendingConfirm = confirm; // if Android won't show it from here, the next tap does
+                try {
+                    context.startActivity(confirm);
+                } catch (Exception e) {
+                    OrbsApp.report(context, "update: the confirmation couldn't show (" + e.getClass().getSimpleName() + ")");
+                }
             }
-        } else if (status != PackageInstaller.STATUS_SUCCESS) {
+        } else if (status == PackageInstaller.STATUS_SUCCESS) {
+            Updater.pendingConfirm = null;
+        } else {
             Updater.installEnded();
             String why = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
             Toast.makeText(context, "The update didn't install" + (why == null ? "" : ": " + why),

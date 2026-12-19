@@ -48,6 +48,11 @@ public class OrbsApp extends Application {
                 previous.uncaughtException(thread, error);
             }
         });
+        // an install left waiting from before would put an older version over this one later: dropped
+        int dropped = Updater.dropWaiting(this);
+        if (dropped > 0) {
+            report(this, "update: " + dropped + " install(s) left waiting from before dropped at start");
+        }
         if (report.exists()) {
             new Thread(() -> {
                 try {

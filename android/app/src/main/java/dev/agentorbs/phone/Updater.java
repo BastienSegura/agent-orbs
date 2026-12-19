@@ -23,15 +23,40 @@ import java.io.OutputStream;
  * hands it to Android's installer, which asks once to confirm.
  */
 final class Updater {
-    // one update at a time, whatever the taps: from the tap until the new version takes over (installing
-    // restarts the app) or the install fails. A second tap used to start a second install, and Android
-    // then asked to confirm it.
-    private static volatile long busyUntil;
-    private static final long INSTALL_MS = 120_000;
+    // One install at a time: a tap within GRACE_MS of the last one waits for it (a second install used
+    // to make Android ask to confirm). After that, a tap means it got stuck: it is dropped and started
+    // again, rather than ignoring taps for two minutes (19/12/2026, a screen recording of exactly that).
+    private static volatile long committedAt;
+    private static final long GRACE_MS = 15_000;
+    static volatile Intent pendingConfirm; // Android's "Update?" screen, if it couldn't show by itself
 
     /** The install failed or was refused: Update works again. */
     static void installEnded() {
-        busyUntil = 0;
+        committedAt = 0;
+        pendingConfirm = null;
+    }
+
+    /**
+     * Drops every install of Orbs left waiting in Android. A waiting install holds the version that was
+     * current when it was tapped, and Android may still finish it much later: that is how 0.41 became
+     * 0.38 and 0.42 became 0.40 (19/12/2026), and 0.26 became 0.20 the day before. How many it dropped.
+     */
+    static int dropWaiting(android.content.Context c) {
+        int dropped = 0;
+        try {
+            PackageInstaller installer = c.getPackageManager().getPackageInstaller();
+            for (PackageInstaller.SessionInfo s : installer.getMySessions()) {
+                try {
+                    installer.abandonSession(s.getSessionId());
+                    dropped++;
+                } catch (Exception ignored) {
+                    // already finishing: nothing to do
+                }
+            }
+        } catch (Exception ignored) {
+            // no installer: nothing waits
+        }
+        return dropped;
     }
 
     private Updater() {
@@ -76,7 +101,13 @@ final class Updater {
                     Uri.parse("package:" + a.getPackageName())));
             return;
         }
-        if (System.currentTimeMillis() < busyUntil) {
+        Intent confirm = pendingConfirm;
+        if (confirm != null) { // Android's "Update?" couldn't show while Orbs was behind: it shows now
+            pendingConfirm = null;
+            a.startActivity(confirm);
+            return;
+        }
+        if (System.currentTimeMillis() - committedAt < GRACE_MS) {
             Toast.makeText(a, "Installing the update: Orbs restarts by itself in a moment", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -84,7 +115,7 @@ final class Updater {
             Toast.makeText(a, "Send or cancel your voice message first: updating closes the app", Toast.LENGTH_LONG).show();
             return;
         }
-        busyUntil = System.currentTimeMillis() + INSTALL_MS;
+        committedAt = System.currentTimeMillis();
         Toast.makeText(a, "Downloading the new version…", Toast.LENGTH_SHORT).show();
         Handler ui = new Handler(Looper.getMainLooper());
         new Thread(() -> {
@@ -109,7 +140,9 @@ final class Updater {
                 if (android.os.Build.VERSION.SDK_INT >= 31) { // the app updating itself: one tap, no "Update?" from Android
                     params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
                 }
-                OrbsApp.report(a, "update: tapped on version " + installed(a) + ", installing version " + offered);
+                int dropped = dropWaiting(a); // only this one goes through: no older version later
+                OrbsApp.report(a, "update: tapped on version " + installed(a) + ", installing version " + offered
+                        + (dropped > 0 ? " (" + dropped + " earlier install(s) left waiting dropped)" : ""));
                 int id = installer.createSession(params);
                 try (PackageInstaller.Session session = installer.openSession(id)) {
                     try (OutputStream out = session.openWrite("orbs.apk", 0, reply.body.length)) {
@@ -121,6 +154,7 @@ final class Updater {
                             PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
                     session.commit(result.getIntentSender());
                 }
+                committedAt = System.currentTimeMillis();
                 ui.post(() -> Toast.makeText(a, "Installing: Orbs restarts by itself in a moment", Toast.LENGTH_LONG).show());
             } catch (Exception e) {
                 problem = e.getMessage();
