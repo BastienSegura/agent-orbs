@@ -83,6 +83,7 @@ public class MainActivity extends Activity implements Audio.Listener {
             archivedRow.setTextSize(15);
             archivedRow.setPadding(dp(22), dp(10), dp(20), dp(10));
             archivedRow.setVisibility(View.GONE);
+            archivedRow.setBackgroundResource(R.drawable.bg_row_list);
             archivedRow.setOnClickListener(v -> startActivity(new Intent(this, ArchivedActivity.class)));
             View frame = (View) grid.getParent(); // the list sits in a frame with its card: the row goes above it
             ViewGroup column = (ViewGroup) frame.getParent();
@@ -304,6 +305,8 @@ public class MainActivity extends Activity implements Audio.Listener {
     /** Holding an orb: a few things to do with it, as in WhatsApp. */
     private void menu(Orb orb, View cell) {
         cell.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        cell.setPressed(false);
+        cell.setActivated(true); // held: tinted while its menu is open, as in WhatsApp
         android.content.Context look = new android.view.ContextThemeWrapper(this, Look.light(this) // the app's appearance
                 ? android.R.style.Theme_Material_Light : android.R.style.Theme_Material);
         android.widget.PopupMenu menu = new android.widget.PopupMenu(look, cell, Gravity.END);
@@ -317,6 +320,7 @@ public class MainActivity extends Activity implements Audio.Listener {
             menu.getMenu().add(0, 4, 3, floating ? "Stop floating" : "Float");
         }
         menu.getMenu().add(0, 5, 4, "Profile");
+        menu.setOnDismissListener(m -> cell.setActivated(false));
         menu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 1:
@@ -503,7 +507,21 @@ public class MainActivity extends Activity implements Audio.Listener {
                             }
                         });
                 gestures.setOnDoubleTapListener(null); // a tap opens at once
-                cell.setOnTouchListener((v, event) -> gestures.onTouchEvent(event));
+                cell.setOnTouchListener((v, event) -> {
+                    switch (event.getActionMasked()) { // the row answers the finger: a ripple from where it is
+                        case MotionEvent.ACTION_DOWN:
+                            v.drawableHotspotChanged(event.getX(), event.getY());
+                            v.setPressed(true);
+                            break;
+                        case MotionEvent.ACTION_UP:
+                        case MotionEvent.ACTION_CANCEL:
+                            v.setPressed(false);
+                            break;
+                        default:
+                            break;
+                    }
+                    return gestures.onTouchEvent(event);
+                });
             }
             Orb orb = orbs.get(position);
             cell.setTag(orb.id);
