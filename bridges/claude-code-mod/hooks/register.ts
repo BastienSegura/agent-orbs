@@ -79,6 +79,7 @@ const S = {
   lastTool: undefined as ToolSeen | undefined, // the tool a permission prompt would be about
   plan: undefined as { items: string[]; current: number } | undefined, // the turn's task list, and the step under way
   action: '', // what the turn is doing right now, in words for the phone
+  quiet: false, // the turn under way only says the add-ons loaded (a woken thread): the orb stays quiet
   instructed: false, // the full orb instructions are in the conversation
   spokenFresh: false, // orb_say ran since the last turn started
   delivering: false, // a dictated prompt is being picked up
@@ -439,6 +440,17 @@ const squash = (text: string): string => text.replace(/\s+/g, ' ').trim()
 // holds (notes may come before them), or a slash command typed just before. None: the turn
 // was started by something else (a task's notice, a timer, a continuation). The ones waiting
 // before it went into a turn already running.
+// A turn that only brings Claude Code's notice that the session's add-ons loaded (each time a
+// thread is woken or the app restarts): its answer says nothing new, so the orb keeps the last one.
+function onlyLoadNotice(text: string): boolean {
+  if (!/turned on mod hot-reloading/.test(text)) return false
+  const rest = text
+    .replace(/<(task-notification|system-reminder)>[\s\S]*?<\/\1>/g, '')
+    .replace(/The permission mode turned on mod hot-reloading[\s\S]*?(failed\.|$)/, '')
+    .trim()
+  return rest === ''
+}
+
 function takeAsked(text: string, now: number): Asked | undefined {
   S.asked = S.asked.filter(a => now - a.at < ASKED_KEEP_MS)
   const said = squash(text)
@@ -615,6 +627,7 @@ export const register: Register = on => {
       S.waiting = undefined
       S.turnId = started.turnId
       S.turnPrompt = takeAsked(typeof e.text === 'string' ? e.text : '', await $.clock.now())
+      S.quiet = S.turnPrompt === undefined && onlyLoadNotice(typeof e.text === 'string' ? e.text : '')
       S.spokenFresh = false
       S.plan = undefined
       S.action = ''
@@ -628,13 +641,15 @@ export const register: Register = on => {
     if (e.agentId === undefined && S.joined) {
       S.working = false
       S.waiting = undefined
-      // an interrupted turn, or one that failed with nothing said, leaves the last answer as it was
-      if (e.reason !== 'aborted' && !(e.reason === 'error' && !e.answer)) {
+      // an interrupted turn, or one that failed with nothing said, leaves the last answer as it was;
+      // so does a turn that only said the add-ons loaded
+      if (e.reason !== 'aborted' && !(e.reason === 'error' && !e.answer) && !S.quiet) {
         S.replyId = e.turnId
         S.replyText = e.answer ?? ''
         S.replyPrompt = S.turnPrompt
       }
       S.turnPrompt = undefined
+      S.quiet = false
       S.plan = undefined
       S.action = ''
       // A reload mid-turn forgets the turn's id: the spoken version given
@@ -702,6 +717,7 @@ export const register: Register = on => {
     await init($)
     if (!S.joined) await resume($)
     if (!S.joined) return { result: 'This session has no orb right now; nothing was sent.' }
+    if (S.quiet) return { result: 'This turn only says the add-ons loaded: the orb stays quiet, nothing was sent.' }
     S.spoken = { turnId: S.turnId ?? 'pending', text: text.slice(0, 1200) }
     S.spokenFresh = true
     await save($)
