@@ -202,6 +202,15 @@ public class OrbActivity extends Activity implements Audio.Listener {
         boolean showSend = typed || (audio.recording() != null && locked);
         send.setVisibility(showSend ? View.VISIBLE : View.GONE);
         mic.setVisibility(showSend ? View.GONE : View.VISIBLE);
+        noteHint();
+    }
+
+    /** While it works, what you send waits as a note: said only once you start typing or talking. */
+    private void noteHint() {
+        boolean composing = text.getText().toString().trim().length() > 0 || id.equals(audio.recording());
+        boolean show = orb != null && orb.notes && composing;
+        hint.setText(show ? "It is working: what you send waits as a note for your next prompt." : "");
+        hint.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
     @Override
@@ -385,8 +394,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         title.setText(found.title);
         String line = found.stateLine();
         state.setText(line.isEmpty() ? "Ready" : line);
-        hint.setText(found.notes ? "It is working: what you send waits as a note for your next prompt." : "");
-        hint.setVisibility(found.notes ? View.VISIBLE : View.GONE);
+        noteHint();
         String key = items.toString() + "|" + found.state + "|" + found.lastPrompt + "|" + found.summary + "|" + Sent.json(this, id)
                 + "|" + artifactsFor;
         if (!key.equals(shown)) {
