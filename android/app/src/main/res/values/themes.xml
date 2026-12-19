@@ -15,7 +15,7 @@
         <item name="oText">#EEF0F4</item>
         <item name="oSoft">#A3A9B6</item>
         <item name="oFaint">#6F7684</item>
-        <item name="oAccent">#6F9BFF</item>
+        <item name="oAccent">#5F8DF5</item>
         <item name="oCoral">#FF6F8A</item>
         <item name="oCoralText">#E03861</item>
         <item name="oGreyText">#737885</item>
@@ -63,7 +63,7 @@
         <item name="oText">#EEF0F4</item>
         <item name="oSoft">#A3A9B6</item>
         <item name="oFaint">#6F7684</item>
-        <item name="oAccent">#6F9BFF</item>
+        <item name="oAccent">#5F8DF5</item>
         <item name="oCoral">#FF6F8A</item>
         <item name="oCoralText">#E03861</item>
         <item name="oGreyText">#737885</item>
@@ -84,7 +84,7 @@
         <item name="android:navigationBarColor">#0F1115</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:colorAccent">#6F9BFF</item>
+        <item name="android:colorAccent">#5F8DF5</item>
         <item name="android:textColorPrimary">#EEF0F4</item>
         <item name="android:textColorSecondary">#A3A9B6</item>
         <item name="android:colorForeground">#FFFFFF</item>
@@ -100,7 +100,7 @@
         <item name="oText">#15171C</item>
         <item name="oSoft">#4E5564</item>
         <item name="oFaint">#858B99</item>
-        <item name="oAccent">#2F63E0</item>
+        <item name="oAccent">#2756CC</item>
         <item name="oCoral">#E8546F</item>
         <item name="oCoralText">#C82E55</item>
         <item name="oGreyText">#737885</item>
@@ -121,7 +121,7 @@
         <item name="android:navigationBarColor">#F3F4F7</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
-        <item name="android:colorAccent">#2F63E0</item>
+        <item name="android:colorAccent">#2756CC</item>
         <item name="android:textColorPrimary">#15171C</item>
         <item name="android:textColorSecondary">#4E5564</item>
         <item name="android:colorForeground">#000000</item>
@@ -131,10 +131,10 @@
 
     <!-- dialogs in each appearance, with its accent on the buttons -->
     <style name="Dialog.Dark" parent="@android:style/Theme.Material.Dialog.Alert">
-        <item name="android:colorAccent">#6F9BFF</item>
+        <item name="android:colorAccent">#5F8DF5</item>
     </style>
 
     <style name="Dialog.Light" parent="@android:style/Theme.Material.Light.Dialog.Alert">
-        <item name="android:colorAccent">#2F63E0</item>
+        <item name="android:colorAccent">#2756CC</item>
     </style>
 </resources>

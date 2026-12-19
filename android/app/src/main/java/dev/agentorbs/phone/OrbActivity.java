@@ -884,7 +884,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
         playButtons.add(play);
         WaveView wave = new WaveView(this);
         JSONArray p = shape == null ? null : shape.optJSONArray("peaks");
-        wave.set(p != null && p.length() > 0 ? ints(p) : wordWave(spoken), ink, Look.restBars(this));
+        wave.set(p != null && p.length() > 0 ? ints(p) : wordWave(spoken),
+                orb != null ? Look.waveColor(this, orb.colors) : ink, Look.restBars(this)); // the agent's own colour
         wave.setLayoutParams(new LinearLayout.LayoutParams(dp(150), dp(30)));
         wave.setTag(key);
         answerWaves.add(wave);

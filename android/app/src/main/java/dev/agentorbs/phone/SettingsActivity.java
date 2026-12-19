@@ -41,7 +41,7 @@ public class SettingsActivity extends Activity {
     private TextView address;
     private TextView connection;
     private View connectionDot;
-    private TextView background;
+    private TextView background, watchState;
     private TextView updates;
     private String offered; // a newer version the computer serves, or null
 
@@ -116,6 +116,13 @@ public class SettingsActivity extends Activity {
         View backgroundRow = row(null, "In the background", "So answers arrive with the app closed", background);
         backgroundRow.setOnClickListener(v -> allowBackground());
         add(notes, backgroundRow);
+        watchState = text("", 14, R.attr.oSoft);
+        View connectionRow = row(null, "Connection notification",
+                "Android shows it while Orbs stays connected to your laptop. Hide it: new answers still notify you.", watchState);
+        connectionRow.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
+                .putExtra(Settings.EXTRA_CHANNEL_ID, WatchService.WATCH))); // its one switch, nothing else
+        add(notes, connectionRow);
         View system = row(null, "Sound and vibration", "Android's settings for Orbs' notifications", text("›", 22, R.attr.oFaint));
         system.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())));
@@ -157,6 +164,10 @@ public class SettingsActivity extends Activity {
 
     /** What the rows say now. */
     private void refresh() {
+        android.app.NotificationManager nm = getSystemService(android.app.NotificationManager.class);
+        android.app.NotificationChannel watch = nm == null ? null : nm.getNotificationChannel(WatchService.WATCH);
+        boolean hidden = watch != null && watch.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE;
+        watchState.setText(hidden ? "Hidden ›" : "Shown ›");
         address.setText(Api.base(this).isEmpty() ? "Not set: tap to enter it" : Api.base(this));
         PowerManager power = getSystemService(PowerManager.class);
         boolean free = power != null && power.isIgnoringBatteryOptimizations(getPackageName());

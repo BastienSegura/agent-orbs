@@ -40,7 +40,7 @@ import java.util.concurrent.TimeUnit;
  * plays by itself, one at a time, lowering any music meanwhile.
  */
 public class WatchService extends Service {
-    private static final String WATCH = "watch";
+    static final String WATCH = "watch"; // the connection's own notification: Settings can hide it
     private static final String ANSWERS = "answers";
     private static final int WATCH_ID = 1;
     private static final long VOICE_WAIT_MS = 60_000; // a new answer's notification waits this long for its voice, at most
@@ -136,8 +136,8 @@ public class WatchService extends Service {
             awake.setReferenceCounted(false);
         }
         NotificationManager nm = getSystemService(NotificationManager.class);
-        NotificationChannel watch = new NotificationChannel(WATCH, "Link to the computer", NotificationManager.IMPORTANCE_MIN);
-        watch.setDescription("Shown while the app listens for new answers");
+        NotificationChannel watch = new NotificationChannel(WATCH, "Connection to your laptop", NotificationManager.IMPORTANCE_MIN);
+        watch.setDescription("Android shows it while Orbs stays connected to your laptop. Turn it off to hide it: new answers still notify you.");
         watch.setShowBadge(false);
         NotificationChannel answers = new NotificationChannel(ANSWERS, "New answers", NotificationManager.IMPORTANCE_HIGH);
         answers.setDescription("An orb has a new answer or waits for you");
@@ -149,7 +149,7 @@ public class WatchService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        Notification n = watchNotification("Listening for your orbs");
+        Notification n = watchNotification("Connecting to your laptop");
         if (Build.VERSION.SDK_INT >= 34) {
             // the microphone too, for talking to a floating orb, when Android allows it now
             int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING;
@@ -252,8 +252,8 @@ public class WatchService extends Service {
                 last = now;
                 List<Orb> latest = orbs;
                 main.post(() -> floats.update(latest));
-                update(orbs.isEmpty() ? "No orbs right now" : "Listening for " + orbs.size()
-                        + (orbs.size() == 1 ? " orb" : " orbs"));
+                update("Connected to your laptop · " + (orbs.isEmpty() ? "no orbs right now"
+                        : orbs.size() + (orbs.size() == 1 ? " orb" : " orbs")));
                 backoff = 2000;
                 if (sig.isEmpty()) {
                     Thread.sleep(5000); // an orb app that can't hold the request: ask calmly

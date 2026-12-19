@@ -353,3 +353,26 @@ def test_a_name_the_user_gives_wins_over_the_session_title(manager):
     assert manager._title("n1") == "WoW add-ons"
     manager.rename("n1", "")
     assert manager._title("n1") == "Another task"
+
+
+def test_a_voice_is_made_once_even_when_two_are_asked_for(manager):
+    """A new answer's voice and the last answer's, asked for together, each made once: the
+    second used to wipe the first's mark, and every refresh queued the first again."""
+    class SlowSpeaker:
+        def __init__(self):
+            self.jobs = []
+
+        def render(self, sid, key, text, profile):
+            self.jobs.append(key)  # finishes only when the test says so
+
+    slow = SlowSpeaker()
+    manager.speaker = slow
+    a, b = manager._item("t2", "The new answer."), manager._item("t1", "The last one.")
+    for _ in range(5):  # refreshes while both are being made
+        manager._ensure_audio("s1", a)
+        manager._ensure_audio("s1", b)
+    assert slow.jobs == [a.render_key, b.render_key]
+    manager._on_speech("s1", a.render_key, np.zeros(2400, dtype=np.float32), "fake")
+    manager._ensure_audio("s1", a)
+    manager._ensure_audio("s1", b)
+    assert slow.jobs == [a.render_key, b.render_key]

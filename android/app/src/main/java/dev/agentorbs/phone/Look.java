@@ -69,6 +69,27 @@ final class Look {
         return color(c, R.attr.oAccent);
     }
 
+    /**
+     * An answer's wave: its orb's colour, darkened on light screens, lightened on dark ones until
+     * it reads well (the deep tone of an executive palette is near black).
+     */
+    static int waveColor(Context c, int[] colors) {
+        boolean light = light(c);
+        int ink = light ? mix(colors[0], 0xFF000000, 0.2f) : colors[1];
+        for (int i = 0; i < 6 && (light ? lum(ink) > 0.22 : lum(ink) < 0.25); i++) {
+            ink = mix(ink, light ? 0xFF000000 : 0xFFFFFFFF, 0.18f);
+        }
+        return ink;
+    }
+
+    private static double lum(int color) {
+        double r = ((color >> 16) & 0xFF) / 255.0, g = ((color >> 8) & 0xFF) / 255.0, b = (color & 0xFF) / 255.0;
+        r = r <= 0.03928 ? r / 12.92 : Math.pow((r + 0.055) / 1.055, 2.4);
+        g = g <= 0.03928 ? g / 12.92 : Math.pow((g + 0.055) / 1.055, 2.4);
+        b = b <= 0.03928 ? b / 12.92 : Math.pow((b + 0.055) / 1.055, 2.4);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+
     /** A wave's bars not heard yet. */
     static int restBars(Context c) {
         return (color(c, R.attr.oText) & 0x00FFFFFF) | 0x4D000000;

@@ -169,7 +169,7 @@ class Manager(QObject):
         self.orbs: dict[str, Orb] = {}
         self.dying: list[Orb] = []
         self.audio: dict[str, dict[str, np.ndarray]] = {}
-        self.in_flight: dict[str, str] = {}
+        self.in_flight: dict[str, set[str]] = {}  # per orb, the voices being made (an answer's, the last one's...)
         self.want_play: dict[str, Item] = {}
         self.voices: dict[str, Voice] = {}
         self.playing_text: dict[str, str] = {}
@@ -610,7 +610,10 @@ class Manager(QObject):
         return paths.VOICE_CACHE / f"{self.voice_id(render_key)}.npy"
 
     def _ensure_audio(self, sid: str, item: Item) -> None:
-        if item.render_key in self.audio.get(sid, {}) or self.in_flight.get(sid) == item.render_key:
+        making = self.in_flight.setdefault(sid, set())
+        # each voice is made once: two asked for the same orb (a new answer's, and the last one's) used to
+        # wipe each other's mark, and every refresh then queued the same voice again (19/12/2026)
+        if item.render_key in self.audio.get(sid, {}) or item.render_key in making:
             return
         kept = self._voice_file(item.render_key)
         if kept.exists():  # made before the app restarted: no need to make it again
@@ -619,10 +622,10 @@ class Manager(QObject):
             except (OSError, ValueError):
                 kept.unlink(missing_ok=True)
             else:
-                self.in_flight[sid] = item.render_key
+                making.add(item.render_key)
                 QTimer.singleShot(0, lambda: self._on_speech(sid, item.render_key, samples, "kept on disk"))
                 return
-        self.in_flight[sid] = item.render_key
+        making.add(item.render_key)
         self.speaker.render(sid, item.render_key, item.text, self.config.profile)
 
     def _keep_voice(self, render_key: str, samples) -> None:
@@ -644,8 +647,7 @@ class Manager(QObject):
                 pass
 
     def _on_speech(self, sid: str, render_key: str, samples, engine: str) -> None:
-        if self.in_flight.get(sid) == render_key:
-            del self.in_flight[sid]
+        self.in_flight.get(sid, set()).discard(render_key)
         wanted = self.want_play.get(sid)
         if samples is None:
             log.warning("no audio for %s", sid)
