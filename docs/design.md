@@ -73,7 +73,7 @@ One floating orb per agent session you follow: its status at a glance, a short s
 - **While the session works, what you say becomes a note** ("Listening · Click to keep as a note", then "Kept for your next prompt"): nothing is sent, and the card shows "1 note for your next prompt". Your next prompt, typed or dictated, goes out with the notes in front of it ("While you were working, I said: …"). **Clear notes** in the right-click menu drops them. A bridge without notes queues the text as its own prompt instead.
 - Starting dictation stops playback. While the microphone is on there is no chime and other orbs ignore clicks.
 - **Cancel:** click anywhere off the orb, drag about 60 pt away before releasing ("Release to cancel", in grey), or right-click the orb.
-- Speech-to-text is local (Parakeet, English and French among others) and every transcript is logged on your machine. If the session can't take the text, it goes to the clipboard with an alert sound.
+- Speech-to-text is local (Parakeet, English and French among others) and every transcript is logged on your machine. Parakeet sometimes stops reading after a pause and drops the rest, and whether it does turns on tiny details of the sound; so a finished recording is read with word timings, and when a stretch of voice has no word near it, it is read again slightly changed (louder, quieter, with a trace of noise, or that part on its own), keeping a reading only if it is clearly fuller. If the session can't take the text, it goes to the clipboard with an alert sound.
 
 ## Xbox controller (Windows)
 

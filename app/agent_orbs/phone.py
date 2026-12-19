@@ -45,7 +45,7 @@ import numpy as np
 
 from . import paths
 from .stt import RATE as STT_RATE
-from .stt import find_pause, normalize
+from .stt import find_pause, normalize, voiced as voiced_frames
 
 if TYPE_CHECKING:
     from .app import Manager
@@ -159,13 +159,9 @@ def voice_profile(audio: np.ndarray) -> str:
     """Where the voice is in a recording, in words for the log: a message cut
     short shows whether the voice went on (the reading lost it) or stopped (the
     recording ended, or the microphone went quiet)."""
-    frame = STT_RATE // 20  # 50 ms
-    count = len(audio) // frame
-    if count == 0:
+    voiced = voiced_frames(audio)  # each 50 ms
+    if len(voiced) == 0:
         return "empty"
-    rms = np.sqrt(np.mean(audio[: count * frame].astype(np.float64).reshape(count, frame) ** 2, axis=1))
-    floor = float(np.percentile(rms, 20))
-    voiced = rms > max(0.006, floor * 3)
     if not voiced.any():
         return "no voice"
     where = np.flatnonzero(voiced)

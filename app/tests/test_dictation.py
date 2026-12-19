@@ -173,6 +173,55 @@ def test_normalize_spoken_shortcuts():
     assert stt.normalize("please dollar talk off") == "please $talk off"
 
 
+def _voice_then_pause_then_voice():
+    rate = stt.RATE
+    loud = 0.2 * np.sin(np.linspace(0, 1200, rate * 2))
+    return np.concatenate([loud, np.zeros(rate * 2), loud]).astype(np.float32)  # voice 0-2 s and 4-6 s
+
+
+def test_unheard_finds_voice_no_word_was_read_in():
+    audio = _voice_then_pause_then_voice()
+    missed, at = stt.unheard(audio, [0.2, 0.8, 1.5])  # only the first stretch was read
+    assert 1.5 <= missed <= 2.0 and 4.0 <= at <= 4.2
+    assert stt.unheard(audio, [0.2, 0.8, 1.5, 4.3, 5.0, 5.7])[0] == 0.0
+    assert stt.unheard(np.zeros(stt.RATE * 3, dtype=np.float32), []) == (0.0, 0.0)
+
+
+def test_a_skipped_stretch_is_read_again(monkeypatch):
+    audio = _voice_then_pause_then_voice()
+    t = stt.Transcriber()
+    readings = iter([("one two three", [0.2, 0.8, 1.5]),  # skips everything after the pause
+                     ("one two three four five six", [0.2, 0.8, 1.5, 4.3, 5.0, 5.7])])
+    monkeypatch.setattr(t, "read", lambda a: next(readings))
+    assert t.text(audio) == "one two three four five six"
+
+
+def test_a_reading_that_only_hears_noise_as_a_word_is_not_taken(monkeypatch):
+    audio = _voice_then_pause_then_voice()
+    t = stt.Transcriber()
+    calls = []
+
+    def read(a):
+        calls.append(a)
+        if len(a) < len(audio) and not a[:800].any():  # the part after the pause alone
+            return "okay", [1.0]
+        if len(calls) == 1 or len(a) < len(audio):  # the whole recording first, or the part before the pause
+            return "one two three", [0.2, 0.8, 1.5]
+        return "one two three okay", [0.2, 0.8, 1.5, 5.0]
+
+    monkeypatch.setattr(t, "read", read)
+    assert t.text(audio) == "one two three"  # every other reading tried, none clearly fuller
+    assert len(calls) == 1 + 3 + 2  # three changed copies, then the part it skipped on its own (two reads)
+
+
+def test_a_whole_reading_is_not_read_again(monkeypatch):
+    audio = _voice_then_pause_then_voice()
+    t = stt.Transcriber()
+    calls = []
+    monkeypatch.setattr(t, "read", lambda a: calls.append(a) or ("one two", [0.5, 1.5, 4.5, 5.5]))
+    assert t.text(audio) == "one two" and len(calls) == 1
+
+
 def test_find_pause():
     rate = stt.RATE
     loud = 0.2 * np.sin(np.linspace(0, 2000, rate * 7))
