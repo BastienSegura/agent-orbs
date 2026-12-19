@@ -3,14 +3,26 @@ package dev.agentorbs.phone;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.view.MotionEvent;
 import android.view.View;
 
-/** A voice message's shape: bars, the part already heard brighter. */
+/**
+ * A voice message's shape: bars, the part already heard brighter, and while it plays (or is
+ * paused) a dot where it is. Touch it or drag along it to move there, as in WhatsApp.
+ */
 public class WaveView extends View {
+    interface OnSeek {
+        void seek(float fraction);
+    }
+
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int[] peaks = new int[0];
     private float progress; // 0..1 while it plays
+    private boolean active; // playing or paused: the dot shows
     private int color = 0xFFEEF0F4;
+    private OnSeek onSeek;
+    private boolean dragging;
+    private float dragAt;
 
     public WaveView(Context context) {
         super(context);
@@ -24,9 +36,49 @@ public class WaveView extends View {
     }
 
     void setProgress(float progress) {
-        if (progress != this.progress) {
+        setProgress(progress, progress > 0);
+    }
+
+    void setProgress(float progress, boolean active) {
+        if (progress != this.progress || active != this.active) {
             this.progress = progress;
+            this.active = active;
             invalidate();
+        }
+    }
+
+    void setOnSeek(OnSeek onSeek) {
+        this.onSeek = onSeek;
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        if (onSeek == null || getWidth() == 0) {
+            return super.onTouchEvent(e);
+        }
+        float at = Math.max(0f, Math.min(1f, e.getX() / getWidth()));
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                getParent().requestDisallowInterceptTouchEvent(true); // the chat doesn't scroll meanwhile
+                dragging = true;
+                dragAt = at;
+                invalidate();
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                dragAt = at;
+                invalidate();
+                return true;
+            case MotionEvent.ACTION_UP:
+                dragging = false;
+                onSeek.seek(at);
+                invalidate();
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                dragging = false;
+                invalidate();
+                return true;
+            default:
+                return true;
         }
     }
 
@@ -36,13 +88,19 @@ public class WaveView extends View {
         float w = getWidth();
         float h = getHeight();
         float step = w / n;
+        float at = dragging ? dragAt : progress;
+        boolean dot = dragging || active;
         paint.setStrokeWidth(Math.max(2f, step * 0.55f));
         for (int i = 0; i < peaks.length; i++) {
             float x = step * (i + 0.5f);
             float bar = Math.max(h * 0.12f, h * 0.9f * Math.min(100, peaks[i]) / 100f);
-            boolean heard = progress > 0 && (i + 0.5f) / n <= progress;
+            boolean heard = (dot || at > 0) && (i + 0.5f) / n <= at;
             paint.setColor(heard ? color : (color & 0x00FFFFFF) | 0x77000000);
             canvas.drawLine(x, (h - bar) / 2f, x, (h + bar) / 2f, paint);
+        }
+        if (dot) { // where it is: drag it like WhatsApp's
+            paint.setColor(color);
+            canvas.drawCircle(Math.max(h * 0.18f, Math.min(w - h * 0.18f, at * w)), h / 2f, h * 0.18f, paint);
         }
     }
 }

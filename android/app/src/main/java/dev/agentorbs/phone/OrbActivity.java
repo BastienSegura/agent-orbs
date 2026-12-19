@@ -105,6 +105,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
 
     // a voice message being played again on the phone
     private MediaPlayer clipPlayer;
+    private boolean clipPaused; // your voice message, paused where it was
+    static final String PAUSE = "❚❚"; // what ▶ turns into while it plays
     private String clipPlaying;
 
     @Override
@@ -651,7 +653,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         pill.setPadding(dp(6), dp(6), dp(14), dp(6));
         String file = m.optString("file");
         TextView play = new TextView(this);
-        play.setText(file.equals(clipPlaying) ? "■" : "▶");
+        play.setText(file.equals(clipPlaying) && !clipPaused ? PAUSE : "▶");
         play.setTextSize(18);
         play.setTextColor(themed(R.attr.oText));
         play.setGravity(Gravity.CENTER);
@@ -665,6 +667,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         wave.set(peaks, themed(R.attr.oText));
         wave.setLayoutParams(new LinearLayout.LayoutParams(dp(150), dp(30)));
         wave.setTag(file);
+        wave.setOnSeek(f -> seekClip(file, f));
         clipWaves.add(wave);
         TextView length = new TextView(this);
         long s = Math.round(m.optLong("ms") / 1000.0);
@@ -872,7 +875,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         boolean latest = entry == null || entry.equals(latestEntry());
         boolean viaOrb = latest && orb != null && !orb.voice.isEmpty(); // played as the orb's answer
         String key = viaOrb ? id : playKey(entry);
-        play.setText(key.equals(audio.playing()) ? "■" : "▶");
+        play.setText(key.equals(audio.playing()) ? PAUSE : "▶");
         play.setTag(key);
         play.setTextSize(18);
         play.setGravity(Gravity.CENTER);
@@ -897,7 +900,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
             length.setPadding(dp(10), 0, 0, 0);
             pill.addView(length);
         }
-        View.OnClickListener hear = v -> { // a tap: its voice (again: stop)
+        Runnable start = () -> {
             stopClip();
             if (viaOrb) {
                 audio.play(orb); // its voice may be on the phone already: at once
@@ -905,6 +908,25 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 audio.play(id, entry);
             }
         };
+        View.OnClickListener hear = v -> { // a tap: its voice; again: pause, then on from there
+            if (key.equals(audio.current())) {
+                if (audio.paused()) {
+                    audio.resume();
+                } else {
+                    audio.pause();
+                }
+            } else {
+                start.run();
+            }
+        };
+        wave.setOnSeek(f -> { // touched or dragged: from there
+            if (key.equals(audio.current())) {
+                audio.seek(f);
+            } else {
+                audio.startAt(key, f);
+                start.run();
+            }
+        });
         View.OnClickListener read = v -> AnswerActivity.open(this, id, viaOrb ? null : entry,
                 orb != null ? orb.title : "", orb != null ? orb.colors : null, spoken, reply == null ? "" : reply, at,
                 viaOrb ? orb.voice : null);
@@ -997,14 +1019,27 @@ public class OrbActivity extends Activity implements Audio.Listener {
     /** Each answer's ▶ turns into ■ while that answer plays. */
     private void markPlaying() {
         for (TextView play : playButtons) {
-            play.setText(play.getTag().equals(audio.playing()) ? "■" : "▶");
+            play.setText(play.getTag().equals(audio.playing()) ? PAUSE : "▶");
         }
     }
 
     // hearing your own voice message again -------------------------------------------------------
     private void playClip(String file) {
-        if (file.equals(clipPlaying)) {
-            stopClip();
+        playClip(file, 0f);
+    }
+
+    private void playClip(String file, float from) {
+        if (file.equals(clipPlaying) && clipPlayer != null) { // again: pause, then on from there
+            try {
+                if (clipPaused) {
+                    clipPlayer.start();
+                } else {
+                    clipPlayer.pause();
+                }
+                clipPaused = !clipPaused;
+            } catch (Exception e) {
+                stopClip();
+            }
             redraw();
             return;
         }
@@ -1026,8 +1061,12 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 redraw();
             });
             clipPlayer.prepare();
+            if (from > 0 && clipPlayer.getDuration() > 0) {
+                clipPlayer.seekTo((int) (from * clipPlayer.getDuration()));
+            }
             clipPlayer.start();
             clipPlaying = file;
+            clipPaused = false;
         } catch (Exception e) {
             stopClip();
             toast("Could not play it");
@@ -1037,7 +1076,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
 
     private float clipProgress() {
         try {
-            if (clipPlayer != null && clipPlayer.isPlaying() && clipPlayer.getDuration() > 0) {
+            if (clipPlayer != null && clipPlayer.getDuration() > 0) {
                 return Math.min(1f, clipPlayer.getCurrentPosition() / (float) clipPlayer.getDuration());
             }
         } catch (Exception ignored) {
@@ -1056,6 +1095,22 @@ public class OrbActivity extends Activity implements Audio.Listener {
             clipPlayer = null;
         }
         clipPlaying = null;
+        clipPaused = false;
+    }
+
+    /** Your voice message's wave, touched or dragged: it plays (or stays paused) from there. */
+    private void seekClip(String file, float fraction) {
+        if (file.equals(clipPlaying) && clipPlayer != null) {
+            try {
+                if (clipPlayer.getDuration() > 0) {
+                    clipPlayer.seekTo((int) (fraction * clipPlayer.getDuration()));
+                }
+            } catch (Exception ignored) {
+                // released meanwhile
+            }
+            return;
+        }
+        playClip(file, fraction);
     }
 
     // live: the recording bar, the orb ---------------------------------------------------------------
@@ -1070,13 +1125,16 @@ public class OrbActivity extends Activity implements Audio.Listener {
             lock(mic);
         }
         String playing = audio.playing();
+        String current = audio.current(); // playing or paused
         float heard = audio.progress();
         for (WaveView w : answerWaves) {
-            w.setProgress(playing != null && playing.equals(w.getTag()) ? heard : 0f);
+            boolean on = current != null && current.equals(w.getTag());
+            w.setProgress(on ? heard : 0f, on);
         }
         float clip = clipProgress();
         for (WaveView w : clipWaves) {
-            w.setProgress(clipPlaying != null && clipPlaying.equals(w.getTag()) ? clip : 0f);
+            boolean on = clipPlaying != null && clipPlaying.equals(w.getTag());
+            w.setProgress(on ? clip : 0f, on);
         }
         orbView.setLive(playing != null && playing.startsWith(id), talking,
                 id.equals(audio.sending()) || (audio.fetching() != null && audio.fetching().startsWith(id)),
@@ -1099,6 +1157,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 stopClip();
                 break;
             case "stopped":
+            case "paused":
                 break;
             default:
                 toast(what);

@@ -48,7 +48,10 @@ final class Audio {
     private final ExecutorService io = Executors.newFixedThreadPool(2);
 
     private MediaPlayer player;
-    private String playingId;
+    private String playingId; // the answer playing, or paused
+    private boolean paused;
+    private String seekKey; // an answer to start where the wave was touched
+    private float seekTo;
     private String fetchingId;
 
     // One recording for the whole app, whichever screen started it: it goes on while you move
@@ -78,18 +81,70 @@ final class Audio {
         this.listener = listener;
     }
 
+    /** The answer you hear now (null while paused). */
     String playing() {
+        return paused ? null : playingId;
+    }
+
+    /** The answer playing or paused. */
+    String current() {
         return playingId;
+    }
+
+    boolean paused() {
+        return paused;
+    }
+
+    /** The chat's pause: the answer stays where it is, ▶ goes on from there. */
+    void pause() {
+        if (player != null && !paused) {
+            try {
+                player.pause();
+                paused = true;
+                listener.onPlay(playingId, "paused");
+            } catch (Exception ignored) {
+                // released meanwhile
+            }
+        }
+    }
+
+    void resume() {
+        if (player != null && paused) {
+            try {
+                player.start();
+                paused = false;
+                listener.onPlay(playingId, "playing");
+            } catch (Exception e) {
+                stopPlay();
+            }
+        }
+    }
+
+    /** Moves the answer playing (or paused) to this point, 0 to 1. */
+    void seek(float fraction) {
+        try {
+            if (player != null && player.getDuration() > 0) {
+                player.seekTo((int) (Math.max(0f, Math.min(1f, fraction)) * player.getDuration()));
+            }
+        } catch (Exception ignored) {
+            // released meanwhile
+        }
+    }
+
+    /** The next time this answer starts, it starts at this point (its wave was touched). */
+    void startAt(String key, float fraction) {
+        seekKey = key;
+        seekTo = fraction;
     }
 
     String fetching() {
         return fetchingId;
     }
 
-    /** How far the answer playing has got, 0 to 1 (0 when none plays). */
+    /** How far the answer playing (or paused) has got, 0 to 1 (0 when none). */
     float progress() {
         try {
-            if (player != null && player.isPlaying() && player.getDuration() > 0) {
+            if (player != null && player.getDuration() > 0) {
                 return Math.min(1f, player.getCurrentPosition() / (float) player.getDuration());
             }
         } catch (Exception ignored) {
@@ -206,7 +261,12 @@ final class Audio {
             player.setDataSource(wav.getPath());
             player.setOnCompletionListener(p -> stopPlay());
             player.prepare();
+            if (id.equals(seekKey) && player.getDuration() > 0) {
+                player.seekTo((int) (Math.max(0f, Math.min(1f, seekTo)) * player.getDuration()));
+            }
+            seekKey = null;
             player.start();
+            paused = false;
             playingId = id;
             listener.onPlay(id, "playing");
         } catch (Exception e) {
@@ -226,6 +286,7 @@ final class Audio {
             player = null;
         }
         playingId = null;
+        paused = false;
         if (id != null) {
             listener.onPlay(id, "stopped");
         }
