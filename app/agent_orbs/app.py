@@ -1374,14 +1374,18 @@ class Manager(QObject):
     @staticmethod
     def _doing(session: Session) -> dict | None:
         """What a working session is at, for the phone: the step of its task list under way
-        (number of steps), and the last thing it did."""
+        (number of steps), the last thing it did, and the whole list (each step done, under way
+        or to come)."""
         d = session.doing
         step, action = str(d.get("step") or "")[:200], str(d.get("action") or "")[:200]
-        if not step and not action:
+        plan = [{"text": str(p.get("text") or "")[:160], "state": p.get("state")}
+                for p in (d.get("plan") or [])[:20]
+                if isinstance(p, dict) and p.get("state") in ("done", "now", "todo")]
+        if not step and not action and not plan:
             return None
         number, steps = d.get("number"), d.get("steps")
         return {"step": step, "number": number if isinstance(number, int) else 0,
-                "steps": steps if isinstance(steps, int) else 0, "action": action}
+                "steps": steps if isinstance(steps, int) else 0, "action": action, "plan": plan}
 
     def _voice_shape(self, sid: str, key: str, text: str) -> dict:
         """An answer's voice length and wave, once its voice is made: the phone draws the answer

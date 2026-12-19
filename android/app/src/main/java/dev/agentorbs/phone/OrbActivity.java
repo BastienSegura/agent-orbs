@@ -60,7 +60,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private final Set<Long> unfolded = new HashSet<>(); // voice messages whose words were opened
     private final Set<String> transcripts = new HashSet<>(); // answers whose transcript is open
     private final List<WaveView> answerWaves = new ArrayList<>(); // tagged with what plays them
-    private TextView workStep, workAction; // the working row, updated in place
+    private LinearLayout workBox; // while it works: its steps, updated in place
+    private String workShown = "";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -505,7 +506,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
         thread.removeAllViews();
         playButtons.clear();
         answerWaves.clear();
-        workStep = workAction = null;
+        workBox = null;
+        workShown = "";
         List<JSONObject> mine = Sent.list(this, id);
         List<Artifact> files = new ArrayList<>();
         for (Artifact a : artifacts) {
@@ -854,52 +856,86 @@ public class OrbActivity extends Activity implements Audio.Listener {
         return card;
     }
 
-    /** While it works: a spinner, the step of its task list under way, and what it last did. */
+    /**
+     * While it works, as Claude Code shows it: its whole task list, ✓ on the steps done, a spinner on
+     * the one under way (with what it last did under it), the rest still to come. Without a task list:
+     * a spinner and what it last did.
+     */
     private View workingRow() {
+        workBox = new LinearLayout(this);
+        workBox.setOrientation(LinearLayout.VERTICAL);
+        workBox.setPadding(dp(6), dp(10), dp(6), dp(4));
+        workShown = "";
+        updateWorking();
+        return workBox;
+    }
+
+    /** The steps again, only when they changed (the spinner keeps turning otherwise). */
+    private void updateWorking() {
+        if (workBox == null || orb == null) {
+            return;
+        }
+        String shown = String.join("\u0001", orb.planText) + "|" + String.join(",", orb.planState)
+                + "|" + orb.step + "|" + orb.action;
+        if (shown.equals(workShown)) {
+            return;
+        }
+        workShown = shown;
+        workBox.removeAllViews();
+        if (orb.planText.length == 0) {
+            if (!orb.step.isEmpty()) {  // a laptop that sends only the current step
+                workBox.addView(stepLine(orb.step, "now", orb.action));
+            } else {
+                workBox.addView(stepLine(orb.action.isEmpty() ? "Working…" : orb.action, "now", ""));
+            }
+            return;
+        }
+        for (int k = 0; k < orb.planText.length; k++) {
+            String state = k < orb.planState.length ? orb.planState[k] : "todo";
+            workBox.addView(stepLine(orb.planText[k], state, "now".equals(state) ? orb.action : ""));
+        }
+    }
+
+    private View stepLine(String text, String state, String action) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(6), dp(14), dp(6), dp(4));
-        ProgressBar spin = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
-        spin.setIndeterminate(true);
-        spin.setIndeterminateTintList(ColorStateList.valueOf(Look.accent(this)));
-        row.addView(spin, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        row.setPadding(0, dp(4), 0, dp(4));
+        View mark;
+        if ("now".equals(state)) {
+            ProgressBar spin = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+            spin.setIndeterminate(true);
+            spin.setIndeterminateTintList(ColorStateList.valueOf(Look.accent(this)));
+            mark = spin;
+        } else {
+            TextView sign = new TextView(this);
+            sign.setText("done".equals(state) ? "✓" : "○");
+            sign.setTextColor("done".equals(state) ? Look.accent(this) : themed(R.attr.oFaint));
+            sign.setTextSize("done".equals(state) ? 15 : 12);
+            sign.setGravity(Gravity.CENTER);
+            mark = sign;
+        }
+        LinearLayout.LayoutParams markAt = new LinearLayout.LayoutParams(dp(18), dp(18));
+        markAt.topMargin = dp(1);
+        row.addView(mark, markAt);
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
         words.setPadding(dp(12), 0, dp(6), 0);
-        workStep = new TextView(this);
-        workStep.setTextColor(themed(R.attr.oSoft));
-        workStep.setTextSize(14);
-        workAction = new TextView(this);
-        workAction.setTextColor(themed(R.attr.oFaint));
-        workAction.setTextSize(13);
-        workAction.setSingleLine();
-        workAction.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        words.addView(workStep);
-        words.addView(workAction);
+        TextView name = new TextView(this);
+        name.setText(text);
+        name.setTextSize(14);
+        name.setTextColor(themed("now".equals(state) ? R.attr.oText : "done".equals(state) ? R.attr.oFaint : R.attr.oSoft));
+        words.addView(name);
+        if (!action.isEmpty()) {
+            TextView doing = new TextView(this);
+            doing.setText(action);
+            doing.setTextSize(13);
+            doing.setTextColor(themed(R.attr.oFaint));
+            doing.setSingleLine();
+            doing.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            words.addView(doing);
+        }
         row.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        updateWorking();
         return row;
-    }
-
-    /** The working row's words: the step ("Test it · 3 of 4") above what it last did; else that alone. */
-    private void updateWorking() {
-        if (workStep == null || orb == null) {
-            return;
-        }
-        String step = orb.step.isEmpty() ? "" : orb.steps > 1 ? orb.step + " · " + orb.stepNumber + " of " + orb.steps : orb.step;
-        String action = orb.action;
-        if (step.isEmpty()) {
-            step = action.isEmpty() ? "Working…" : action;
-            action = "";
-        }
-        if (!step.contentEquals(workStep.getText())) {
-            workStep.setText(step);
-        }
-        if (!action.contentEquals(workAction.getText())) {
-            workAction.setText(action);
-        }
-        workAction.setVisibility(action.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     /**

@@ -567,7 +567,9 @@ def test_made_voices_are_kept_on_disk_across_restarts(manager):
 
 
 def test_a_working_orb_tells_the_phone_its_step(manager):
-    doing = {"step": "Test on the emulator", "number": 3, "steps": 4, "action": "Bump the app and build it"}
+    doing = {"step": "Test on the emulator", "number": 3, "steps": 4, "action": "Bump the app and build it",
+             "plan": [{"text": "Read the code", "state": "done"}, {"text": "Write it", "state": "done"},
+                      {"text": "Test on the emulator", "state": "now"}, {"text": "Publish", "state": "todo"}]}
     write_session("s1", working=True, lastPrompt="Do it", doing=doing)
     manager._poll()
     orb = next(o for o in manager.phone_orbs() if o["id"] == "s1")

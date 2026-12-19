@@ -77,7 +77,7 @@ const S = {
   lastLaunch: 0,
   asking: undefined as Waiting | undefined, // a question or plan dialog is open
   lastTool: undefined as ToolSeen | undefined, // the tool a permission prompt would be about
-  plan: undefined as { items: string[]; current: number } | undefined, // the turn's task list, and the step under way
+  plan: undefined as { items: string[]; done: boolean[]; current: number } | undefined, // the turn's task list: steps done, the one under way
   action: '', // what the turn is doing right now, in words for the phone
   quiet: false, // the turn under way only says the add-ons loaded (a woken thread): the orb stays quiet
   instructed: false, // the full orb instructions are in the conversation
@@ -154,12 +154,28 @@ function readPlan(tool: string, args: Record<string, unknown>): boolean {
   if (/update_plan$/.test(tool)) {
     const items = Array.isArray(args.items) ? (args.items as Array<Record<string, unknown>>) : undefined
     if (items) {
-      S.plan = { items: items.map(i => String(i.content ?? '')), current: items.findIndex(i => i.status === 'in_progress') }
+      S.plan = {
+        items: items.map(i => String(i.content ?? '')),
+        done: items.map(i => i.status === 'completed'),
+        current: items.findIndex(i => i.status === 'in_progress'),
+      }
     } else if (S.plan) {
+      const done = [...S.plan.done]
       let current = S.plan.current
-      if (args.advance === true) current = Math.min(current + 1, S.plan.items.length - 1)
-      if (typeof args.start === 'number') current = args.start - 1
-      S.plan = { ...S.plan, current }
+      if (args.advance === true) { // the step under way done, the next one not done started
+        if (current >= 0) done[current] = true
+        const next = done.findIndex((d, k) => !d && k > current)
+        current = next >= 0 ? next : current
+      }
+      if (Array.isArray(args.done)) {
+        for (const n of args.done) if (typeof n === 'number' && n >= 1 && n <= done.length) done[n - 1] = true
+        if (current >= 0 && done[current]) current = -1
+      }
+      if (typeof args.start === 'number' && args.start >= 1 && args.start <= done.length) {
+        current = args.start - 1
+        done[current] = false
+      }
+      S.plan = { ...S.plan, done, current }
     }
     return true
   }
@@ -167,6 +183,7 @@ function readPlan(tool: string, args: Record<string, unknown>): boolean {
     const todos = Array.isArray(args.todos) ? (args.todos as Array<Record<string, unknown>>) : []
     S.plan = {
       items: todos.map(t => String((t.status === 'in_progress' && t.activeForm) || t.content || '')),
+      done: todos.map(t => t.status === 'completed'),
       current: todos.findIndex(t => t.status === 'in_progress'),
     }
     return true
@@ -174,12 +191,23 @@ function readPlan(tool: string, args: Record<string, unknown>): boolean {
   return false
 }
 
-// What the phone shows under a working orb: the step under way, and the last thing done.
-function doingNow(): { step: string; number: number; steps: number; action: string } | null {
+// What the phone shows under a working orb: the step under way, the last thing done, and the
+// whole task list, each step done, under way or still to come.
+function doingNow(): {
+  step: string
+  number: number
+  steps: number
+  action: string
+  plan: Array<{ text: string; state: 'done' | 'now' | 'todo' }>
+} | null {
   if (!S.working) return null
   const plan = S.plan
   const step = plan && plan.current >= 0 && plan.current < plan.items.length ? plan.items[plan.current] ?? '' : ''
-  return { step, number: step ? plan!.current + 1 : 0, steps: step ? plan!.items.length : 0, action: S.action }
+  const list = (plan?.items ?? []).slice(0, 20).map((text, k) => ({
+    text: text.slice(0, 160),
+    state: (plan!.done[k] ? 'done' : k === plan!.current ? 'now' : 'todo') as 'done' | 'now' | 'todo',
+  }))
+  return { step, number: step ? plan!.current + 1 : 0, steps: step ? plan!.items.length : 0, action: S.action, plan: list }
 }
 
 function describeAsk(tool: string, args: Record<string, unknown>, since: number): Waiting {
