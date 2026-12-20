@@ -129,7 +129,7 @@
         <TextView
             android:id="@+id/colours_head"
             style="@style/ProfileSection"
-            android:text="Colour" />
+            android:text="Look" />
 
         <LinearLayout
             android:id="@+id/colours"

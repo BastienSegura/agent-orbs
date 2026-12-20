@@ -52,6 +52,7 @@ A small native app does the same, plus a **notification when an orb has a new an
 | `POST /api/orbs/<id>/heard` | `{"voice"}`: the voice fetched ahead was played; that answer is heard (if it's still the current one). |
 | `POST /api/orbs/<id>/rename` | `{"name"}`: the orb's name, as the laptop's Rename (empty: its session's title again). |
 | `POST /api/orbs/<id>/colour` | `{"colour"}`: one of `GET /api/palettes` (the colours of the palette set chosen on the laptop, each with its four stops). |
+| `POST /api/orbs/<id>/look` | `{"look"}`: `clouds`, `spiral`, `space` (the orb's own world, as its random roll gives it) or `space:<design>/<variant>`. Kept for that orb across restarts, over the laptop's Theme menu; `/api/orbs` then gives it as the orb's `theme`. |
 | `POST /api/orbs/<id>/clear-notes` | Drops the notes waiting for its next prompt, as the laptop's Clear notes. |
 | `POST /api/orbs/<id>/queued/<note>/remove` | Drops one note waiting for its next prompt (the ✕ on a queued card): `<note>` is the `noteId` that `say`, `text`, `file` or `photo` answered when it queued something. Answers `removed`, or `gone` when the note was no longer there (its prompt already went). |
 | `GET /api/artifacts` | What the orbs sent (`orb_send`), newest first; `?orb=<id>`: one orb's. Each `{"id", "sid", "title", "colors", "name", "caption", "kind" (image, audio, video, pdf, text, file), "mime", "size", "at"}`. The orb list carries each orb's newest as `artifact`. |

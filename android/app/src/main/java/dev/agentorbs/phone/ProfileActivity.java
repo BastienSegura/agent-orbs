@@ -36,8 +36,9 @@ import java.util.concurrent.Executors;
  * An orb's profile, as a contact's in a chat app: a tap on the chat's name
  * opens it. The orb large, its name (rename it), what it is and since when;
  * this phone's switches for it (Float, Auto speak, Mute); the notes waiting
- * for its next prompt; and its colour. The name and colour are the laptop's
- * too; the switches are this phone's.
+ * for its next prompt; and its look: the pack (clouds, spiral, space), then its
+ * colour or its world. The name and look are the laptop's too; the switches are
+ * this phone's.
  */
 public class ProfileActivity extends Activity {
     private int applied; // the appearance this screen was drawn with
@@ -58,6 +59,8 @@ public class ProfileActivity extends Activity {
     private LinearLayout colours;
     private JSONArray palettes;
     private String drawnPalette = "";
+    private String drawnTheme = "";
+    private static final String[][] PACKS = {{"clouds", "Clouds"}, {"spiral", "Spiral"}, {"space", "Space"}};
 
     static void open(Context c, String orbId) {
         c.startActivity(new Intent(c, ProfileActivity.class).putExtra(EXTRA_ID, orbId));
@@ -173,9 +176,10 @@ public class ProfileActivity extends Activity {
         int paints = palettes != null && palettes.length() > 0 ? View.VISIBLE : View.GONE; // no empty card
         findViewById(R.id.colours_head).setVisibility(paints);
         colours.setVisibility(paints);
-        if (palettes != null && !found.palette.equals(drawnPalette)) {
+        if (palettes != null && (!found.palette.equals(drawnPalette) || !found.theme.equals(drawnTheme))) {
             drawnPalette = found.palette;
-            drawColours();
+            drawnTheme = found.theme;
+            drawLook();
         }
     }
 
@@ -240,7 +244,7 @@ public class ProfileActivity extends Activity {
         parent.addView(row);
     }
 
-    // name, notes, colour: the laptop's ---------------------------------------------------
+    // name, notes, look: the laptop's -----------------------------------------------------
     private void rename() {
         if (orb == null) {
             return;
@@ -298,8 +302,86 @@ public class ProfileActivity extends Activity {
         });
     }
 
-    private void drawColours() {
+    /** The pack first, as chips; then its colours (clouds, spiral) or its worlds (space). */
+    private void drawLook() {
         colours.removeAllViews();
+        String pack = orb.theme.startsWith("space:") ? "space" : "spiral".equals(orb.theme) ? "spiral" : "clouds";
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.setPadding(dp(5), dp(4), dp(5), dp(8));
+        for (String[] p : PACKS) {
+            boolean on = p[0].equals(pack);
+            TextView chip = new TextView(this);
+            chip.setText(p[1]);
+            chip.setTextSize(14);
+            chip.setTextColor(themed(R.attr.oText));
+            chip.setGravity(Gravity.CENTER);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(18));
+            bg.setColor(on ? themed(R.attr.oChipOn) : themed(R.attr.oBg));
+            if (on) {
+                bg.setStroke(dp(1), themed(R.attr.oSoft));
+            }
+            chip.setBackground(bg);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1);
+            lp.setMargins(dp(4), 0, dp(4), 0);
+            chip.setOnClickListener(v -> {
+                if (!on) {
+                    send("look", "look", p[0]);
+                }
+            });
+            chips.addView(chip, lp);
+        }
+        colours.addView(chips);
+        if ("space".equals(pack)) {
+            drawWorlds();
+        } else {
+            drawColours();
+        }
+    }
+
+    /** The worlds, a design to a row, each alive (slowly: a few frames a second, for the battery). */
+    private void drawWorlds() {
+        for (String[] design : Space.ROWS) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int k = 0; k < 4; k++) {
+                LinearLayout cell = new LinearLayout(this);
+                cell.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(76), 1);
+                lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+                row.addView(cell, lp);
+                if (k >= design.length) {
+                    continue; // the row keeps four columns
+                }
+                String theme = "space:" + design[k];
+                Orb shown = new Orb();
+                shown.id = orb.id + "/" + design[k];
+                shown.title = design[k];
+                shown.theme = theme;
+                OrbView view = new OrbView(this);
+                view.setOrb(shown);
+                view.setRestFps(2);
+                view.setContentDescription(design[k]);
+                cell.addView(view, new LinearLayout.LayoutParams(dp(72), dp(72)));
+                if (theme.equals(orb.theme)) {
+                    GradientDrawable bg = new GradientDrawable();
+                    bg.setCornerRadius(dp(18));
+                    bg.setColor(themed(R.attr.oChipOn));
+                    bg.setStroke(dp(1), themed(R.attr.oSoft));
+                    cell.setBackground(bg);
+                }
+                cell.setOnClickListener(v -> {
+                    if (!theme.equals(orb.theme)) {
+                        send("look", "look", theme);
+                    }
+                });
+            }
+            colours.addView(row);
+        }
+    }
+
+    private void drawColours() {
         int perRow = 6;
         LinearLayout row = null;
         for (int i = 0; i < palettes.length(); i++) {

@@ -477,16 +477,31 @@ class Manager(QObject):
     def _colors(self) -> list[str]:
         return look.colors(self.palette_set)
 
+    @staticmethod
+    def _valid_look(name: str) -> bool:
+        return name in ("clouds", "spiral") or space.world(name) is not None
+
     def _theme_for(self, sid: str) -> str:
-        """One orb's look, stable from its session id. Random rolls twice (Bastien, 20/12/2026): the pack first
-        (clouds, spiral or space, all as likely), then within space the world (every kept variant as likely)."""
-        roll = hashlib.sha256(f"look:{sid}".encode()).digest()  # even rolls (djb2's upper bits are not)
+        """One orb's look: the one chosen for it (on the phone), else stable from its session id. Random rolls
+        twice (Bastien, 20/12/2026): the pack first (clouds, spiral or space, all as likely), then within space
+        the world (every kept variant as likely)."""
+        chosen = str(self.state.get(sid).get("look") or "")
+        if self._valid_look(chosen):
+            return chosen
         pack = self.theme
         if pack == "random":
-            pack = look.PACKS[int.from_bytes(roll[:4], "big") % len(look.PACKS)]
+            pack = look.PACKS[self._roll(sid, 0) % len(look.PACKS)]
         if pack == "space":
-            return "space:" + space.NAMES[int.from_bytes(roll[4:8], "big") % len(space.NAMES)]
+            return self._world_for(sid)
         return pack
+
+    @staticmethod
+    def _roll(sid: str, k: int) -> int:
+        roll = hashlib.sha256(f"look:{sid}".encode()).digest()  # even rolls (djb2's upper bits are not)
+        return int.from_bytes(roll[4 * k:4 * k + 4], "big")
+
+    def _world_for(self, sid: str) -> str:
+        return "space:" + space.NAMES[self._roll(sid, 1) % len(space.NAMES)]
 
     def set_theme(self, name: str) -> None:
         """Clouds, spiral, space, or random per orb (stable: from the session id)."""
@@ -1297,6 +1312,23 @@ class Manager(QObject):
     def phone_palettes(self) -> list[dict]:
         """The colours an orb can take, in the palette set chosen on the laptop."""
         return [{"name": name, "colors": list(look.PALETTES[name])} for name in self._colors()]
+
+    def phone_look(self, sid: str, name: str) -> str:
+        """The look chosen for one orb on the phone, kept across restarts and over the Theme menu: clouds,
+        spiral, space (its own world, as the second roll gives it) or space:<design>/<variant>."""
+        orb = self.orbs.get(sid)
+        if orb is None:
+            return "gone"
+        if name == "space":
+            current = self._theme_for(sid)
+            name = current if current.startswith("space:") else self._world_for(sid)
+        if not self._valid_look(name):
+            return "unknown"
+        self.state.set(sid, look=name)
+        self.state.save()
+        orb.set_theme(name)
+        log.info("look of %s: %s (from the phone)", sid, name)
+        return "set"
 
     def phone_rename(self, sid: str, name: str) -> str:
         if sid not in self.orbs:

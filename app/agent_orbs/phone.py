@@ -573,7 +573,7 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 with open(paths.LOGS / "phone.log", "a", encoding="utf-8") as fh:
                     fh.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')}\n{lines}\n")
                 return self._json(200, {"result": "kept"})
-            match = re.fullmatch(r"/api/orbs/([^/]+)/(rename|colour|clear-notes)", path)
+            match = re.fullmatch(r"/api/orbs/([^/]+)/(rename|colour|look|clear-notes)", path)
             if match:  # the orb's profile on the phone
                 sid, what = unquote(match.group(1)), match.group(2)
                 data = json.loads(body or b"{}") if body else {}
@@ -581,6 +581,8 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                     result = server.call(manager.phone_rename, sid, str(data.get("name", "")))
                 elif what == "colour":
                     result = server.call(manager.phone_colour, sid, str(data.get("colour", "")))
+                elif what == "look":
+                    result = server.call(manager.phone_look, sid, str(data.get("look", "")))
                 else:
                     result = server.call(manager.phone_clear_notes, sid)
                 return self._json(200, {"result": result})

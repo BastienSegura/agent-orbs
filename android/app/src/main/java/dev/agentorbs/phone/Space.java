@@ -814,6 +814,17 @@ final class Space {
 
     private static final HashMap<String, World> VARIANTS = new HashMap<>();
 
+    /** Every world, a design to a row: the order an orb's profile shows them in. */
+    static final String[][] ROWS = {
+            {"sun/sunset", "sun/red-giant", "sun/dusk", "sun/red-sunset"},
+            {"moon/crescent", "moon/blood-moon", "moon/blood-crescent", "moon/half-moon"},
+            {"eclipse/total", "eclipse/diamond-ring", "eclipse/red-corona"},
+            {"black-hole/accretion-disk", "black-hole/from-above"},
+            {"saturn/night-side", "saturn/half-lit", "saturn/day-side"},
+            {"jupiter/storms", "jupiter/crescent", "jupiter/stormy-crescent", "jupiter/half-lit-storms"},
+            {"earth/blue-marble", "earth/night-lights", "earth/sunrise", "earth/twilight"},
+    };
+
     static {
         VARIANTS.put("sun/sunset", new Sun(AT5, SUNSET, "sun-2.6", false, 0xFFC8501A, 0.50f));
         VARIANTS.put("sun/red-giant", new Sun(AT_GIANT, GIANT, "sun-2.2", true, 0xFFA82A1C, 0.55f));

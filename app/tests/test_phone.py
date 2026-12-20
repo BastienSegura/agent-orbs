@@ -498,6 +498,17 @@ def test_the_phone_profile_renames_recolours_and_clears_notes(server, manager):
     assert post("colour", {"colour": other["name"]}) == "set"
     assert orb()["palette"] == other["name"] and manager.state.get("p1")["color"] == other["name"]
     assert post("colour", {"colour": "plaid"}) == "unknown"
+    assert post("look", {"look": "spiral"}) == "set"
+    assert orb()["theme"] == "spiral" and manager.orbs["p1"].theme == "spiral"
+    assert post("look", {"look": "space"}) == "set"  # its own world, as its second roll gives it
+    world = orb()["theme"]
+    assert world == manager._world_for("p1") and manager.orbs["p1"].world is not None
+    assert post("look", {"look": "space:saturn/day-side"}) == "set"
+    assert post("look", {"look": "space"}) == "set"  # already a world: it stays that one
+    assert orb()["theme"] == "space:saturn/day-side" and manager.state.get("p1")["look"] == "space:saturn/day-side"
+    manager.set_theme("clouds")  # the Theme menu leaves a look chosen for one orb
+    assert orb()["theme"] == "space:saturn/day-side"
+    assert post("look", {"look": "space:pluto"}) == "unknown"
     (paths.NOTES / "p1").mkdir(parents=True, exist_ok=True)
     (paths.NOTES / "p1" / "1.json").write_text("{}", encoding="utf-8")
     assert post("clear-notes", {}) == "cleared"
