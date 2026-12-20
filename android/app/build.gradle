@@ -9,8 +9,8 @@ android {
         applicationId 'dev.agentorbs.phone'
         minSdk 29
         targetSdk 36
-        versionCode 71
-        versionName '0.71'
+        versionCode 72
+        versionName '0.72'
     }
 
     compileOptions {

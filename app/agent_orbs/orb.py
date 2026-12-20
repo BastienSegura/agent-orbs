@@ -375,10 +375,11 @@ class Orb(QWidget):
         else:
             # 1. a world: its own quiet halo, stronger with the state (as the glow), coral while listening
             world_t = self.space_t0 + phi
+            Rw = R * world.scale()  # a world is drawn a little larger than a cloud orb, its halo narrower
             mid = look.mix(QColor(world.glow), coral[1], mixed)  # ripples and spinner in the world's colour
             strength = (p["ga0"] + p["ga1"] * pp) / 0.36
             alpha = world.halo_alpha(world_t) * strength + (0.30 * s if ready else 0.0) + 0.45 * self.listen_mix
-            reach = world.halo_radius() * R
+            reach = world.halo_radius() * Rw
             reach += (max(reach, 1.75 * R) - reach) * self.listen_mix  # listening reaches past coronas and discs
             radius = reach * glow_r / (1.46 * R)
             colour = look.mix(QColor(world.glow), look.CORAL_GLOW, self.listen_mix)
@@ -406,7 +407,7 @@ class Orb(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
 
         # 3. base: soft drop shadow 2.5 pt down, blur 9, then the mid colour
-        body = R * (world.body if world is not None else 1.0)
+        body = Rw * world.body if world is not None else R
         shade = look.mix(shadow_base, BLACK, 0.65) if world is None else BLACK
         sh = QRadialGradient(QPointF(0, 2.5), body + 9)
         inner = max(0.0, (body - 4.5) / (body + 9))
@@ -451,7 +452,7 @@ class Orb(QWidget):
                 painter.setBrush(ball)
                 painter.drawPath(path)
             else:
-                half = R * world.extent
+                half = Rw * world.extent
                 painter.drawImage(QRectF(-half, -half, 2 * half, 2 * half), self._sky_image)
 
         # 5. spinner: a thin arc just outside, turning clockwise

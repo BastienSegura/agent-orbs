@@ -191,7 +191,7 @@ public class OrbView extends View {
         Space.World world = this.world;
         float Rw = R; // a world: its whole picture inside the view (an eclipse's corona is wide)
         if (world != null) {
-            Rw = Math.min(R, half * 0.98f / (world.extent * 1.04f));
+            Rw = Math.min(R * world.scale(), half * 0.98f / (world.extent * 1.04f));
             mid = mix(world.glow, CORAL[1], coral * LISTEN_MIX); // ripples and the arc in the world's colour
             c[2] = mix(mid, 0xFFFFFFFF, 0.55f);
         }

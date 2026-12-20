@@ -271,8 +271,14 @@ final class Space {
             return glowAlpha * 0.6f;
         }
 
+        /** In world radii: half as wide as the mocks' (Bastien, twice: less halo, more world). */
         float haloRadius() {
-            return body * (1f + (reach - 1f) * 0.75f);
+            return body * (1f + (reach - 1f) * 0.5f);
+        }
+
+        /** How much larger than the orb a world is drawn: 10 % (the room its halo gave up), less for an eclipse. */
+        float scale() {
+            return Math.max(1f, Math.min(1.1f, 1.8f / extent));
         }
 
         int side(int px) {

@@ -349,8 +349,13 @@ class World:
         return self.glow_alpha * 0.6
 
     def halo_radius(self) -> float:
-        """In orb radii."""
-        return self.body * (1.0 + (self.reach - 1.0) * 0.75)
+        """In world radii: half as wide as the mocks' (Bastien, twice: less halo, more world)."""
+        return self.body * (1.0 + (self.reach - 1.0) * 0.5)
+
+    def scale(self) -> float:
+        """How much larger than the orb's own radius a world is drawn: 10 % (the room its halo gave up),
+        less for an eclipse, whose corona already reaches the edge of the orb's window."""
+        return max(1.0, min(1.1, 1.8 / self.extent))
 
     def image(self, t: float) -> QImage | None:
         raise NotImplementedError
