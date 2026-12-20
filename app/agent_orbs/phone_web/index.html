@@ -347,7 +347,18 @@ function renderDetail() {
 }
 
 async function refresh() {
-  if (!$('#pair').hidden) return
+  if (!$('#pair').hidden) {
+    // shut out: ask again quietly, as a laptop just started may not know yet that it's you
+    // (it learns it from Tailscale, which can start after the orb app)
+    if (location.hostname.endsWith('.ts.net')) {
+      try {
+        const headers = { 'X-Orbs': '1' }
+        if (token) headers.Authorization = 'Bearer ' + token
+        if (!(await fetch('/api/orbs', { headers })).ok) return
+      } catch (err) { return }
+      show('home')
+    } else return
+  }
   try {
     const res = await api('/api/orbs')
     const data = await res.json()
