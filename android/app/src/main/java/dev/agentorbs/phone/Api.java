@@ -43,6 +43,9 @@ final class Api {
         if (!base.isEmpty() && !base.contains("://")) {
             base = "https://" + base;
         }
+        if (base.replaceFirst("^[a-z]+://", "").isEmpty()) {
+            base = ""; // no host: not set
+        }
         prefs(c).edit().putString("base", base).apply();
     }
 
@@ -179,7 +182,7 @@ final class Api {
         return prefs(c).getBoolean("autospeak-" + id, false);
     }
 
-    static final String WAKING = "Waking it on the laptop: it gets this once it's back";
+    static final String WAKING = "Waking on the laptop…";
 
     /** Hidden from the list on this phone (archived), with the answer it had then; a newer one brings it back. */
     static boolean archived(Context c, String id) {
@@ -218,7 +221,7 @@ final class Api {
             case "sent":
                 return "Sent";
             case "note":
-                return "Kept as a note for your next prompt";
+                return "Queued for your next prompt";
             case "empty":
                 return "Nothing heard";
             case "gone":
@@ -226,7 +229,7 @@ final class Api {
             case "unsupported":
                 return "This session can't take messages";
             case "attached":
-                return "Attached: it goes with your next prompt";
+                return "Queued for your next prompt";
             case "waking":
                 return WAKING;
             case "cannot wake":

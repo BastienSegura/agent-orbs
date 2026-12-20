@@ -233,6 +233,7 @@ class PhoneServer:
             log.warning("phone server not started on port %d: %s", self.port, err)
             return False
         self._httpd.daemon_threads = True
+        self._httpd.block_on_close = False  # a phone's long-poll never holds up quitting
         self.port = self._httpd.server_address[1]
         threading.Thread(target=self._httpd.serve_forever, name="phone", daemon=True).start()
         threading.Thread(target=self._find_owner, name="phone-owner", daemon=True).start()
@@ -271,7 +272,9 @@ class PhoneServer:
         box: dict = {}
         self.jobs.put((fn, args, done, box))
         if not done.wait(timeout):
-            raise TimeoutError("the orb app is busy")
+            box["abandoned"] = True  # told "busy": it must not happen behind the phone's back
+            if not done.is_set():
+                raise TimeoutError("the orb app is busy")
         if "error" in box:
             raise box["error"]
         return box.get("value")
@@ -283,6 +286,9 @@ class PhoneServer:
                 fn, args, done, box = self.jobs.get_nowait()
             except queue.Empty:
                 return
+            if box.get("abandoned"):
+                done.set()
+                continue
             try:
                 box["value"] = fn(*args)
             except Exception as err:  # noqa: BLE001  (handed back to the request)
@@ -409,9 +415,12 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
             token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
             return server.pairing.check(token)
 
-        def _body(self) -> bytes:
-            length = int(self.headers.get("Content-Length") or 0)
-            if length > MAX_BODY:
+        def _body(self, most: int = MAX_BODY) -> bytes:
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                raise ValueError("bad length") from None
+            if length < 0 or length > most:
                 raise ValueError("too large")
             return self.rfile.read(length) if length else b""
 
@@ -430,7 +439,7 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 if not server.call(manager.can_attach, sid):
                     return self._json(409, {"result": "refused"})
                 path = uploads.save(sid, self.rfile.read, length, name)
-                note = uploads.describe(path, mime, manager.transcriber.text)
+                note = uploads.describe(path, mime, lambda a: transcribe_long(manager.transcriber.text, a))
                 ok = server.call(manager.phone_attach_note, sid, note)
             except TimeoutError:
                 return self._json(503, {"error": "the orb app is busy"})
@@ -464,7 +473,7 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                     size = 192 if "192" in path else 512
                     icon = server.icons[path] = server.call(manager.phone_icon, size)
                 return self._send(200, icon, "image/png")
-            if not path.startswith("/api/"):
+            if not path.startswith("/api/") or self._odd_id():
                 return self._json(404, {"error": "not found"})
             if not self._from_page():
                 return self._json(403, {"error": "not from the orb page"})
@@ -508,10 +517,18 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 return self._json(202 if state == "pending" else 404, {"state": state})
             return self._json(404, {"error": "not found"})
 
+        def _odd_id(self) -> bool:
+            """An orb id in the path that isn't one (a "/" or ".." once decoded)."""
+            match = re.fullmatch(r"/api/(?:orbs|artifacts)/([^/]+)(?:/.*)?", self.path.split("?", 1)[0])
+            return bool(match) and match.group(1) != "new" and not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", unquote(match.group(1))) \
+                or bool(match) and ".." in unquote(match.group(1))
+
         def do_POST(self) -> None:  # noqa: N802
             if not self._host_ok():
                 return self._json(403, {"error": "host"})
             path = self.path.split("?", 1)[0]
+            if self._odd_id():
+                return self._json(404, {"error": "not found"})
             if not self._from_page():
                 return self._json(403, {"error": "not from the orb page"})
             sent = re.fullmatch(r"/api/orbs/([^/]+)/file", path)
@@ -519,8 +536,10 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 if not self._authorized():
                     return self._json(401, {"error": "pair this phone first"})
                 return self._upload(unquote(sent.group(1)))
+            if path != "/api/pair" and not self._authorized():
+                return self._json(401, {"error": "pair this phone first"})
             try:
-                body = self._body()
+                body = self._body(1024 if path == "/api/pair" else MAX_BODY)
             except ValueError:
                 return self._json(413, {"error": "too large"})
             if path == "/api/pair":

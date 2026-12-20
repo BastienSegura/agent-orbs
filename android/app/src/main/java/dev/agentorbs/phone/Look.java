@@ -13,7 +13,7 @@ import android.util.TypedValue;
  */
 final class Look {
     static final String[] IDS = {"dark", "light", "system"};
-    static final String[] NAMES = {"Dark", "Light", "Match the phone"};
+    static final String[] NAMES = {"Dark", "Light", "System default"};
 
     private Look() {
     }

@@ -34,7 +34,6 @@ public class UpdatedReceiver extends BroadcastReceiver {
         nm.notify(ID, new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle("Orbs updated to " + name)
-                .setContentText("Tap to open it again")
                 .setAutoCancel(true)
                 .setContentIntent(open)
                 .build());

@@ -92,8 +92,9 @@ public class OrbsApp extends Application {
         long before = prefs.getLong("last-version", 0);
         if (before != 0 && before != code) {
             String name = version().split(" ")[0];
-            Toast.makeText(this, before < code ? "Orbs updated to " + name
-                    : "Orbs went back to " + name + " (was version " + before + ")", Toast.LENGTH_LONG).show();
+            if (before > code) { // an update says so in its notification; going back is worth a word
+                Toast.makeText(this, "Orbs went back to " + name, Toast.LENGTH_LONG).show();
+            }
         }
         prefs.edit().putLong("last-version", code).apply();
         if (Api.base(this).isEmpty()) {

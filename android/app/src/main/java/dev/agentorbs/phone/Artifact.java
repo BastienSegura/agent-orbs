@@ -155,10 +155,23 @@ final class Artifact {
         void at(long done, long total);
     }
 
-    /** The file on the phone, downloaded once (blocking). */
+    private static final java.util.Map<String, Object> LOCKS = new java.util.HashMap<>();
+
+    /** The file on the phone, downloaded once (blocking); two screens asking wait for the same download. */
     File download(Context c, Progress progress) throws IOException {
+        Object lock;
+        synchronized (LOCKS) {
+            lock = LOCKS.computeIfAbsent(id, k -> new Object());
+        }
+        synchronized (lock) {
+            return fetchOnce(c, progress);
+        }
+    }
+
+    private File fetchOnce(Context c, Progress progress) throws IOException {
         File target = local(c);
         if (target.isFile() && target.length() == size) {
+            target.setLastModified(System.currentTimeMillis()); // opened: kept longest
             return target;
         }
         File part = new File(target.getPath() + ".part");
@@ -183,10 +196,18 @@ final class Artifact {
                     }
                 }
             }
+        } catch (IOException e) {
+            part.delete(); // a cut-off download never stays
+            throw e;
         } finally {
             http.disconnect();
         }
+        if (size > 0 && part.length() != size) {
+            part.delete();
+            throw new IOException("cut off");
+        }
         if (!part.renameTo(target)) {
+            part.delete();
             throw new IOException("could not keep it");
         }
         tidy(c);

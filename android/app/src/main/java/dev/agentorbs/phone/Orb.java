@@ -174,10 +174,6 @@ final class Orb {
             default:
                 label = "";
         }
-        if (staged > 0) {
-            String waiting = staged + " waiting for your next prompt";
-            label = label.isEmpty() ? waiting : label + " · " + waiting;
-        }
         return label;
     }
 }

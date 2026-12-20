@@ -76,6 +76,16 @@ final class Floats implements Audio.Listener {
         return Settings.canDrawOverlays(c);
     }
 
+    /** Adds a window over other apps; false if Android refuses it (the permission was taken back). */
+    private boolean show(View v, WindowManager.LayoutParams lp) {
+        try {
+            wm.addView(v, lp);
+            return true;
+        } catch (RuntimeException refused) {
+            return false;
+        }
+    }
+
     static boolean floating(Context c, String id) {
         return Api.prefs(c).getBoolean("float-" + id, false);
     }
@@ -201,10 +211,16 @@ final class Floats implements Audio.Listener {
             badge.setBackground(dot);
             badgeParams = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, dp(22));
             badgeParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-            wm.addView(badge, badgeParams);
+            if (!show(badge, badgeParams)) {
+                badge = null;
+                return;
+            }
         } else if (raised) {
             wm.removeView(badge); // stays above the orbs
-            wm.addView(badge, badgeParams);
+            if (!show(badge, badgeParams)) {
+                badge = null;
+                return;
+            }
         }
         badge.setText(String.valueOf(count));
         placeBadge();
@@ -222,7 +238,11 @@ final class Floats implements Audio.Listener {
     /** A chat panel opened for this orb (or closed: null): line the orbs up at the top, or stack them again. */
     void panel(String orbId) {
         expanded = orbId;
-        layout(true);
+        if (orbs != null) {
+            refresh(); // the overlay permission may have gone meanwhile
+        } else {
+            layout(true);
+        }
     }
 
     /** The app's own screens are in front: step aside (but stay for a chat panel). */
@@ -233,6 +253,10 @@ final class Floats implements Audio.Listener {
             if (hide) {
                 bubble.say(null, false, 0);
             }
+        }
+        if (!allowed(context)) {
+            refresh(); // the permission was taken back: no window may be added
+            return;
         }
         layout(false);
     }
@@ -263,7 +287,7 @@ final class Floats implements Audio.Listener {
             boolean showable = !hidden && bubble.view.getVisibility() == View.VISIBLE && bubble.view.getAlpha() > 0.5f;
             if (listening && showable) {
                 long s = audio.elapsedMs() / 1000;
-                bubble.say(String.format(Locale.ROOT, "Listening %d:%02d · tap to send", s / 60, s % 60), true, 0);
+                bubble.say(String.format(Locale.ROOT, "Listening · %d:%02d", s / 60, s % 60), true, 0);
                 bubble.listeningLabel = true;
             } else if (bubble.listeningLabel) {
                 bubble.listeningLabel = false;
@@ -309,7 +333,6 @@ final class Floats implements Audio.Listener {
         Notification n = new Notification.Builder(context, WatchService.RECORDING)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle("Recording for " + title)
-                .setContentText("Still listening · Send when you're done")
                 .setWhen(System.currentTimeMillis() - audio.elapsedMs())
                 .setUsesChronometer(true)
                 .setOngoing(true)
@@ -329,10 +352,10 @@ final class Floats implements Audio.Listener {
         }
         switch (what) {
             case "preparing":
-                bubble.say("Preparing the voice…", false, 0);
+                bubble.say("Preparing…", false, 0);
                 break;
             case "playing":
-                bubble.say("Speaking · tap to stop", false, 0);
+                bubble.say("Speaking", false, 0);
                 break;
             case "stopped":
                 bubble.say(null, false, 0);
@@ -347,12 +370,15 @@ final class Floats implements Audio.Listener {
         Bubble bubble = bubbles.get(id);
         if (bubble != null && !on) {
             bubble.listeningLabel = false;
-            bubble.say("Reading it on the laptop…", false, 0);
+            bubble.say("Sending…", false, 0);
         }
     }
 
     @Override
     public void onSent(String id, String message, String words) {
+        if ("Cancelled".equals(message)) {
+            return; // your own tap: nothing to tell
+        }
         Bubble bubble = bubbles.get(id);
         if (bubble != null) {
             bubble.say(message, false, 3500);
@@ -380,7 +406,9 @@ final class Floats implements Audio.Listener {
         lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         lp.y = dp(48);
         trash = cross;
-        wm.addView(trash, lp);
+        if (!show(trash, lp)) {
+            trash = null;
+        }
     }
 
     private void hideTrash() {
@@ -470,7 +498,7 @@ final class Floats implements Audio.Listener {
             lp.y = stackY;
             labelParams = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT);
             labelParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-            wm.addView(view, lp);
+            show(view, lp);
             listen();
         }
 
@@ -579,8 +607,7 @@ final class Floats implements Audio.Listener {
             label.setText(text);
             placeLabel();
             if (!labelShown) {
-                labelShown = true;
-                wm.addView(label, labelParams);
+                labelShown = show(label, labelParams);
             } else {
                 wm.updateViewLayout(label, labelParams);
             }
@@ -628,7 +655,7 @@ final class Floats implements Audio.Listener {
                     }
                     view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                     if (audio.startRecord(orb.id)) {
-                        say("Listening · tap to send", true, 0);
+                        say("Listening", true, 0);
                     }
                 }
             });

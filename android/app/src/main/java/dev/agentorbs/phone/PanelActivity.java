@@ -19,10 +19,28 @@ import java.lang.ref.WeakReference;
 public class PanelActivity extends OrbActivity {
     private static WeakReference<PanelActivity> open = new WeakReference<>(null);
 
-    /** The orb whose chat is open as a panel, or null. */
+    private boolean shown; // started, not behind another app
+
+    /** The orb whose chat is open as a panel, in front, or null. */
     static String openId() {
         PanelActivity panel = open.get();
-        return panel != null && !panel.isFinishing() ? panel.id : null;
+        return panel != null && panel.shown && !panel.isFinishing() ? panel.id : null;
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        shown = true;
+        WatchService.panel(this, id);
+    }
+
+    @Override
+    protected void onStop() {
+        shown = false;
+        if (open.get() == this) {
+            WatchService.panel(this, null); // Home or another app: the orbs stack again
+        }
+        super.onStop();
     }
 
     static void close() {

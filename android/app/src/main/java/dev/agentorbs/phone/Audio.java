@@ -62,6 +62,11 @@ final class Audio {
     private static final java.util.ArrayDeque<String> next = new java.util.ArrayDeque<>(); // answers to play after
     private static final java.util.List<Runnable> watchers = new java.util.ArrayList<>();
     private static final ExecutorService FETCH = Executors.newCachedThreadPool(); // a new tap needn't wait for the last
+    // a voice message on its way outlives the screen that recorded it (it may close, or the 10-minute limit send it)
+    private static final ExecutorService SENDS = Tasks.SENDS;
+    private static Context app; // for audio focus and the headphones receiver, held while something plays
+    private static android.media.AudioFocusRequest focus;
+    private static android.content.BroadcastReceiver noisy;
     static final int KEEP_PLAYED = 400;
 
     // One recording for the whole app, whichever screen started it: it goes on while you move
@@ -161,6 +166,9 @@ final class Audio {
 
     static void resume() {
         if (player != null && paused) {
+            if (recording || !holdFocus()) {
+                return; // never into the microphone; not over a call
+            }
             try {
                 player.start();
                 paused = false;
@@ -228,7 +236,7 @@ final class Audio {
         return Api.prefs(c).getString("played", "").contains("|" + key + "|");
     }
 
-    private static void markPlayed(Context c, String key) {
+    static void markPlayed(Context c, String key) {
         String all = Api.prefs(c).getString("played", "|");
         if (all.contains("|" + key + "|")) {
             return;
@@ -245,6 +253,11 @@ final class Audio {
 
     String recording() {
         return recording ? recordingId : null;
+    }
+
+    /** A voice message still on its way to the laptop (an update now would cut it off). */
+    static boolean sendingNow() {
+        return sendsOnTheWay > 0;
     }
 
     /** The orb a voice message is being recorded for, from any screen; null when none. */
@@ -343,7 +356,7 @@ final class Audio {
                     Thread.sleep(1000);
                 }
             } catch (Exception e) {
-                problem = "The laptop can't be reached";
+                problem = "Laptop unreachable";
             }
             String failed = problem;
             ui.post(() -> {
@@ -352,12 +365,24 @@ final class Audio {
                 }
                 fetchingId = null;
                 if (failed != null) {
+                    if (key.equals(seekKey)) {
+                        seekKey = null; // a later tap starts from the start
+                    }
                     tell(key, failed);
                 } else if (!recording && playingId == null) {
                     start(key, wav);
                 }
             });
         });
+    }
+
+    /** A voice still on its way for something else no longer plays when it comes. */
+    private static void dropFetch() {
+        String was = fetchingId;
+        fetchingId = null;
+        if (was != null) {
+            tell(was, "stopped");
+        }
     }
 
     /** Your own voice message (its file), from a point (0 to 1); again: pause, then on from there. */
@@ -374,6 +399,8 @@ final class Audio {
         if (recording) {
             return;
         }
+        dropFetch();
+        next.clear();
         stopPlay();
         if (file.isEmpty() || !new File(file).exists()) {
             listener.onPlay(key, "This voice message is no longer on the phone");
@@ -391,7 +418,65 @@ final class Audio {
         nowColors = colors;
     }
 
+    /** Audio focus for an answer: music pauses meanwhile, a call or other audio pauses the answer. */
+    private static boolean holdFocus() {
+        Context c = app;
+        android.media.AudioManager am = c == null ? null : c.getSystemService(android.media.AudioManager.class);
+        if (am == null) {
+            return true;
+        }
+        if (focus == null) {
+            focus = new android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    .setOnAudioFocusChangeListener(change -> {
+                        if (change < 0) { // lost, for a while or for good: paused, ▶ goes on from there
+                            pause();
+                        }
+                    })
+                    .build();
+        }
+        if (am.requestAudioFocus(focus) != android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            return false;
+        }
+        if (noisy == null) { // headphones pulled out: paused rather than out loud
+            noisy = new android.content.BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, android.content.Intent intent) {
+                    pause();
+                }
+            };
+            c.registerReceiver(noisy, new android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+        }
+        return true;
+    }
+
+    private static void dropFocus() {
+        Context c = app;
+        if (c == null) {
+            return;
+        }
+        android.media.AudioManager am = c.getSystemService(android.media.AudioManager.class);
+        if (am != null && focus != null) {
+            am.abandonAudioFocusRequest(focus);
+        }
+        if (noisy != null) {
+            try {
+                c.unregisterReceiver(noisy);
+            } catch (Exception ignored) {
+                // not registered
+            }
+            noisy = null;
+        }
+    }
+
     private void start(String id, File wav) {
+        app = context.getApplicationContext();
+        if (!holdFocus()) {
+            stopPlay();
+            tell(id, "Can't play during a call");
+            return;
+        }
         try {
             owner = this;
             player = new MediaPlayer();
@@ -443,6 +528,7 @@ final class Audio {
         }
         playingId = null;
         paused = false;
+        dropFocus();
         if (id != null) {
             tell(id, "stopped");
         }
@@ -451,6 +537,7 @@ final class Audio {
     /** The bar's ✕: stops it, and what was to follow. */
     static void stopAll() {
         next.clear();
+        dropFetch();
         stopPlay();
     }
 
@@ -475,9 +562,14 @@ final class Audio {
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, RATE));
             recorder.startRecording();
         } catch (Exception e) {
+            if (recorder != null) {
+                recorder.release();
+                recorder = null;
+            }
             listener.onSent(id, "The microphone can't be used", "");
             return false;
         }
+        dropFetch(); // a voice still on its way doesn't start in the middle of what you say
         pause(); // talking pauses what plays: ▶ goes on from there afterwards
         pcm = new ByteArrayOutputStream();
         recordingId = id;
@@ -493,6 +585,10 @@ final class Audio {
                     break;
                 }
                 int n = source.read(buffer, 0, buffer.length);
+                if (n < 0) { // the microphone went away (the audio system restarted): what was said is sent
+                    ui.post(() -> stopRecord(true, "mic lost"));
+                    break;
+                }
                 if (n > 0) {
                     synchronized (sink) {
                         sink.write(buffer, 0, n);
@@ -516,10 +612,13 @@ final class Audio {
     }
 
     /** A screen in front keeps itself on while a recording runs, whoever started it. */
+    private Boolean screenHeld; // what the window was last told
+
     void holdScreen() {
-        if (activity == null) {
+        if (activity == null || Boolean.valueOf(recording).equals(screenHeld)) {
             return;
         }
+        screenHeld = recording;
         if (recording) {
             activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } else {
@@ -625,7 +724,7 @@ final class Audio {
             audio = pcm.toByteArray();
         }
         if (audio.length < RATE * 2 * 0.4) {
-            listener.onSent(id, "Too short: nothing sent", "");
+            listener.onSent(id, "Too short", "");
             return;
         }
         keepClip(audio);
@@ -644,18 +743,18 @@ final class Audio {
         }
         sendingId = id;
         sendsOnTheWay++;
-        Tasks.run(io, () -> {
+        Tasks.run(SENDS, () -> {
             String message;
             String words = "";
             try {
                 String query = (why == null || why.isEmpty() ? "" : "end=" + Api.enc(why)) + (keep ? "&note=1" : "");
                 JSONObject reply = Api.post(context, "/api/orbs/" + Api.enc(id) + "/say"
                                 + (query.isEmpty() ? "" : "?" + query.replaceFirst("^&", "")), audio,
-                        "application/octet-stream", 180_000);
+                        "application/octet-stream", 180_000 + audio.length / 32); // + the message's length: read in full first
                 words = reply.optString("text");
                 message = Api.describe(reply);
             } catch (Exception e) {
-                message = "Not sent: the laptop can't be reached";
+                message = "Not sent: laptop unreachable";
             }
             Sent.update(context, id, at, words, Sent.result(message));
             String shown = message;

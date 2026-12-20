@@ -33,7 +33,7 @@ import java.util.concurrent.Executors;
  */
 public class SettingsActivity extends Activity {
     private static final String[] LOOK_HINTS = {
-            "Easy on the eyes, day and night", "Bright, for daylight", "Follows your phone's dark mode"};
+            "", "", ""};
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -91,7 +91,7 @@ public class SettingsActivity extends Activity {
         page.addView(looks);
 
         // the computer
-        page.addView(section("Computer"));
+        page.addView(section("Laptop"));
         LinearLayout computer = card();
         address = text("", 13, R.attr.oFaint);
         View addressRow = row(null, "Address", "", text("›", 22, R.attr.oFaint));
@@ -106,47 +106,37 @@ public class SettingsActivity extends Activity {
         LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         statusLp.setMarginStart(dp(8));
         status.addView(connection, statusLp);
-        add(computer, row(null, "Connection", "Through Tailscale, from anywhere", status));
+        add(computer, row(null, "Connection", "", status));
         page.addView(computer);
 
         // notifications
         page.addView(section("Notifications"));
         LinearLayout notes = card();
         background = text("", 14, R.attr.oSoft);
-        View backgroundRow = row(null, "In the background", "So answers arrive with the app closed", background);
+        View backgroundRow = row(null, "In the background", "", background);
         backgroundRow.setOnClickListener(v -> allowBackground());
         add(notes, backgroundRow);
         watchState = text("", 14, R.attr.oSoft);
-        View connectionRow = row(null, "Connection notification",
-                "Android shows it while Orbs stays connected to your laptop. Hide it: new answers still notify you.", watchState);
+        View connectionRow = row(null, "Connection notification", "", watchState);
         connectionRow.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
                 .putExtra(Settings.EXTRA_CHANNEL_ID, WatchService.WATCH))); // its one switch, nothing else
         add(notes, connectionRow);
-        View system = row(null, "Sound and vibration", "Android's settings for Orbs' notifications", text("›", 22, R.attr.oFaint));
+        View system = row(null, "Sound and vibration", "", text("›", 22, R.attr.oFaint));
         system.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())));
         add(notes, system);
         page.addView(notes);
-        TextView perOrb = text("Muting one orb, floating it and auto speak are on each orb's profile: tap its name in the chat.",
-                12, R.attr.oFaint);
-        perOrb.setPadding(dp(4), dp(8), dp(4), 0);
-        page.addView(perOrb);
 
         // the app
         page.addView(section("App"));
         LinearLayout app = card();
-        add(app, row(null, "Version", "", text(((OrbsApp) getApplication()).version().split(" ")[0], 15, R.attr.oSoft)));
-        updates = text("…", 14, R.attr.oSoft);
-        View updatesRow = row(null, "Updates", "From your computer, in one tap", updates);
-        updatesRow.setOnClickListener(v -> Updater.update(this));
-        add(app, updatesRow);
+        updates = text(((OrbsApp) getApplication()).version().split(" ")[0], 15, R.attr.oSoft);
+        View versionRow = row(null, "Version", "", updates); // with "Update to …" when the laptop has a newer one
+        versionRow.setOnClickListener(v -> Updater.update(this));
+        add(app, versionRow);
         page.addView(app);
 
-        TextView footer = text("Orbs talks only to your computer's orb app.", 12, R.attr.oFaint);
-        footer.setGravity(Gravity.CENTER);
-        footer.setPadding(0, dp(24), 0, 0);
-        page.addView(footer);
         setContentView(scroll);
         NowBar.install(this, "");
 
@@ -169,10 +159,10 @@ public class SettingsActivity extends Activity {
         android.app.NotificationChannel watch = nm == null ? null : nm.getNotificationChannel(WatchService.WATCH);
         boolean hidden = watch != null && watch.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE;
         watchState.setText(hidden ? "Hidden ›" : "Shown ›");
-        address.setText(Api.base(this).isEmpty() ? "Not set: tap to enter it" : Api.base(this));
+        address.setText(Api.base(this).isEmpty() ? "Not set" : Api.base(this));
         PowerManager power = getSystemService(PowerManager.class);
         boolean free = power != null && power.isIgnoringBatteryOptimizations(getPackageName());
-        background.setText(free ? "On" : "Off · tap");
+        background.setText(free ? "On" : "Off");
         background.setTextColor(free ? themed(R.attr.oSoft) : themed(R.attr.oCoralText));
         check();
     }
@@ -212,10 +202,11 @@ public class SettingsActivity extends Activity {
                 if (isDestroyed()) {
                     return;
                 }
-                connection.setText(got == null ? "Can't reach it" : "Connected");
+                connection.setText(got == null ? "Unreachable" : "Connected");
                 dot(got == null ? themed(R.attr.oCoral) : 0xFF3DBE6A);
                 offered = newer;
-                updates.setText(newer == null ? (got == null ? "—" : "Up to date") : "Version " + newer + " · tap");
+                String mine = ((OrbsApp) getApplication()).version().split(" ")[0];
+                updates.setText(newer == null ? mine : mine + " · Update to " + newer);
                 updates.setTextColor(newer == null ? themed(R.attr.oSoft) : themed(R.attr.oAccent));
             });
         });
@@ -234,13 +225,13 @@ public class SettingsActivity extends Activity {
         field.setSingleLine();
         String base = Api.base(this);
         field.setText(base.isEmpty() ? "https://" : base);
+        field.setHint("https://laptop.tail1234.ts.net");
         field.setSelection(field.getText().length());
         LinearLayout box = new LinearLayout(this);
         box.setPadding(dp(20), dp(4), dp(20), 0);
         box.addView(field, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         new AlertDialog.Builder(this)
-                .setTitle("The computer's address")
-                .setMessage("Its Tailscale address, like https://laptop.tail1234.ts.net")
+                .setTitle("Laptop address")
                 .setView(box)
                 .setPositiveButton("Save", (d, w) -> {
                     Api.setBase(this, field.getText().toString());

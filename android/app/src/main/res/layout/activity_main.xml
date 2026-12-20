@@ -30,7 +30,7 @@
             android:id="@+id/status"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="connecting…"
+            android:text="Connecting…"
             android:textColor="?attr/oFaint"
             android:textSize="13sp" />
 
@@ -68,16 +68,6 @@
             android:textSize="22sp" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/tip"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingStart="20dp"
-        android:paddingEnd="20dp"
-        android:paddingBottom="6dp"
-        android:text="Tap to open the chat · hold for more"
-        android:textColor="?attr/oFaint"
-        android:textSize="12sp" />
 
     <TextView
         android:id="@+id/update"
@@ -113,7 +103,7 @@
             android:layout_height="match_parent"
             android:gravity="center"
             android:padding="32dp"
-            android:text="No orbs right now.\nGive a session an orb on the laptop with $orb."
+            android:text="No orbs"
             android:textColor="?attr/oFaint"
             android:textSize="15sp"
             android:visibility="gone" />

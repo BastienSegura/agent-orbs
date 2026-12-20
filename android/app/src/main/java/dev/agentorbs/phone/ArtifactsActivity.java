@@ -113,9 +113,9 @@ public class ArtifactsActivity extends Activity {
                 ui.post(() -> {
                     show(saved);
                     if (saved.isEmpty()) {
-                        empty.setText("The laptop can't be reached");
+                        empty.setText("Laptop unreachable");
                     } else {
-                        Toast.makeText(this, "The laptop can't be reached: the list as last saved", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Laptop unreachable", Toast.LENGTH_SHORT).show();
                     }
                 });
             }
@@ -228,7 +228,7 @@ public class ArtifactsActivity extends Activity {
             }
         }
         empty.setVisibility(shown == 0 ? View.VISIBLE : View.GONE);
-        empty.setText("Nothing yet. Ask an orb to send you a file: an image, a recording, a video or a document. It shows here and in its chat.");
+        empty.setText("No artifacts yet");
     }
 
     private String dayLabel(long at) {

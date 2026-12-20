@@ -108,15 +108,16 @@ final class Updater {
             return;
         }
         if (System.currentTimeMillis() - committedAt < GRACE_MS) {
-            Toast.makeText(a, "Installing the update: Orbs restarts by itself in a moment", Toast.LENGTH_SHORT).show();
+            Toast.makeText(a, "Updating…", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (Audio.recordingNow() != null) { // installing closes the app: the message would be lost
-            Toast.makeText(a, "Send or cancel your voice message first: updating closes the app", Toast.LENGTH_LONG).show();
+        if (Audio.recordingNow() != null || Audio.sendingNow()) { // installing closes the app: the message would be lost
+            Toast.makeText(a, Audio.sendingNow() ? "Wait for your voice message to go" : "Send or cancel your voice message first",
+                    Toast.LENGTH_LONG).show();
             return;
         }
         committedAt = System.currentTimeMillis();
-        Toast.makeText(a, "Downloading the new version…", Toast.LENGTH_SHORT).show();
+        Toast.makeText(a, "Updating…", Toast.LENGTH_SHORT).show();
         Handler ui = new Handler(Looper.getMainLooper());
         new Thread(() -> {
             String problem = null;
@@ -149,13 +150,16 @@ final class Updater {
                         out.write(reply.body);
                         session.fsync(out);
                     }
+                    if (Audio.recordingNow() != null || Audio.sendingNow()) {
+                        session.abandon(); // you started talking during the download: tap Update again after
+                        throw new Exception("a voice message is under way");
+                    }
                     Intent done = new Intent(a, UpdateReceiver.class);
                     PendingIntent result = PendingIntent.getBroadcast(a, id, done,
                             PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
                     session.commit(result.getIntentSender());
                 }
                 committedAt = System.currentTimeMillis();
-                ui.post(() -> Toast.makeText(a, "Installing: Orbs restarts by itself in a moment", Toast.LENGTH_LONG).show());
             } catch (Exception e) {
                 problem = e.getMessage();
                 installEnded();

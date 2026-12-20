@@ -83,7 +83,7 @@ public class ProfileActivity extends Activity {
         clear.setOnClickListener(v -> clearNotes());
 
         LinearLayout switches = findViewById(R.id.switches);
-        addSwitch(switches, "Float", "Over your other apps, as a bubble", Floats.floating(this, id), on -> {
+        addSwitch(switches, "Float", "", Floats.floating(this, id), on -> {
             Api.prefs(this).edit().putBoolean("float-" + id, on).apply();
             if (on && !Floats.allowed(this)) {
                 Toast.makeText(this, "Allow Orbs to display over other apps, then come back", Toast.LENGTH_LONG).show();
@@ -91,13 +91,13 @@ public class ProfileActivity extends Activity {
             }
             WatchService.refreshFloats(this);
         });
-        addSwitch(switches, "Auto speak", "Its new answers play by themselves", Api.autospeak(this, id), on -> {
+        addSwitch(switches, "Auto speak", "", Api.autospeak(this, id), on -> {
             Api.prefs(this).edit().putBoolean("autospeak-" + id, on).apply();
             if (on) {
                 WatchService.start(this);
             }
         });
-        addSwitch(switches, "Mute notifications", "No notification for its answers", Api.muted(this, id), on -> {
+        addSwitch(switches, "Mute notifications", "", Api.muted(this, id), on -> {
             Api.prefs(this).edit().putBoolean("mute-" + id, on).apply();
             if (on) {
                 WatchService.seen(this, id); // and the one showing now goes
@@ -148,7 +148,7 @@ public class ProfileActivity extends Activity {
                 }
                 ui.post(() -> show(found));
             } catch (Exception e) {
-                ui.post(() -> state.setText("The laptop can't be reached"));
+                ui.post(() -> state.setText("Laptop unreachable"));
             }
             ui.postDelayed(() -> poll(mine), 2000);
         });
@@ -163,16 +163,16 @@ public class ProfileActivity extends Activity {
         orbView.setOrb(found);
         title.setText(found.title);
         String line = found.stateLine(true);
-        state.setText(line.isEmpty() ? "Ready" : line);
+        state.setText(line);
+        state.setVisibility(line.isEmpty() ? View.GONE : View.VISIBLE);
         details.setText(details(found));
-        if (found.staged > 0) {
-            notes.setText(found.staged == 1 ? "1 note waiting for its next prompt"
-                    : found.staged + " notes waiting for its next prompt");
-            clear.setVisibility(View.VISIBLE);
-        } else {
-            notes.setText("No notes waiting");
-            clear.setVisibility(View.GONE);
-        }
+        notes.setText(found.staged == 1 ? "1 queued message" : found.staged + " queued messages");
+        int queued = found.staged > 0 ? View.VISIBLE : View.GONE; // the section only when something is queued
+        findViewById(R.id.notes_head).setVisibility(queued);
+        findViewById(R.id.notes_card).setVisibility(queued);
+        int paints = palettes != null && palettes.length() > 0 ? View.VISIBLE : View.GONE; // no empty card
+        findViewById(R.id.colours_head).setVisibility(paints);
+        colours.setVisibility(paints);
         if (palettes != null && !found.palette.equals(drawnPalette)) {
             drawnPalette = found.palette;
             drawColours();
@@ -228,7 +228,9 @@ public class ProfileActivity extends Activity {
         sub.setTextColor(themed(R.attr.oFaint));
         sub.setTextSize(13);
         words.addView(name);
-        words.addView(sub);
+        if (!hint.isEmpty()) {
+            words.addView(sub);
+        }
         row.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         Switch sw = new Switch(this);
         sw.setChecked(checked);
@@ -258,16 +260,16 @@ public class ProfileActivity extends Activity {
                 .setPositiveButton("Save", (d, w) -> send("rename", "name", field.getText().toString()))
                 .setNegativeButton("Cancel", null);
         if (!orb.name.isEmpty()) { // back to the title its session gives
-            dialog.setNeutralButton("Session's own name", (d, w) -> send("rename", "name", ""));
+            dialog.setNeutralButton("Reset", (d, w) -> send("rename", "name", ""));
         }
         dialog.show();
     }
 
     private void clearNotes() {
         new AlertDialog.Builder(this)
-                .setMessage("Drop the notes waiting for its next prompt?")
+                .setMessage("Clear the queued messages?")
                 .setPositiveButton("Clear", (d, w) -> send("clear-notes", null, null))
-                .setNegativeButton("Keep", null)
+                .setNegativeButton("Cancel", null)
                 .show();
     }
 
@@ -289,7 +291,7 @@ public class ProfileActivity extends Activity {
                 if ("gone".equals(done)) {
                     Toast.makeText(this, "This orb is gone", Toast.LENGTH_SHORT).show();
                 } else if ("unreachable".equals(done)) {
-                    Toast.makeText(this, "The laptop can't be reached", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Laptop unreachable", Toast.LENGTH_SHORT).show();
                 }
                 poll(++chain); // shows the change at once
             });

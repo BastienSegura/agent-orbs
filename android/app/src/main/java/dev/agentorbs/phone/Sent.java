@@ -76,12 +76,12 @@ final class Sent {
         Api.prefs(c).edit().putString(key(id), all.toString()).apply();
     }
 
-    /** What a send's message ("Sent", "Kept as a note…", a problem) is kept as. */
+    /** What a send's message ("Sent", "Queued…", a problem) is kept as. */
     static String result(String message) {
         if ("Sent".equals(message)) {
             return "sent";
         }
-        if (message.startsWith("Kept as a note")) {
+        if (message.startsWith("Queued")) {
             return "note";
         }
         if (Api.WAKING.equals(message)) {

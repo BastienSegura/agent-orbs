@@ -228,6 +228,8 @@ public class WatchService extends Service {
                     String before = last == null ? null : last.get(orb.id);
                     if (last == null && orb.hasNews()) {
                         fetchAhead(orb, false); // already new when the link started: its voice comes too, quietly
+                    } else if (last == null) {
+                        cancel(orb.id); // heard meanwhile (the link was down): its notification goes
                     }
                     String sent = orb.artifact == null ? "" : orb.artifact.id;
                     String knew = sentSeen.put(orb.id, sent);
@@ -252,14 +254,13 @@ public class WatchService extends Service {
                 last = now;
                 List<Orb> latest = orbs;
                 main.post(() -> floats.update(latest));
-                update("Connected to your laptop · " + (orbs.isEmpty() ? "no orbs right now"
-                        : orbs.size() + (orbs.size() == 1 ? " orb" : " orbs")));
+                update("Connected");
                 backoff = 2000;
                 if (sig.isEmpty()) {
                     Thread.sleep(5000); // an orb app that can't hold the request: ask calmly
                 }
             } catch (Exception e) {
-                update("The laptop can't be reached; trying again");
+                update("Laptop unreachable");
                 sig = "";
                 try {
                     Thread.sleep(backoff);
@@ -325,13 +326,14 @@ public class WatchService extends Service {
         String voice = token.contains("|") ? token.split("\\|", 2)[1] : "";
         File kept = voice.isEmpty() ? null : Voices.file(this, id, voice);
         if (kept != null && kept.exists()) {
-            play(kept);
-            Voices.heard(this, id, voice);
+            if (play(kept)) {
+                Voices.heard(this, id, voice);
+            }
             return;
         }
         File wav = new File(getCacheDir(), "auto.wav");
-        for (int i = 0; ; i++) {
-            Api.Reply reply = Api.call(this, "GET", "/api/orbs/" + Api.enc(id) + "/audio", null, null, 30_000);
+        for (int i = 0; ; i++) { // fetched without counting as heard: that comes once it has played
+            Api.Reply reply = Api.call(this, "GET", "/api/orbs/" + Api.enc(id) + "/audio?prefetch=1", null, null, 30_000);
             if (reply.status == 200) {
                 try (FileOutputStream out = new FileOutputStream(wav)) {
                     out.write(reply.body);
@@ -343,7 +345,10 @@ public class WatchService extends Service {
             }
             Thread.sleep(1000);
         }
-        play(wav);
+        Orb now = current.get(id);
+        if (play(wav) && now != null && !now.voice.isEmpty()) {
+            Voices.heard(this, id, now.voice);
+        }
     }
 
     /** Spoken, nothing more waiting: the phone may sleep again. */
@@ -353,7 +358,15 @@ public class WatchService extends Service {
         }
     }
 
-    private void play(File wav) throws Exception {
+    /** True once it has played: not into a recording, not over what the app plays, not over a call. */
+    private boolean play(File wav) throws Exception {
+        long waitUntil = System.currentTimeMillis() + 10 * 60_000;
+        while (Audio.recordingNow() != null || (Audio.now() != null && !Audio.nowPaused())) {
+            if (System.currentTimeMillis() > waitUntil) {
+                return false;
+            }
+            Thread.sleep(1000); // its turn comes once you have finished talking or listening
+        }
         // the media volume, as the play button: an "assistant" sound has a volume of its own on some phones
         AudioAttributes attributes = new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -364,7 +377,7 @@ public class WatchService extends Service {
                 .setAudioAttributes(attributes)
                 .build();
         if (am != null && am.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-            return; // a call, or something that must not be talked over
+            return false; // a call, or something that must not be talked over
         }
         CountDownLatch done = new CountDownLatch(1);
         MediaPlayer player = new MediaPlayer();
@@ -379,7 +392,14 @@ public class WatchService extends Service {
             });
             player.prepare();
             player.start();
-            done.await(15, TimeUnit.MINUTES);
+            long end = System.currentTimeMillis() + 15 * 60_000;
+            while (!done.await(300, TimeUnit.MILLISECONDS) && System.currentTimeMillis() < end) {
+                if (Audio.recordingNow() != null || (Audio.now() != null && !Audio.nowPaused())) {
+                    player.stop(); // you started talking or listening: that comes first
+                    return false;
+                }
+            }
+            return true;
         } finally {
             player.release();
             if (am != null) {
@@ -460,7 +480,7 @@ public class WatchService extends Service {
         Notification n = new Notification.Builder(this, ANSWERS)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setColor(orb.colors[1])
-                .setContentTitle(orb.title + " · " + what)
+                .setContentTitle(orb.title) // the sender, as in a chat app
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setAutoCancel(true)

@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import time
@@ -43,7 +44,7 @@ def save(sid: str, read: Callable[[int], bytes], length: int, name: str) -> Path
     own name with the time in front, so two files of the same name both stay."""
     folder = paths.ATTACHMENTS / sid
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{safe_name(name)}"
+    path = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}-{safe_name(name)}"
     left = length
     with open(path, "wb") as out:
         while left > 0:

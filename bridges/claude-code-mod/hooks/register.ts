@@ -166,7 +166,7 @@ function readPlan(tool: string, args: Record<string, unknown>): boolean {
       if (args.advance === true) { // the step under way done, the next one not done started
         if (current >= 0) done[current] = true
         const next = done.findIndex((d, k) => !d && k > current)
-        current = next >= 0 ? next : current
+        current = next >= 0 ? next : -1 // the last one done: none under way
       }
       if (Array.isArray(args.done)) {
         for (const n of args.done) if (typeof n === 'number' && n >= 1 && n <= done.length) done[n - 1] = true
@@ -524,8 +524,16 @@ function onlyLoadNotice(text: string): boolean {
 
 function takeAsked(text: string, now: number): Asked | undefined {
   S.asked = S.asked.filter(a => now - a.at < ASKED_KEEP_MS)
-  const said = squash(text)
-  const i = S.asked.findIndex(a => (a.any ? now - a.at < 15_000 : a.text !== '' && said.includes(squash(a.text))))
+  const said = squash(text.replace(/<(task-notification|system-reminder)>[\s\S]*?<\/\1>/g, ''))
+  // the turn's text is the prompt, with notes only in front of it: the same words, or ending with them;
+  // a short one ("ok", "go") never matches inside a longer text by chance
+  const matches = (a: Asked): boolean => {
+    if (a.any) return now - a.at < 15_000
+    const asked = squash(a.text)
+    if (!asked) return false
+    return said === asked || said.endsWith(asked) || (asked.split(' ').length >= 3 && said.includes(asked))
+  }
+  const i = S.asked.findIndex(matches)
   if (i < 0) return undefined
   const found = S.asked[i]
   S.asked = S.asked.slice(i + 1)
@@ -689,10 +697,15 @@ async function pollRequests($: Engine): Promise<void> {
   S.starting = true
   try {
     const data = await readJson($, path)
+    if (typeof data?.id !== 'string' || !data.id) return // not readable yet: looked at again in a second
     await $.fs.remove(path)
     const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
     const req = { id: text(data?.id), folder: text(data?.folder), name: text(data?.name).slice(0, 60), text: text(data?.text) }
-    const outcome = await startSession($, req)
+    const at = typeof data.at === 'number' ? data.at : 0
+    const outcome =
+      at && (await $.clock.now()) - at > 5 * 60_000
+        ? { ok: false, error: 'asked too long ago' } // a host that slept meanwhile: no surprise session days later
+        : await startSession($, req)
     await $.fs.write(file('requests', `${S.sid}.done.json`), JSON.stringify({ ...outcome, id: req.id, at: await $.clock.now() }))
   } catch (err) {
     $.ui.log(`agent-orbs: a new session asked from the phone could not be started (${String(err)})`)

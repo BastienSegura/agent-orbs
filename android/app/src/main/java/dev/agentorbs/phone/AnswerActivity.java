@@ -159,6 +159,7 @@ public class AnswerActivity extends Activity implements Audio.Listener {
 
     /** Its spoken version: the latest at once if its voice is on the phone, an older one from the computer. */
     private void play() {
+        audio.then(id, new java.util.ArrayList<>()); // nothing queued from before plays after it
         if (entry == null && voice != null && !voice.isEmpty()) {
             Orb orb = new Orb();
             orb.id = id;
@@ -183,6 +184,7 @@ public class AnswerActivity extends Activity implements Audio.Listener {
                 listen.setText("■  Stop");
                 break;
             case "stopped":
+            case "paused":
                 listen.setText("▶  Listen");
                 break;
             default:

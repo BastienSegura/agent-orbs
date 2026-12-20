@@ -91,10 +91,10 @@ public class MainActivity extends Activity implements Audio.Listener {
             TextView heading = findViewById(R.id.heading);
             heading.setText("‹  Archived");
             heading.setOnClickListener(v -> finish());
-            ((TextView) findViewById(R.id.tip)).setText("Hold an orb to bring it back · a new answer brings it back too");
             findViewById(R.id.artifacts).setVisibility(View.GONE);
             findViewById(R.id.settings).setVisibility(View.GONE);
             findViewById(R.id.new_orb).setVisibility(View.GONE);
+            ((TextView) findViewById(R.id.empty)).setText("No archived orbs");
         }
         grid.setAdapter(adapter);
         card = findViewById(R.id.card);
@@ -103,6 +103,11 @@ public class MainActivity extends Activity implements Audio.Listener {
         cardText = findViewById(R.id.card_text);
         cardCancel = findViewById(R.id.card_cancel);
         cardCancel.setOnClickListener(v -> audio.stopRecord(false));
+        card.setOnClickListener(v -> { // while listening, a tap on the card sends, whichever orb it is for
+            if (audio.recording() != null) {
+                audio.stopRecord(true, "card");
+            }
+        });
         cardWave = findViewById(R.id.card_wave);
         cardWave.setColor(getColor(R.color.coral_text));
         findViewById(R.id.settings).setOnClickListener(v -> settings());
@@ -120,7 +125,10 @@ public class MainActivity extends Activity implements Audio.Listener {
         } else {
             WatchService.start(this);
         }
-        openAsked(getIntent());
+        boolean fromHistory = (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+        if (saved == null && !fromHistory) { // a restored or relaunched list doesn't open that chat again
+            openAsked(getIntent());
+        }
     }
 
     @Override
@@ -159,15 +167,6 @@ public class MainActivity extends Activity implements Audio.Listener {
         resumed = false;
         WatchService.appInFront(this, false);
         // a recording goes on while you move around the app (a chat, an orb's profile, …)
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (audio.recording() != null) {
-            audio.stopRecord(false);
-            return;
-        }
-        super.onBackPressed();
     }
 
     @Override
@@ -228,9 +227,10 @@ public class MainActivity extends Activity implements Audio.Listener {
                 String seen = sig + (offline ? "|offline" : "");
                 String newer = offline ? null : Updater.newer(this, reply);
                 ui.post(() -> {
-                    status.setText(offline ? "laptop unreachable · saved chats" : "connected");
+                    status.setText(offline ? "Laptop unreachable" : ""); // nothing to say while connected
+                    status.setVisibility(offline ? View.VISIBLE : View.GONE);
                     update.setVisibility(newer == null ? View.GONE : View.VISIBLE);
-                    update.setText("Version " + newer + " of Orbs is ready · tap to update");
+                    update.setText("Update to " + newer);
                     if (!seen.equals(shownSig)) { // redrawn only when something changed
                         shownSig = seen;
                         adapter.set(orbs);
@@ -254,15 +254,24 @@ public class MainActivity extends Activity implements Audio.Listener {
                             newest > Api.prefs(this).getLong("artifacts-seen", 0) ? View.VISIBLE : View.GONE);
                 });
             } catch (Exception e) {
-                ui.post(() -> status.setText("laptop unreachable"));
+                ui.post(() -> {
+                    status.setText("Laptop unreachable");
+                    status.setVisibility(View.VISIBLE);
+                });
             }
             ui.postDelayed(() -> poll(mine), 2000);
         });
     }
 
     /** The live part: who speaks, who listens, the timer and the voice level. */
+    private int ticking; // the tick loop running: a quick pause and resume doesn't start a second one
+
     private void tick() {
-        if (!resumed) {
+        tick(++ticking);
+    }
+
+    private void tick(int mine) {
+        if (!resumed || mine != ticking) {
             return;
         }
         for (int i = 0; i < grid.getChildCount(); i++) {
@@ -276,12 +285,17 @@ public class MainActivity extends Activity implements Audio.Listener {
         audio.holdScreen();
         if (talking != null && cardWave.getVisibility() != View.VISIBLE) { // started in a chat
             onRecord(talking, true);
+        } else if (talking == null && cardWave.getVisibility() == View.VISIBLE) { // sent or dropped elsewhere
+            cardWave.setVisibility(View.GONE);
+            cardWave.listen(null);
+            cardCancel.setVisibility(View.GONE);
+            hideCard.run();
         }
         if (talking != null) {
             long s = audio.elapsedMs() / 1000;
-            cardStatus.setText(String.format(Locale.ROOT, "Listening · %d:%02d · tap the orb to send", s / 60, s % 60));
+            cardStatus.setText(String.format(Locale.ROOT, "Listening · %d:%02d", s / 60, s % 60));
         }
-        ui.postDelayed(this::tick, 120);
+        ui.postDelayed(() -> tick(mine), 120);
     }
 
     private void live(OrbView view, String id) {
@@ -433,7 +447,7 @@ public class MainActivity extends Activity implements Audio.Listener {
                 case 2:
                     Api.archive(this, orb.id, orb.voice, !archived);
                     WatchService.refreshFloats(this);
-                    android.widget.Toast.makeText(this, archived ? orb.title + " is back in your orbs"
+                    android.widget.Toast.makeText(this, archived ? orb.title + " unarchived"
                             : orb.title + " archived", android.widget.Toast.LENGTH_SHORT).show();
                     shownSig = ""; // drawn again now
                     poll(++chain);
@@ -444,6 +458,10 @@ public class MainActivity extends Activity implements Audio.Listener {
                     break;
                 case 4:
                     Api.prefs(this).edit().putBoolean("float-" + orb.id, !floating).apply();
+                    if (!floating && !Floats.allowed(this)) { // as its profile's switch does
+                        startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                android.net.Uri.parse("package:" + getPackageName())));
+                    }
                     WatchService.refreshFloats(this);
                     shownSig = "";
                     break;
@@ -507,11 +525,14 @@ public class MainActivity extends Activity implements Audio.Listener {
     public void onPlay(String id, String what) {
         Orb orb = orb(id);
         switch (what) {
+            case "paused": // from the bar: the card goes, ▶ is on the bar
+                ui.post(hideCard);
+                break;
             case "preparing":
-                showCard(orb, "Preparing the voice…", false, "", 0);
+                showCard(orb, "Preparing…", false, "", 0);
                 break;
             case "playing":
-                showCard(orb, "Speaking · tap the orb to stop", false, orb.summary, 0);
+                showCard(orb, "Speaking", false, orb.summary, 0);
                 break;
             case "stopped":
                 ui.postDelayed(hideCard, 1200);
@@ -527,17 +548,20 @@ public class MainActivity extends Activity implements Audio.Listener {
         cardWave.listen(on ? () -> audio.level() : null);
         if (on) {
             Orb orb = orb(id);
-            showCard(orb, "Listening · tap the orb to send", true,
-                    orb.notes ? "It is working: what you say waits as a note for your next prompt." : "", 0);
+            showCard(orb, "Listening", true, "", 0);
         } else {
             cardCancel.setVisibility(View.GONE);
-            cardStatus.setText("Reading it on the laptop…");
+            cardStatus.setText("Sending…");
             cardStatus.setTextColor(getColor(R.color.grey_text));
         }
     }
 
     @Override
     public void onSent(String id, String message, String words) {
+        if ("Cancelled".equals(message)) { // your own tap: nothing to tell
+            ui.post(hideCard);
+            return;
+        }
         showCard(orb(id), message, false, words == null || words.isEmpty() ? "" : "“" + words + "”", 5000);
     }
 
@@ -577,12 +601,16 @@ public class MainActivity extends Activity implements Audio.Listener {
                 View target = cell;
                 GestureDetector gestures = new GestureDetector(MainActivity.this,
                         new GestureDetector.SimpleOnGestureListener() {
+                            private String downOn; // the orb under the finger when it went down
+
                             private Orb current() {
-                                return Orb.find(orbs, String.valueOf(target.getTag()));
+                                String now = String.valueOf(target.getTag());
+                                return now.equals(downOn) ? Orb.find(orbs, now) : null; // the row moved meanwhile
                             }
 
                             @Override
                             public boolean onDown(MotionEvent e) {
+                                downOn = String.valueOf(target.getTag());
                                 return true;
                             }
 
@@ -639,18 +667,20 @@ public class MainActivity extends Activity implements Audio.Listener {
             time.setText(when(orb.active));
             time.setTextColor(news ? Look.accent(MainActivity.this) : themed(R.attr.oFaint));
             TextView summary = cell.findViewById(R.id.summary);
-            CharSequence preview; // like a chat app: "You: …" when you spoke last, else its answer
-            if ("working".equals(orb.state) && !orb.lastPrompt.isEmpty()) {
-                SpannableString mine = new SpannableString("You: " + orb.lastPrompt);
-                mine.setSpan(new StyleSpan(Typeface.BOLD), 0, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                preview = mine;
+            CharSequence preview; // like a chat app: its last answer; while it works, what it is at (WhatsApp's "typing…")
+            String busy = "working".equals(orb.state) ? (orb.doingLine().isEmpty() ? "Working…" : orb.doingLine())
+                    : "waking".equals(orb.state) ? "Waking on the laptop…" : "";
+            if (!busy.isEmpty()) {
+                preview = busy;
             } else if (!orb.summary.isEmpty()) {
                 preview = orb.summary;
             } else {
                 preview = "No messages yet";
             }
             summary.setText(preview);
-            summary.setTextColor(news ? themed(R.attr.oText) : themed(R.attr.oSoft));
+            summary.setTextColor(!busy.isEmpty() ? Look.accent(MainActivity.this)
+                    : news ? themed(R.attr.oText) : themed(R.attr.oSoft));
+            time.setText(Api.muted(MainActivity.this, orb.id) ? "🔕 " + when(orb.active) : when(orb.active));
             View unread = cell.findViewById(R.id.unread); // not read yet: a dot in the orb's colour
             unread.setVisibility(news ? View.VISIBLE : View.GONE);
             if (news) {
@@ -659,23 +689,7 @@ public class MainActivity extends Activity implements Audio.Listener {
                 dot.setColor(Look.accent(MainActivity.this));
                 unread.setBackground(dot);
             }
-            TextView state = cell.findViewById(R.id.state);
-            String line = orb.stateLine(false);
-            if (!orb.doingLine().isEmpty()) { // the step under way says more than "Working…"
-                line = line.replace("Working…", orb.doingLine());
-            }
-            if (Api.autospeak(MainActivity.this, orb.id)) {
-                line = line.isEmpty() ? "Auto speak" : line + " · auto speak";
-            }
-            if (Floats.floating(MainActivity.this, orb.id)) {
-                line = line.isEmpty() ? "Floating" : line + " · floating";
-            }
-            if (Api.muted(MainActivity.this, orb.id)) {
-                line = line.isEmpty() ? "Muted" : line + " · muted";
-            }
-            state.setText(line);
-            state.setVisibility(line.isEmpty() ? View.GONE : View.VISIBLE);
-            state.setTextColor(news ? Look.accent(MainActivity.this) : themed(R.attr.oFaint));
+            cell.findViewById(R.id.state).setVisibility(View.GONE); // two lines, as in a chat app
             return cell;
         }
     }

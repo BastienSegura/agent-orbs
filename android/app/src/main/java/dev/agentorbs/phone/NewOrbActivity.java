@@ -42,11 +42,14 @@ public class NewOrbActivity extends Activity {
     private TextView start, status;
     private int chosen;
     private boolean starting;
+    private int applied; // the appearance this screen was drawn with
+    // the request outlives the screen: left meanwhile, its outcome still shows (no second session by retrying)
+    private static final java.util.concurrent.ExecutorService STARTS = Executors.newSingleThreadExecutor();
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        Look.apply(this);
+        applied = Look.apply(this);
         ScrollView scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
         scroll.setBackgroundColor(themed(R.attr.oBg));
@@ -68,24 +71,20 @@ public class NewOrbActivity extends Activity {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         bar.addView(title);
         page.addView(bar);
-        TextView intro = text("A new session in the Claude app on your laptop, with its own orb. "
-                + "Its chat shows here once it has answered.", 14, R.attr.oSoft);
-        intro.setPadding(dp(4), dp(4), dp(4), 0);
-        page.addView(intro);
 
         page.addView(section("Folder"));
         folderCard = card();
-        TextView loading = text("Asking the laptop…", 15, R.attr.oFaint);
+        TextView loading = text("Loading…", 15, R.attr.oFaint);
         loading.setPadding(dp(16), dp(18), dp(16), dp(18));
         folderCard.addView(loading);
         page.addView(folderCard);
 
         page.addView(section("Name"));
-        name = field("Optional: how its orb is called", false);
+        name = field("Optional", false);
         page.addView(name);
 
         page.addView(section("First message"));
-        message = field("Optional: what it should do", true);
+        message = field("Optional", true);
         page.addView(message);
 
         start = text("Start", 17, R.attr.oText);
@@ -110,6 +109,25 @@ public class NewOrbActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        Look.refresh(this, applied);
+        WatchService.appInFront(this, true); // the floating orbs step aside, as on the other screens
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        WatchService.appInFront(this, false);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        Look.refresh(this, applied);
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
         io.shutdownNow();
@@ -122,7 +140,9 @@ public class NewOrbActivity extends Activity {
             try {
                 Api.Reply reply = Api.call(this, "GET", "/api/folders", null, null, 20_000);
                 if (reply.status == 404) {
-                    problem = "The orb app on the laptop is too old for this: update it there first.";
+                    problem = "Update the orb app on the laptop first";
+                } else if (reply.status != 200) {
+                    problem = "Laptop unreachable";
                 } else {
                     JSONArray list = reply.json().optJSONArray("folders");
                     for (int i = 0; list != null && i < list.length(); i++) {
@@ -133,7 +153,7 @@ public class NewOrbActivity extends Activity {
                     }
                 }
             } catch (Exception e) {
-                problem = "The laptop can't be reached.";
+                problem = "Laptop unreachable";
             }
             String said = problem;
             ui.post(() -> showFolders(found, said));
@@ -149,11 +169,19 @@ public class NewOrbActivity extends Activity {
         checks.clear();
         folderCard.removeAllViews();
         if (problem != null || found.isEmpty()) {
-            TextView t = text(problem != null ? problem : "No folder known yet: start a session on the laptop first.",
+            TextView t = text(problem != null ? problem : "No folders yet",
                     15, R.attr.oFaint);
             t.setPadding(dp(16), dp(18), dp(16), dp(18));
+            t.setOnClickListener(v -> { // a tap asks again
+                t.setText("Loading…");
+                loadFolders();
+            });
             folderCard.addView(t);
+            start.setAlpha(0.5f);
             return;
+        }
+        if (!starting) {
+            start.setAlpha(1f);
         }
         for (int i = 0; i < found.size(); i++) {
             String path = found.get(i);
@@ -192,25 +220,36 @@ public class NewOrbActivity extends Activity {
         }
         starting = true;
         start.setAlpha(0.5f);
-        status.setText("Starting it on the laptop…");
+        status.setText("Starting…");
+        android.content.Context app = getApplicationContext();
         String folder = folders.get(Math.min(chosen, folders.size() - 1));
         String orbName = name.getText().toString().trim();
         String first = message.getText().toString().trim();
-        Tasks.run(io, () -> {
+        Tasks.run(STARTS, () -> {
             String result;
             String error = "";
             try {
                 byte[] body = new JSONObject().put("folder", folder).put("name", orbName).put("text", first)
                         .toString().getBytes(StandardCharsets.UTF_8);
-                JSONObject reply = Api.post(this, "/api/orbs/new", body, "application/json", 120_000);
+                JSONObject reply = Api.post(app, "/api/orbs/new", body, "application/json", 120_000);
                 result = reply.optString("result");
                 error = reply.optString("error");
+            } catch (java.net.SocketTimeoutException e) {
+                result = "pending"; // asked, and the laptop is slow to say: it likely starts
             } catch (Exception e) {
                 result = "unreachable";
             }
             String outcome = result;
             String why = error;
-            ui.post(() -> done(outcome, why));
+            ui.post(() -> {
+                if (isDestroyed()) { // left meanwhile: still said, once
+                    if (!"started".equals(outcome) && !"pending".equals(outcome)) {
+                        Toast.makeText(app, "New orb not started", Toast.LENGTH_LONG).show();
+                    }
+                    return;
+                }
+                done(outcome, why);
+            });
         });
     }
 
@@ -223,27 +262,29 @@ public class NewOrbActivity extends Activity {
         switch (result) {
             case "started":
             case "pending":
-                Toast.makeText(this, "Started on the laptop: its chat shows here once it has answered",
-                        Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Starting…", Toast.LENGTH_SHORT).show();
                 finish();
                 return;
             case "no host":
-                status.setText("No session on the laptop can start it: open one with an orb in the Claude app, then try again.");
+                status.setText("No orb on the laptop can start it: open one in the Claude app");
                 return;
             case "cannot wake":
-                status.setText("A sleeping orb had to be woken to start it, and it couldn't be.");
+                status.setText("Couldn't wake an orb to start it");
+                return;
+            case "busy":
+                status.setText("Another new orb is starting: try again in a moment");
                 return;
             case "no folder":
-                status.setText("That folder isn't on the laptop any more.");
+                status.setText("That folder is gone");
                 return;
             case "failed":
-                status.setText("The Claude app didn't start it" + (error.isEmpty() ? "." : ": " + error));
+                status.setText("Not started" + (error.isEmpty() ? "" : ": " + error));
                 return;
             case "unreachable":
-                status.setText("The laptop can't be reached.");
+                status.setText("Laptop unreachable");
                 return;
             default:
-                status.setText("It didn't start (" + result + ").");
+                status.setText("Not started (" + result + ")");
         }
     }
 

@@ -88,10 +88,12 @@
             android:paddingBottom="4dp" />
 
         <TextView
+            android:id="@+id/notes_head"
             style="@style/ProfileSection"
-            android:text="Notes" />
+            android:text="Queued" />
 
         <LinearLayout
+            android:id="@+id/notes_card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_card"
@@ -125,6 +127,7 @@
         </LinearLayout>
 
         <TextView
+            android:id="@+id/colours_head"
             style="@style/ProfileSection"
             android:text="Colour" />
 
@@ -136,13 +139,5 @@
             android:orientation="vertical"
             android:padding="10dp" />
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:gravity="center"
-            android:text="The name and colour are the laptop's too. The switches are for this phone only."
-            android:textColor="?attr/oFaint"
-            android:textSize="12sp" />
     </LinearLayout>
 </ScrollView>

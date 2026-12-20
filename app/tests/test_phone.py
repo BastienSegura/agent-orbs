@@ -712,3 +712,43 @@ def test_a_new_orb_asked_from_the_phone_is_started_by_an_awake_orb(server, manag
     assert json.loads(ask(server, "POST", "/api/orbs/new", body, token=token)[1])["result"] == "started"
     missing = json.dumps({"folder": str(tmp_path / "nowhere")}).encode()
     assert json.loads(ask(server, "POST", "/api/orbs/new", missing, token=token)[1])["result"] == "no folder"
+
+
+def test_two_quick_sends_to_an_idle_orb_both_go(manager):
+    """The bridge looks every second: a second message before it did joins the first, none is lost."""
+    write_session("q1", working=False, notes=True)
+    manager._poll()
+    (paths.INBOX / "q1.json").unlink(missing_ok=True)
+    assert manager.phone_deliver("q1", "First thing.", 0.0) == "sent"
+    assert manager.phone_deliver("q1", "Second thing.", 0.0) == "sent"
+    sent = json.loads((paths.INBOX / "q1.json").read_text(encoding="utf-8"))
+    assert sent["text"] == "First thing.\n\nSecond thing."
+
+
+def test_an_orb_id_never_reaches_outside_its_folders(server):
+    token = paired(server)
+    paths.JOINED.mkdir(parents=True, exist_ok=True)
+    (paths.JOINED / "keep.json").write_text("{}", encoding="utf-8")
+    for path in ("/api/orbs/..%2Fjoined/forget", "/api/orbs/..%2F..%2Fx/history", "/api/orbs/a%2Fb/text"):
+        method = "GET" if path.endswith("history") else "POST"
+        assert ask(server, method, path, b"{}", token=token)[0] == 404
+    assert (paths.JOINED / "keep.json").exists()
+    (paths.JOINED / "keep.json").unlink()
+
+
+def test_nothing_is_read_before_the_caller_is_known(server):
+    # no token: refused before the body is read, whatever its size
+    assert ask(server, "POST", "/api/orbs/x/text", json.dumps({"text": "hi"}).encode())[0] == 401
+
+
+def test_a_second_new_orb_through_the_same_orb_waits_its_turn(manager, tmp_path):
+    write_session("h9", working=False, notes=True, app="Claude", starts=True)
+    manager._poll()
+    work = tmp_path / "w"
+    work.mkdir()
+    first = manager.phone_new_orb(str(work), "One", "")
+    assert first["result"] == "asked" and first["host"] == "h9"
+    assert manager.phone_new_orb(str(work), "Two", "")["result"] == "busy"  # the first one's request isn't overwritten
+    asked = json.loads((paths.REQUESTS / "h9.json").read_text(encoding="utf-8"))
+    assert asked["name"] == "One" and asked["at"] > 0
+    (paths.REQUESTS / "h9.json").unlink()

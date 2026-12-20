@@ -78,11 +78,18 @@ final class Markdown {
                 newline(out, gap);
             }
             gap = false;
-            if (t.startsWith("```") || t.startsWith("~~~")) { // a code block, to its closing fence
-                String fence = t.substring(0, 3);
+            boolean inlineCode = t.startsWith("```") && t.length() > 6 && t.endsWith("```");
+            if (!inlineCode && (t.startsWith("```") || t.startsWith("~~~"))) { // a code block, to its closing fence
+                char mark = t.charAt(0);
+                int len = 0;
+                while (len < t.length() && t.charAt(len) == mark) {
+                    len++;
+                }
+                String fence = t.substring(0, len); // closed by the same mark, as long or longer, alone on its line
                 List<String> code = new ArrayList<>();
                 int j = i + 1;
-                while (j < lines.length && !lines[j].trim().startsWith(fence)) {
+                while (j < lines.length && !(lines[j].trim().startsWith(fence)
+                        && lines[j].trim().replace(String.valueOf(mark), "").isEmpty())) {
                     code.add(lines[j]);
                     j++;
                 }

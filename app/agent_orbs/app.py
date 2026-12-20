@@ -9,6 +9,7 @@ import math
 import os
 import random
 import re
+import shutil
 import sys
 import threading
 import time
@@ -998,9 +999,10 @@ class Manager(QObject):
         except OSError:
             log.exception("transcript log")
 
-    def _deliver(self, sid: str, text: str) -> None:
+    def _deliver(self, sid: str, text: str, as_prompt: bool = False) -> None:
         """Hands the text to the session's bridge, which submits it as my
-        prompt; a bridge that can't goes through the clipboard."""
+        prompt; a bridge that can't goes through the clipboard. as_prompt: a
+        prompt even while a turn runs (it then waits for its turn), not a note."""
         if not text.strip():
             self._note(sid, "Nothing heard", GRAY_TEXT, 3)
             return
@@ -1011,11 +1013,16 @@ class Manager(QObject):
             self._note(sid, f"Copied · paste it with {PASTE_KEY}", GRAY_TEXT, 6)
             log.info("dictation for %s copied to the clipboard", sid)
             return
-        if self._takes_note(session):
+        if not as_prompt and self._takes_note(session):
             self._keep_note(sid, text)
             return
+        pending = paths.INBOX / f"{sid}.json"
+        waiting = read_json(pending) if pending.exists() else None
+        if isinstance(waiting, dict) and str(waiting.get("text") or "").strip():
+            # not picked up yet (the bridge looks every second): one prompt with both, none lost
+            text = f"{str(waiting['text']).rstrip()}\n\n{text}"
         delivery_id = uuid.uuid4().hex
-        write_json(paths.INBOX / f"{sid}.json", {"id": delivery_id, "text": text, "at": int(time.time() * 1000)})
+        write_json(pending, {"id": delivery_id, "text": text, "at": int(time.time() * 1000)})
         self.deliveries[sid] = (delivery_id, text, time.monotonic() + DELIVERY_TIMEOUT_S)
         self._note(sid, "Sending…", GRAY_TEXT, DELIVERY_TIMEOUT_S + 1)
 
@@ -1121,6 +1128,8 @@ class Manager(QObject):
             try:
                 if path.is_file() and path.stat().st_mtime < cutoff:
                     path.unlink()
+                elif path.is_dir() and path.name.endswith("-frames") and path.stat().st_mtime < cutoff:
+                    shutil.rmtree(path, ignore_errors=True)  # a video's still frames
             except OSError:
                 pass
 
@@ -1391,8 +1400,12 @@ class Manager(QObject):
             woken = True
         rid = uuid.uuid4().hex
         paths.REQUESTS.mkdir(parents=True, exist_ok=True)
+        waiting = paths.REQUESTS / f"{host}.json"
+        if waiting.exists() and time.time() - waiting.stat().st_mtime < 300:
+            return {"result": "busy"}  # another one is being started through it: its outcome is not overwritten
         (paths.REQUESTS / f"{host}.done.json").unlink(missing_ok=True)
-        request = {"id": rid, "folder": folder, "name": name.strip()[:60], "text": text.strip()[:20000]}
+        request = {"id": rid, "folder": folder, "name": name.strip()[:60], "text": text.strip()[:20000],
+                   "at": int(time.time() * 1000)}  # the bridge drops one that waited too long (a host that never woke)
         write_json(paths.REQUESTS / f"{host}.json", request)
         log.info("phone: new orb asked (in %s), through %s%s", folder or "its folder", host, " once awake" if woken else "")
         return {"result": "asked", "id": rid, "host": host, "waking": woken}
@@ -1591,7 +1604,7 @@ class Manager(QObject):
             if sid in self.orbs and session is not None and session.dictation == "inbox":
                 del self._after_wake[sid]
                 log.info("woken: %d message(s) delivered to %s", len(texts), sid)
-                self._deliver(sid, "\n\n".join(texts))
+                self._deliver(sid, "\n\n".join(texts), as_prompt=True)
             elif time.time() - since > 180:
                 del self._after_wake[sid]
                 self._delivery_failed(sid, "\n\n".join(texts), "the orb didn't wake")

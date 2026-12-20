@@ -55,11 +55,16 @@ public class ArtifactActivity extends Activity {
     private int applied; // the appearance this screen was drawn with
     static final String EXTRA_ID = "artifact";
     static final String EXTRA_JSON = "json";
-    private static final long TEXT_MAX = 2L * 1024 * 1024;
+    private static final long TEXT_MAX = 256L * 1024; // more: another app shows it (the screen would freeze)
+    private static final long PDF_BYTES = 64L * 1024 * 1024; // pages kept in memory at most, then "+N more pages"
     private static final int PDF_PAGES = 60;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ExecutorService handing = Executors.newSingleThreadExecutor(); // Share / Open with: not behind a PDF's pages
+    private boolean front; // in front: what plays starts only then
+    private int videoAt = -1; // where the video was when the screen was left, or -1
+    private boolean videoWasPlaying;
     private Artifact artifact;
     private FrameLayout body;
     private TextView sub;
@@ -148,7 +153,7 @@ public class ArtifactActivity extends Activity {
                         return;
                     }
                 }
-                ui.post(() -> message("This file is no longer on the computer"));
+                ui.post(() -> message("This file is no longer on the laptop"));
             } catch (Exception e) {
                 ui.post(() -> message("The laptop can't be reached"));
             }
@@ -160,15 +165,22 @@ public class ArtifactActivity extends Activity {
         super.onResume();
         Look.refresh(this, applied);
         WatchService.appInFront(this, true);
+        front = true;
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         WatchService.appInFront(this, false);
+        front = false;
         if (player != null && player.isPlaying()) {
             player.pause();
             showPlaying();
+        }
+        if (video != null) {
+            videoWasPlaying = video.isPlaying();
+            videoAt = video.getCurrentPosition();
+            video.pause();
         }
     }
 
@@ -184,6 +196,7 @@ public class ArtifactActivity extends Activity {
             video.stopPlayback();
         }
         io.shutdownNow();
+        handing.shutdown();
     }
 
     private int dp(float v) {
@@ -212,6 +225,7 @@ public class ArtifactActivity extends Activity {
 
     private void message(String words) {
         body.removeAllViews();
+        body.setBackgroundColor(Color.TRANSPARENT); // not the video's black, under grey text
         TextView t = text(words, 15, themed(R.attr.oSoft));
         t.setGravity(Gravity.CENTER);
         t.setPadding(dp(32), dp(32), dp(32), dp(32));
@@ -263,33 +277,44 @@ public class ArtifactActivity extends Activity {
                 });
                 ui.post(() -> then.accept(file));
             } catch (Exception e) {
-                ui.post(() -> message("It could not be downloaded: the laptop can't be reached"));
+                ui.post(() -> message("Laptop unreachable"));
             }
         });
     }
 
     // image ------------------------------------------------------------------------------
     private void showImage() {
-        fetch(file -> {
-            BitmapFactory.Options bounds = new BitmapFactory.Options();
-            bounds.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(file.getPath(), bounds);
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inSampleSize = 1;
-            while (Math.max(bounds.outWidth, bounds.outHeight) / opts.inSampleSize > 3000) {
-                opts.inSampleSize *= 2;
+        fetch(file -> Tasks.run(io, () -> {
+            Bitmap bitmap;
+            try { // ImageDecoder turns it the way the camera's tag says, and shrinks a huge one
+                bitmap = android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(file),
+                        (decoder, info, source) -> {
+                            int side = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                            int sample = 1;
+                            while (side / sample > 3000) {
+                                sample *= 2;
+                            }
+                            decoder.setTargetSampleSize(sample);
+                        });
+            } catch (Throwable e) {
+                bitmap = null;
             }
-            Bitmap bitmap = BitmapFactory.decodeFile(file.getPath(), opts);
-            if (bitmap == null) {
-                showFile();
-                return;
-            }
-            body.removeAllViews();
-            ZoomImageView view = new ZoomImageView(this);
-            view.setBackgroundColor(Color.BLACK);
-            body.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            view.setImageBitmap(bitmap);
-        });
+            Bitmap shown = bitmap;
+            ui.post(() -> {
+                if (isDestroyed()) {
+                    return;
+                }
+                if (shown == null) {
+                    showFile();
+                    return;
+                }
+                body.removeAllViews();
+                ZoomImageView view = new ZoomImageView(this);
+                view.setBackgroundColor(Color.BLACK);
+                body.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                view.setImageBitmap(shown);
+            });
+        }));
     }
 
     // audio: plays as it comes ----------------------------------------------------------------
@@ -347,18 +372,21 @@ public class ArtifactActivity extends Activity {
             }
             player.setOnPreparedListener(p -> {
                 seek.setMax(p.getDuration());
-                p.start();
+                if (front) { // loaded after you left: it waits for ▶
+                    Audio.pause();
+                    p.start();
+                }
                 showPlaying();
                 tick();
             });
             player.setOnCompletionListener(p -> showPlaying());
             player.setOnErrorListener((p, what, extra) -> {
-                clock.setText("It can't be played here: try Open with");
+                clock.setText("Can't play this here");
                 return true;
             });
             player.prepareAsync();
         } catch (Exception e) {
-            clock.setText("It can't be played here: try Open with");
+            clock.setText("Can't play this here");
         }
     }
 
@@ -370,6 +398,7 @@ public class ArtifactActivity extends Activity {
             if (player.isPlaying()) {
                 player.pause();
             } else {
+                Audio.pause(); // one thing at a time: an answer playing pauses
                 player.start();
                 tick();
             }
@@ -429,11 +458,22 @@ public class ArtifactActivity extends Activity {
             video.setVideoURI(Uri.parse(artifact.fileUrl(this)), Artifact.headers());
         }
         video.setOnPreparedListener(p -> {
-            video.start();
+            if (videoAt >= 0) { // back to the screen: where it was, playing only if it was
+                video.seekTo(videoAt);
+                videoAt = -1;
+                if (!videoWasPlaying) {
+                    controls.show(3000);
+                    return;
+                }
+            }
+            if (front) {
+                Audio.pause();
+                video.start();
+            }
             controls.show(3000);
         });
         video.setOnErrorListener((p, what, extra) -> {
-            message("This video can't be played here: try Open with");
+            message("Can't play this here");
             return true;
         });
     }
@@ -453,10 +493,19 @@ public class ArtifactActivity extends Activity {
                 try (ParcelFileDescriptor fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
                      PdfRenderer pdf = new PdfRenderer(fd)) {
                     int count = Math.min(PDF_PAGES, pdf.getPageCount());
+                    long used = 0;
                     for (int i = 0; i < count; i++) {
+                        if (isDestroyed()) {
+                            return;
+                        }
                         Bitmap bitmap;
                         try (PdfRenderer.Page page = pdf.openPage(i)) {
-                            int height = (int) ((long) width * page.getHeight() / Math.max(1, page.getWidth()));
+                            int height = (int) Math.min(8192, (long) width * page.getHeight() / Math.max(1, page.getWidth()));
+                            if (used + (long) width * height * 4 > PDF_BYTES) {
+                                count = i; // the rest: "+N more pages"
+                                break;
+                            }
+                            used += (long) width * height * 4;
                             bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
                             bitmap.eraseColor(Color.WHITE);
                             page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
@@ -473,9 +522,9 @@ public class ArtifactActivity extends Activity {
                     }
                     if (pdf.getPageCount() > count) {
                         int more = pdf.getPageCount() - count;
-                        ui.post(() -> pages.addView(text("… and " + more + " more pages: Open with to see them all", 14, themed(R.attr.oSoft))));
+                        ui.post(() -> pages.addView(text("+" + more + " more pages", 14, themed(R.attr.oSoft))));
                     }
-                } catch (Exception e) {
+                } catch (Throwable e) { // out of memory too: the file still opens in another app
                     ui.post(this::showFile);
                 }
             });
@@ -484,34 +533,42 @@ public class ArtifactActivity extends Activity {
 
     // text: Markdown formatted, code in a fixed font -------------------------------------------
     private void showText() {
-        fetch(file -> {
-            String words;
-            try {
-                words = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
-            } catch (Exception e) {
-                showFile();
-                return;
-            }
-            body.removeAllViews();
-            ScrollView scroll = new ScrollView(this);
-            TextView t = text("", 15, themed(R.attr.oText));
-            t.setTextIsSelectable(true);
-            t.setLineSpacing(0, 1.12f);
-            t.setPadding(dp(18), dp(12), dp(18), dp(28));
+        fetch(file -> Tasks.run(io, () -> { // read and formatted off the main thread
             String lower = artifact.name.toLowerCase(Locale.ROOT);
-            if (lower.endsWith(".md") || lower.endsWith(".markdown")) {
-                t.setText(Markdown.render(this, words, Look.accent(this)));
-                t.setAutoLinkMask(Linkify.WEB_URLS);
-            } else {
-                t.setText(words);
-                if (!lower.endsWith(".txt")) {
+            boolean markdown = lower.endsWith(".md") || lower.endsWith(".markdown");
+            CharSequence shown;
+            try {
+                String words = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+                shown = markdown ? Markdown.render(this, words, Look.accent(this)) : words;
+            } catch (Exception e) {
+                shown = null;
+            }
+            CharSequence ready = shown;
+            ui.post(() -> {
+                if (isDestroyed()) {
+                    return;
+                }
+                if (ready == null) {
+                    showFile();
+                    return;
+                }
+                body.removeAllViews();
+                ScrollView scroll = new ScrollView(this);
+                TextView t = text("", 15, themed(R.attr.oText));
+                t.setTextIsSelectable(true);
+                t.setLineSpacing(0, 1.12f);
+                t.setPadding(dp(18), dp(12), dp(18), dp(28));
+                t.setText(ready);
+                if (markdown) {
+                    t.setAutoLinkMask(Linkify.WEB_URLS);
+                } else if (!lower.endsWith(".txt")) {
                     t.setTypeface(Typeface.MONOSPACE);
                     t.setTextSize(13);
                 }
-            }
-            scroll.addView(t);
-            body.addView(scroll);
-        });
+                scroll.addView(t);
+                body.addView(scroll);
+            });
+        }));
     }
 
     // any other file ----------------------------------------------------------------------
@@ -526,16 +583,9 @@ public class ArtifactActivity extends Activity {
         name.setGravity(Gravity.CENTER);
         name.setPadding(0, dp(16), 0, dp(4));
         box.addView(name);
-        TextView hint = text(Artifact.size(artifact.size) + " · this phone shows it with another app", 13, themed(R.attr.oFaint));
-        hint.setGravity(Gravity.CENTER);
-        box.addView(hint);
-        TextView open = text("Open with…", 15, themed(R.attr.oText));
-        open.setBackgroundResource(R.drawable.bg_pill);
-        open.setGravity(Gravity.CENTER);
-        open.setOnClickListener(v -> handOver(false));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(200), dp(46));
-        lp.topMargin = dp(24);
-        box.addView(open, lp);
+        TextView size = text(Artifact.size(artifact.size), 13, themed(R.attr.oFaint)); // "Open with" is in the top bar
+        size.setGravity(Gravity.CENTER);
+        box.addView(size);
         body.addView(box, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
@@ -548,10 +598,13 @@ public class ArtifactActivity extends Activity {
         if (!(local.isFile() && local.length() == artifact.size)) {
             Toast.makeText(this, "Downloading…", Toast.LENGTH_SHORT).show();
         }
-        Tasks.run(io, () -> {
+        Tasks.run(handing, () -> {
             try {
                 File file = artifact.download(this, null);
                 ui.post(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return; // left meanwhile: no share sheet over another screen
+                    }
                     try {
                         startActivity(share ? FilesProvider.share(this, file, artifact.mime, artifact.caption)
                                 : Intent.createChooser(FilesProvider.open(this, file, artifact.mime), "Open with"));
@@ -560,7 +613,7 @@ public class ArtifactActivity extends Activity {
                     }
                 });
             } catch (Exception e) {
-                ui.post(() -> Toast.makeText(this, "The laptop can't be reached", Toast.LENGTH_LONG).show());
+                ui.post(() -> Toast.makeText(this, "Laptop unreachable", Toast.LENGTH_LONG).show());
             }
         });
     }
