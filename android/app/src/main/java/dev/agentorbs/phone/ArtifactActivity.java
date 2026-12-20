@@ -27,12 +27,10 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.MediaController;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
-import android.widget.VideoView;
 
 import org.json.JSONObject;
 
@@ -74,7 +72,7 @@ public class ArtifactActivity extends Activity {
     private FrameLayout body;
     private TextView sub;
     private MediaPlayer player;
-    private VideoView video;
+    private VideoPane video;
     private MediaPlayer videoPlayer; // the video's own player, to loop it or not
     private boolean looping = true; // a video plays round and round, until its loop button stops it
     private ImageView loopButton;
@@ -207,6 +205,14 @@ public class ArtifactActivity extends Activity {
         Look.refresh(this, applied);
         WatchService.appInFront(this, true);
         front = true;
+        if (video != null && videoAt >= 0) { // back to the screen: where it was, playing only if it was
+            video.seekTo(videoAt);
+            videoAt = -1;
+            if (videoWasPlaying) {
+                Audio.pause();
+                video.start();
+            }
+        }
     }
 
     @Override
@@ -275,7 +281,7 @@ public class ArtifactActivity extends Activity {
             player = null;
         }
         if (video != null) {
-            video.stopPlayback();
+            video.release();
             video = null;
         }
         videoPlayer = null;
@@ -304,7 +310,7 @@ public class ArtifactActivity extends Activity {
             player = null;
         }
         if (video != null) {
-            video.stopPlayback();
+            video.release();
         }
         io.shutdownNow();
         handing.shutdown();
@@ -572,13 +578,28 @@ public class ArtifactActivity extends Activity {
     private void showVideo() {
         body.removeAllViews();
         body.setBackgroundColor(Color.BLACK);
-        video = new VideoView(this);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.gravity = Gravity.CENTER;
-        body.addView(video, lp);
-        MediaController controls = new MediaController(this);
-        controls.setAnchorView(video);
-        video.setMediaController(controls);
+        File local = artifact.local(this);
+        boolean here = local.isFile() && local.length() == artifact.size;
+        // in a TextureView: its frames are part of the screen's drawing, so the glass mini player shows them
+        video = new VideoPane(this, here ? local.getPath() : null, Uri.parse(artifact.fileUrl(this)), Artifact.headers(),
+                new VideoPane.Listener() {
+                    @Override
+                    public void onPrepared(MediaPlayer p) {
+                        videoPlayer = p;
+                        p.setLooping(looping);
+                        if (front) {
+                            Audio.pause();
+                            video.start();
+                        }
+                        video.showControls();
+                    }
+
+                    @Override
+                    public void onError() {
+                        message("Can't play this here");
+                    }
+                });
+        body.addView(video, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         loopButton = new ImageView(this); // in its corner: round and round (lit), or once (dim)
         loopButton.setImageResource(R.drawable.ic_repeat);
         loopButton.setPadding(dp(10), dp(10), dp(10), dp(10));
@@ -598,33 +619,6 @@ public class ArtifactActivity extends Activity {
         at.setMargins(0, dp(12), dp(12), 0);
         body.addView(loopButton, at);
         showLoop();
-        File local = artifact.local(this);
-        if (local.isFile() && local.length() == artifact.size) {
-            video.setVideoPath(local.getPath());
-        } else {
-            video.setVideoURI(Uri.parse(artifact.fileUrl(this)), Artifact.headers());
-        }
-        video.setOnPreparedListener(p -> {
-            videoPlayer = p;
-            p.setLooping(looping);
-            if (videoAt >= 0) { // back to the screen: where it was, playing only if it was
-                video.seekTo(videoAt);
-                videoAt = -1;
-                if (!videoWasPlaying) {
-                    controls.show(3000);
-                    return;
-                }
-            }
-            if (front) {
-                Audio.pause();
-                video.start();
-            }
-            controls.show(3000);
-        });
-        video.setOnErrorListener((p, what, extra) -> {
-            message("Can't play this here");
-            return true;
-        });
     }
 
     /** The loop button as it is: lit on the accent while it loops, dim when it plays once. */

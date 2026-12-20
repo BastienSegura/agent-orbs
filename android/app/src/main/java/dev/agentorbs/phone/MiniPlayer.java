@@ -67,25 +67,11 @@ final class MiniPlayer extends FrameLayout {
     private String shownFor = ""; // the orb (and what plays) the views were made for
     private TextView timer, time, playButton;
     private OrbView face; // the orb in the bar
-    // glass (on a file): what is behind the piece, small (1/SHOT of its size), drawn bent through it
-    private static final int SHOT = 4;
+    // glass (on a file): the page behind is drawn again through the piece, blurred and bent on the GPU
+    // (as Haze and Kyant's Backdrop do in Compose): no pixels read back, the latest frame every time
     private boolean glass;
-    private android.graphics.Bitmap shot, videoShot;
-    private final Paint glassPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-    private final Runnable capture = new Runnable() {
-        @Override
-        public void run() {
-            if (!glass || !isAttachedToWindow()) {
-                return;
-            }
-            if (piece.getVisibility() == VISIBLE && piece.getWidth() > 0) {
-                snapshot();
-                UI.postDelayed(this, 66); // about 15 a second: a video behind it moves on
-            } else {
-                UI.postDelayed(this, 300);
-            }
-        }
-    };
+    private Object backdrop; // a RenderNode (API 29+), holding the page as drawn
+    private Object lens; // a RuntimeShader (API 33+): the rim bends what is behind it
     private int recordingWidth; // px: the undo card keeps the recording's width
     private int inset, lift; // px: the system bars below, a chat's message box below
     private java.util.function.IntConsumer onShown;
@@ -94,6 +80,9 @@ final class MiniPlayer extends FrameLayout {
         @Override
         public void run() {
             refresh();
+            if (glass && piece.getVisibility() == VISIBLE) {
+                piece.invalidate(); // its picture of the page drawn again (a video or a scroll shows by itself)
+            }
             UI.postDelayed(this, "".equals(mode) ? 300 : 100);
         }
     };
@@ -149,27 +138,24 @@ final class MiniPlayer extends FrameLayout {
     }
 
     /**
-     * Over a file: the card and its bar turn to glass, the file showing through them, softened and a
-     * little bent at their edges, as through a lens; what is on them stays solid and works as before.
+     * Over a file: the card and its bar turn to glass, the file showing through them, blurred and bent at
+     * their rims as through a lens, under a light frost; what is on them stays solid and works as before.
      */
     MiniPlayer glass() {
         glass = true;
         card.setElevation(0); // a shadow would show through the glass
-        card.setBackground(new Drawable() {
+        card.setBackground(new Drawable() { // the card's rim only: the glass is drawn by the piece, under both
             private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
 
             @Override
             public void draw(Canvas canvas) {
                 android.graphics.RectF r = new android.graphics.RectF(getBounds());
-                Path shape = new Path();
-                shape.addRoundRect(r, dp(22), dp(22), Path.Direction.CW);
-                paintGlass(canvas, card, shape, 0.36f);
                 line.setStyle(Paint.Style.STROKE);
+                line.setStrokeWidth(Math.max(1, dp(1) / 2f));
+                line.setColor(0x33000000); // a hairline shade, so it holds on a white page
+                canvas.drawRoundRect(r, dp(22), dp(22), line);
                 line.setStrokeWidth(Math.max(1, dp(1)));
-                line.setColor(0x26000000); // a hairline shade, so it holds on a white page
-                r.inset(-dp(1) / 2f, -dp(1) / 2f);
-                canvas.drawRoundRect(r, dp(22) + dp(1) / 2f, dp(22) + dp(1) / 2f, line);
-                line.setColor(0xC0FFFFFF);
+                line.setColor(0x99FFFFFF);
                 r.inset(dp(1), dp(1));
                 canvas.drawRoundRect(r, dp(21), dp(21), line);
             }
@@ -187,128 +173,112 @@ final class MiniPlayer extends FrameLayout {
                 return PixelFormat.TRANSLUCENT;
             }
         });
-        if (isAttachedToWindow()) {
-            UI.post(capture);
-        }
+        piece.setWillNotDraw(false);
         return this;
     }
 
-    /** What is behind the piece, small: the page drawn, and a video's frame copied from its surface. */
-    private void snapshot() {
-        ViewGroup content = activity.findViewById(android.R.id.content);
-        View page = content == null || content.getChildCount() == 0 ? null : content.getChildAt(0);
-        if (page == null || page == this) {
-            return;
+    /** The card's and the bar's outline together, in the piece's coordinates. */
+    private Path glassShape() {
+        Path shape = new Path();
+        shape.addRoundRect(new android.graphics.RectF(card.getLeft(), card.getTop(), card.getRight(), card.getBottom()),
+                dp(22), dp(22), Path.Direction.CW);
+        if (bar.getVisibility() == VISIBLE && bar.getWidth() > 0) {
+            Path hang = bar.outline();
+            hang.offset(bar.getLeft(), bar.getTop());
+            shape.op(hang, Path.Op.UNION);
         }
-        int w = Math.max(1, piece.getWidth() / SHOT);
-        int h = Math.max(1, piece.getHeight() / SHOT);
-        if (shot == null || shot.getWidth() != w || shot.getHeight() != h) {
-            shot = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
-        }
-        int[] at = new int[2];
-        piece.getLocationInWindow(at);
-        int[] pageAt = new int[2];
-        page.getLocationInWindow(pageAt);
-        Canvas c = new Canvas(shot);
-        c.drawColor(0xFF000000);
-        c.scale(1f / SHOT, 1f / SHOT);
-        c.translate(pageAt[0] - at[0], pageAt[1] - at[1]);
-        page.draw(c);
-        android.widget.VideoView video = videoIn(page);
-        if (video != null && Build.VERSION.SDK_INT >= 24 && video.getHolder().getSurface().isValid()) {
-            int[] vAt = new int[2];
-            video.getLocationInWindow(vAt);
-            int left = Math.max(at[0], vAt[0]);
-            int top = Math.max(at[1], vAt[1]);
-            int right = Math.min(at[0] + piece.getWidth(), vAt[0] + video.getWidth());
-            int bottom = Math.min(at[1] + piece.getHeight(), vAt[1] + video.getHeight());
-            if (right - left > SHOT && bottom - top > SHOT) {
-                android.graphics.Rect src = new android.graphics.Rect(left - vAt[0], top - vAt[1], right - vAt[0], bottom - vAt[1]);
-                int vw = Math.max(1, src.width() / SHOT);
-                int vh = Math.max(1, src.height() / SHOT);
-                if (videoShot == null || videoShot.getWidth() != vw || videoShot.getHeight() != vh) {
-                    videoShot = android.graphics.Bitmap.createBitmap(vw, vh, android.graphics.Bitmap.Config.ARGB_8888);
-                }
-                android.graphics.Bitmap into = videoShot;
-                float dx = (left - at[0]) / (float) SHOT;
-                float dy = (top - at[1]) / (float) SHOT;
-                try {
-                    android.view.PixelCopy.request(video, src, into, result -> {
-                        if (result == android.view.PixelCopy.SUCCESS && shot != null) {
-                            new Canvas(shot).drawBitmap(into, dx, dy, null);
-                            card.invalidate();
-                            bar.invalidate();
-                        }
-                    }, UI);
-                } catch (Exception ignored) {
-                    // its surface went meanwhile
-                }
-            }
-        }
-        card.invalidate();
-        bar.invalidate();
-    }
-
-    private static android.widget.VideoView videoIn(View v) {
-        if (v instanceof android.widget.VideoView && v.getVisibility() == VISIBLE) {
-            return (android.widget.VideoView) v;
-        }
-        if (v instanceof ViewGroup) {
-            ViewGroup g = (ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++) {
-                android.widget.VideoView found = videoIn(g.getChildAt(i));
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
+        return shape;
     }
 
     /**
-     * The glass in a shape of one of the piece's parts (host, a child of the piece): what is behind, enlarged
-     * softly (it was taken small) and bent outwards near the edges as a lens bends it, then a frost of white
-     * (frost: how much), and a light along the top.
+     * Under the card and its bar: the page behind them, drawn again into a render node (its views'
+     * own nodes, so a playing video or a scroll shows at once), blurred, its rims bent by a lens shader,
+     * then a light frost and a gleam along the top.
      */
-    private void paintGlass(Canvas canvas, View host, Path shape, float frost) {
-        float w = host.getWidth();
-        float h = host.getHeight();
-        canvas.save();
-        canvas.clipPath(shape);
-        android.graphics.Bitmap img = shot;
-        if (img != null) {
-            int cols = 14;
-            int rows = 6;
-            float[] verts = new float[(cols + 1) * (rows + 1) * 2];
-            // the whole snapshot is the piece; in the host's own coordinates it starts at -left, -top
-            float ox = -host.getLeft();
-            float oy = -host.getTop();
-            float pw = piece.getWidth();
-            float ph = piece.getHeight();
-            int k = 0;
-            for (int j = 0; j <= rows; j++) {
-                for (int i = 0; i <= cols; i++) {
-                    float x = ox + pw * i / cols;
-                    float y = oy + ph * j / rows;
-                    float nx = Math.max(-1.4f, Math.min(1.4f, (x - w / 2) / (w / 2)));
-                    float ny = Math.max(-1.4f, Math.min(1.4f, (y - h / 2) / (h / 2)));
-                    // a lens: the middle a little larger, the rim pushed out (what is behind the edge bends in)
-                    float bx = 0.05f * w * nx + 0.035f * w * Math.signum(nx) * nx * nx * nx * nx;
-                    float by = 0.05f * h * ny + 0.10f * h * Math.signum(ny) * ny * ny * ny * ny;
-                    verts[k++] = x + bx;
-                    verts[k++] = y + by;
+    private void drawGlass(Canvas canvas) {
+        Path shape = glassShape();
+        boolean drawn = false;
+        if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated()) {
+            ViewGroup content = activity.findViewById(android.R.id.content);
+            View page = content == null || content.getChildCount() == 0 ? null : content.getChildAt(0);
+            if (page != null && page != this && piece.getWidth() > 0) {
+                android.graphics.RenderNode node = backdrop instanceof android.graphics.RenderNode
+                        ? (android.graphics.RenderNode) backdrop : new android.graphics.RenderNode("glass");
+                backdrop = node;
+                int[] at = new int[2];
+                piece.getLocationInWindow(at);
+                int[] pageAt = new int[2];
+                page.getLocationInWindow(pageAt);
+                node.setPosition(0, 0, piece.getWidth(), piece.getHeight());
+                android.graphics.RecordingCanvas rc = node.beginRecording();
+                rc.drawColor(Color.BLACK);
+                rc.translate(pageAt[0] - at[0], pageAt[1] - at[1]);
+                page.draw(rc);
+                node.endRecording();
+                android.graphics.RenderEffect blur = android.graphics.RenderEffect.createBlurEffect(dp(12), dp(12),
+                        android.graphics.Shader.TileMode.CLAMP);
+                android.graphics.RenderEffect effect = blur;
+                if (Build.VERSION.SDK_INT >= 33) {
+                    android.graphics.RuntimeShader shader = lens instanceof android.graphics.RuntimeShader
+                            ? (android.graphics.RuntimeShader) lens : new android.graphics.RuntimeShader(LENS);
+                    lens = shader;
+                    shader.setFloatUniform("cardRect", card.getLeft(), card.getTop(), card.getRight(), card.getBottom());
+                    shader.setFloatUniform("cardRadius", dp(22));
+                    boolean withBar = bar.getVisibility() == VISIBLE && bar.getWidth() > 0;
+                    int fillet = dp(10);
+                    shader.setFloatUniform("barRect", withBar ? bar.getLeft() + fillet : -1, withBar ? card.getBottom() - dp(20) : -1,
+                            withBar ? bar.getRight() - fillet : -1, withBar ? bar.getBottom() : -1);
+                    shader.setFloatUniform("barRadius", dp(16));
+                    shader.setFloatUniform("bend", dp(9));
+                    shader.setFloatUniform("rim", dp(16));
+                    effect = android.graphics.RenderEffect.createChainEffect(
+                            android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content"), blur);
                 }
+                node.setRenderEffect(effect);
+                canvas.save();
+                canvas.clipPath(shape);
+                canvas.drawRenderNode(node);
+                canvas.restore();
+                drawn = true;
             }
-            canvas.drawBitmapMesh(img, cols, rows, verts, 0, null, 0, glassPaint);
         }
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(Color.argb(Math.round(255 * frost), 255, 255, 255));
-        canvas.drawRect(0, 0, w, h, p);
-        p.setShader(new android.graphics.LinearGradient(0, 0, 0, h * 0.55f, 0x55FFFFFF, 0x00FFFFFF,
+        p.setColor(drawn ? 0x80FFFFFF : 0xE6FFFFFF); // frosted enough for its words to read; without the blur (older Android) nearly opaque
+        canvas.drawPath(shape, p);
+        if (bar.getVisibility() == VISIBLE) { // the bar a touch more frosted: its words sit on it
+            Path hang = bar.outline();
+            hang.offset(bar.getLeft(), bar.getTop());
+            p.setColor(0x26FFFFFF);
+            canvas.drawPath(hang, p);
+        }
+        p.setShader(new android.graphics.LinearGradient(0, 0, 0, card.getHeight() * 0.6f, 0x40FFFFFF, 0x00FFFFFF,
                 android.graphics.Shader.TileMode.CLAMP));
-        canvas.drawRect(0, 0, w, h, p);
+        canvas.save();
+        canvas.clipPath(shape);
+        canvas.drawRect(0, 0, piece.getWidth(), card.getHeight(), p);
         canvas.restore();
     }
+
+    /** The lens: near the rim of either shape, what is seen comes from a little further inside. */
+    private static final String LENS = ""
+            + "uniform shader content;"
+            + "uniform float4 cardRect; uniform float cardRadius;"
+            + "uniform float4 barRect; uniform float barRadius;"
+            + "uniform float bend; uniform float rim;"
+            + "float box(float2 p, float4 r, float rad) {"
+            + "  if (r.z < r.x) { return 1e5; }"
+            + "  float2 c = (r.xy + r.zw) * 0.5; float2 h = (r.zw - r.xy) * 0.5 - rad;"
+            + "  float2 q = abs(p - c) - h;"
+            + "  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rad; }"
+            + "float sd(float2 p) { return min(box(p, cardRect, cardRadius), box(p, barRect, barRadius)); }"
+            + "half4 main(float2 p) {"
+            + "  float d = sd(p);"
+            + "  float2 g = float2(sd(p + float2(1.0, 0.0)) - sd(p - float2(1.0, 0.0)),"
+            + "                    sd(p + float2(0.0, 1.0)) - sd(p - float2(0.0, 1.0)));"
+            + "  float2 n = g / max(length(g), 1e-4);"
+            + "  float t = clamp(1.0 + d / rim, 0.0, 1.0);"
+            + "  float2 q = p - n * (t * t * bend);"
+            + "  return content.eval(q); }";
 
     /** Told how much room it takes at the foot of the screen (0: none), e.g. to lift a floating button. */
     void onShown(java.util.function.IntConsumer then) {
@@ -366,9 +336,6 @@ final class MiniPlayer extends FrameLayout {
         SHOWN.add(this);
         Audio.watch(changed);
         UI.post(tick);
-        if (glass) {
-            UI.post(capture);
-        }
         requestApplyInsets();
     }
 
@@ -377,7 +344,6 @@ final class MiniPlayer extends FrameLayout {
         SHOWN.remove(this);
         Audio.unwatch(changed);
         UI.removeCallbacks(tick);
-        UI.removeCallbacks(capture);
         if (audio != null) {
             audio.release();
         }
@@ -783,6 +749,14 @@ final class MiniPlayer extends FrameLayout {
         }
 
         @Override
+        protected void dispatchDraw(Canvas canvas) {
+            if (glass) {
+                drawGlass(canvas);
+            }
+            super.dispatchDraw(canvas);
+        }
+
+        @Override
         public boolean onInterceptTouchEvent(MotionEvent e) {
             track(e);
             int action = e.getActionMasked();
@@ -947,31 +921,18 @@ final class MiniPlayer extends FrameLayout {
 
                 @Override
                 public void draw(Canvas canvas) {
-                    float w = getBounds().width();
-                    float h = getBounds().height();
-                    float r = dp(16);
-                    Path shape = new Path();
-                    shape.moveTo(0, 0);
-                    shape.quadTo(fillet, 0, fillet, fillet);
-                    shape.lineTo(fillet, h - r);
-                    shape.quadTo(fillet, h, fillet + r, h);
-                    shape.lineTo(w - fillet - r, h);
-                    shape.quadTo(w - fillet, h, w - fillet, h - r);
-                    shape.lineTo(w - fillet, fillet);
-                    shape.quadTo(w - fillet, 0, w, 0);
-                    Path closed = new Path(shape);
-                    closed.close();
-                    if (glass) { // on a file: the glass, a touch more frosted (its words sit on it)
-                        paintGlass(canvas, Hang.this, closed, 0.50f);
-                        line.setColor(0xC0FFFFFF);
-                        line.setStyle(Paint.Style.STROKE);
+                    Path shape = edge();
+                    line.setStyle(Paint.Style.STROKE);
+                    if (glass) { // on a file: only its rim; the glass is drawn by the piece, under it
+                        line.setColor(0x99FFFFFF);
                         line.setStrokeWidth(Math.max(1, dp(1)));
                         canvas.drawPath(shape, line);
                         return;
                     }
+                    Path closed = new Path(shape);
+                    closed.close();
                     fill.setColor(Look.color(getContext(), R.attr.oBubbleMe));
                     line.setColor(Look.color(getContext(), R.attr.oCardStroke));
-                    line.setStyle(Paint.Style.STROKE);
                     line.setStrokeWidth(Math.max(1, dp(1) / 2f));
                     canvas.drawPath(closed, fill);
                     canvas.drawPath(shape, line);
@@ -992,6 +953,30 @@ final class MiniPlayer extends FrameLayout {
                     return PixelFormat.TRANSLUCENT;
                 }
             });
+        }
+
+        /** Its sides and foot, open at the top where it joins the card (its joins curve into it). */
+        private Path edge() {
+            float w = getWidth();
+            float h = getHeight();
+            float r = dp(16);
+            Path shape = new Path();
+            shape.moveTo(0, 0);
+            shape.quadTo(fillet, 0, fillet, fillet);
+            shape.lineTo(fillet, h - r);
+            shape.quadTo(fillet, h, fillet + r, h);
+            shape.lineTo(w - fillet - r, h);
+            shape.quadTo(w - fillet, h, w - fillet, h - r);
+            shape.lineTo(w - fillet, fillet);
+            shape.quadTo(w - fillet, 0, w, 0);
+            return shape;
+        }
+
+        /** Its whole shape, closed. */
+        Path outline() {
+            Path closed = edge();
+            closed.close();
+            return closed;
         }
     }
 }
