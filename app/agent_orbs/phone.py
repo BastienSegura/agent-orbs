@@ -223,6 +223,7 @@ class PhoneServer:
         self.icons: dict[str, bytes] = {}
         self.owners: set[str] = set(manager.config.data.get("phone", {}).get("users", []))
         self._httpd: ThreadingHTTPServer | None = None
+        self._stopping = threading.Event()
 
     # life ----------------------------------------------------------------------
     def start(self) -> bool:
@@ -239,13 +240,26 @@ class PhoneServer:
         return True
 
     def _find_owner(self) -> None:
-        """The Tailscale user this computer belongs to: their devices need no pairing."""
-        login = tailscale_login()
-        if login:
-            self.owners.add(login)
-            log.info("phone: devices of %s need no pairing", login)
+        """The Tailscale user this computer belongs to: their devices need no pairing.
+
+        Asked again until Tailscale answers: at Windows login the orbs start
+        before Tailscale is up, and asking only once left the phone shut out
+        ("pair this phone first") until the next restart (20/12/2026)."""
+        tries = 0
+        while not self._stopping.is_set():
+            login = tailscale_login()
+            if login:
+                self.owners.add(login)
+                log.info("phone: devices of %s need no pairing%s", login,
+                         f" (Tailscale answered after {tries} retries)" if tries else "")
+                return
+            if tries == 0:
+                log.info("phone: Tailscale not answering yet; asking again")
+            tries += 1
+            self._stopping.wait(5 if tries < 24 else 60)  # every 5 s for two minutes, then every minute
 
     def stop(self) -> None:
+        self._stopping.set()
         if self._httpd is not None:
             self._httpd.shutdown()
             self._httpd.server_close()

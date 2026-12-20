@@ -207,6 +207,18 @@ def test_through_tailscale_the_owner_needs_no_pairing(server):
     assert ask(server, "GET", "/api/orbs", host="localhost", headers={"Tailscale-User-Login": "me@example.com"})[0] == 401
 
 
+def test_the_owner_is_asked_again_until_tailscale_answers(manager, monkeypatch, tmp_path):
+    # at Windows login the orbs start before Tailscale is up
+    answers = iter(["", "", "me@example.com"])
+    monkeypatch.setattr(phone, "tailscale_login", lambda: next(answers))
+    srv = PhoneServer(manager, 0)
+    srv.pairing = Pairing(tmp_path / "phone.json")
+    waits = []
+    monkeypatch.setattr(srv._stopping, "wait", lambda seconds: waits.append(seconds))
+    srv._find_owner()
+    assert srv.owners == {"me@example.com"} and waits == [5, 5]
+
+
 def test_other_sites_in_the_same_browser_are_refused(server):
     token = paired(server)
     assert ask(server, "GET", "/api/orbs", token=token, page=False)[0] == 403  # no X-Orbs header
