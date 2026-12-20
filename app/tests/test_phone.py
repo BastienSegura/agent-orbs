@@ -592,6 +592,17 @@ def test_a_working_orb_tells_the_phone_its_step(manager):
     assert next(o for o in manager.phone_orbs() if o["id"] == "s1")["doing"] is None
 
 
+def test_a_new_answer_tells_the_phone_when_its_voice_is_ready(manager):
+    write_session("v1", working=False, replyId="t1", replyText="Done.", spoken={"turnId": "t1", "text": "Done."})
+    manager.speaker.render = lambda *a: None  # its voice still being made
+    manager._poll()
+    orb = next(o for o in manager.phone_orbs() if o["id"] == "v1")
+    assert orb["state"] == "new" and orb["voiceReady"] is False  # the phone keeps it "at work" meanwhile
+    item = manager.item_for(manager.folder.sessions["v1"])
+    manager._on_speech("v1", item.render_key, (np.sin(np.linspace(0, 100, 4800)) * 0.5).astype(np.float32), "Ming")
+    assert next(o for o in manager.phone_orbs() if o["id"] == "v1")["voiceReady"] is True
+
+
 def test_answers_carry_their_voice_length_and_wave(manager):
     write_session("s1", working=False, replyId="t1", replyText="Done, sir.", spoken={"turnId": "t1", "text": "Done, sir."})
     manager._poll()

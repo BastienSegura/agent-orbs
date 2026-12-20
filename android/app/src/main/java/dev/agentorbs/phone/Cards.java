@@ -114,6 +114,9 @@ final class Cards {
         LinearLayout card = new LinearLayout(a);
         card.setOrientation(LinearLayout.VERTICAL);
         card.addView(box, new LinearLayout.LayoutParams(dp(a, W), dp(a, H)));
+        if (name.isEmpty() && (meta == null || meta.isEmpty())) {
+            return card; // a picture, a voice, a text: no label under it
+        }
         TextView label = new TextView(a);
         label.setText(name);
         label.setTextSize(11);
@@ -246,7 +249,7 @@ final class Cards {
             words.setPadding(0, dp(a, 4), 0, 0);
             inside.addView(words);
             box.addView(inside);
-            name = "Voice message";
+            name = ""; // its wave says it
         } else if ("text".equals(kind)) { // its words
             box = frame(a, bubble);
             TextView words = new TextView(a);
@@ -258,10 +261,12 @@ final class Cards {
             boolean xComes = remove != null || m.optString("result").isEmpty() && m.optBoolean("queued"); // its ✕ (soon): room for it
             words.setPadding(dp(a, 9), dp(a, xComes ? 26 : 9), dp(a, 9), dp(a, 6));
             box.addView(words);
-            name = "Text";
+            name = ""; // its words say it
         } else { // a photo, a video, a document: its preview, kept on the phone when it was sent
             box = frame(a, Look.color(a, R.attr.oPanel));
-            name = m.optString("name", "File");
+            String mimeOf = m.optString("mime");
+            boolean media = "photo".equals(kind) || mimeOf.startsWith("image/") || mimeOf.startsWith("video/");
+            name = media ? "" : m.optString("name", "File"); // a document's name says which; a picture shows itself
             String mime = m.optString("mime");
             Bitmap thumb = null;
             String path = m.optString("thumb");

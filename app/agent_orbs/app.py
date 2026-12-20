@@ -1259,6 +1259,10 @@ class Manager(QObject):
                 "notes": self._takes_note(session),
                 "active": int(float(self.state.get(sid).get("active", 0))),  # epoch s: the list's time
                 "voice": self.voice_id(item.render_key) if item else "",  # the phone keeps it under this name
+                # a new answer whose voice is still being made: the phone shows it as still at work until it
+                # can be heard, as the laptop's orb does (a voice that failed counts as ready: shown as text)
+                "voiceReady": state != "new" or item is None or item.render_key in self.audio.get(sid, {})
+                or self.render_failed.get(sid) == item.render_key,
                 # for its profile on the phone
                 "name": str(self.state.get(sid).get("name") or ""),  # the name I gave it, if any
                 "palette": orb.color_name,

@@ -34,6 +34,7 @@ final class Orb {
     String[] planText = new String[0]; // while it works: its whole task list
     String[] planState = new String[0]; // each step: "done", "now" or "todo"
     boolean asleep; // its thread is closed on the laptop: its chat reads as any other, a message wakes it
+    boolean preparing; // its answer is in but its voice is still being made: shown as still at work
     final int[] colors = {0xFF0D7DFF, 0xFF47B8FF, 0xFFBDEDFF, 0xFFFAFCFA}; // deep, mid, light, cloud
 
     /** Each orb's state as last read, wherever: what you send it now can tell it will wait. */
@@ -60,13 +61,22 @@ final class Orb {
             orb.notes = o.optBoolean("notes");
             orb.active = o.optLong("active");
             orb.voice = o.optString("voice");
+            // its answer is in, its voice not yet: shown as still at work until it can be heard, so its
+            // voice message plays at once when it shows (not for long: an answer from two minutes ago shows)
+            if ("new".equals(orb.state) && !o.optBoolean("voiceReady", true)
+                    && System.currentTimeMillis() / 1000 - orb.active < 120) {
+                orb.state = "working";
+                orb.preparing = true;
+            }
             orb.name = o.optString("name");
             orb.palette = o.optString("palette");
             orb.folder = o.optString("folder");
             orb.agent = o.optString("agent");
             orb.since = o.optLong("since");
             JSONObject doing = o.optJSONObject("doing");
-            if (doing != null) {
+            if (orb.preparing) {
+                orb.action = "Preparing the voice…";
+            } else if (doing != null) {
                 orb.step = doing.optString("step");
                 orb.stepNumber = doing.optInt("number");
                 orb.steps = doing.optInt("steps");
@@ -101,7 +111,7 @@ final class Orb {
                 orb.artifact.title = orb.title;
             }
             orbs.add(orb);
-            seen.put(orb.id, orb.state);
+            seen.put(orb.id, orb.preparing ? "new" : orb.state); // what the laptop will do with a message
         }
         return orbs;
     }

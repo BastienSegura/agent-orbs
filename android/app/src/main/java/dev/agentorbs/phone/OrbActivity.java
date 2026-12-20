@@ -473,6 +473,16 @@ public class OrbActivity extends Activity implements Audio.Listener {
             return;
         }
         orb = found;
+        if (found.preparing && items.length() > 0) { // its answer waits for its voice: hidden till then
+            JSONObject last = items.optJSONObject(items.length() - 1);
+            if (last != null && last.optLong("at") >= found.active - 60) {
+                JSONArray before = new JSONArray();
+                for (int i = 0; i < items.length() - 1; i++) {
+                    before.put(items.opt(i));
+                }
+                items = before;
+            }
+        }
         if (offline) {
             orbView.setOrb(found);
             title.setText(found.title);
@@ -1041,20 +1051,21 @@ public class OrbActivity extends Activity implements Audio.Listener {
         List<JSONObject> cards = new ArrayList<>(); // queued things in a row, until the next message
         for (JSONObject m : turn) {
             if (!drawn && promptAt > 0 && m.optLong("at") > promptAt) {
-                flushCards(cards, out, promptAt);
-                out.add(new Item(promptAt, promptView(prompt, promptAt)));
+                boolean withCards = flushCards(cards, out, promptAt);
+                out.add(new Item(promptAt, closeUnder(withCards, promptView(prompt, promptAt))));
                 drawn = true;
             }
             if (goesWithPrompt(m)) {
                 cards.add(m);
                 continue;
             }
-            flushCards(cards, out, m.optLong("at"));
-            out.add(new Item(m.optLong("at"), mineView(m)));
+            boolean withCards = flushCards(cards, out, m.optLong("at"));
+            out.add(new Item(m.optLong("at"), closeUnder(withCards, mineView(m))));
         }
-        flushCards(cards, out, !drawn && promptAt > 0 ? promptAt : -1);
+        boolean withCards = flushCards(cards, out, !drawn && promptAt > 0 ? promptAt : -1);
         if (!drawn) { // with no time known, right after your messages, before what it sent
-            out.add(new Item(promptAt > 0 ? promptAt : out.isEmpty() ? 0 : out.get(out.size() - 1).at, promptView(prompt, promptAt)));
+            out.add(new Item(promptAt > 0 ? promptAt : out.isEmpty() ? 0 : out.get(out.size() - 1).at,
+                    closeUnder(withCards, promptView(prompt, promptAt))));
         }
         return out;
     }
@@ -1063,9 +1074,9 @@ public class OrbActivity extends Activity implements Audio.Listener {
      * Queued things that went together: one row of cards, at your side, right before the message
      * they went with (at: its time, so what the orb sent meanwhile shows above them), or -1.
      */
-    private void flushCards(List<JSONObject> cards, List<Item> out, long at) {
+    private boolean flushCards(List<JSONObject> cards, List<Item> out, long at) {
         if (cards.isEmpty()) {
-            return;
+            return false;
         }
         List<View> views = new ArrayList<>();
         for (JSONObject m : cards) {
@@ -1079,10 +1090,18 @@ public class OrbActivity extends Activity implements Audio.Listener {
         box.setLayoutParams(lp);
         View row = Cards.row(this, views, true);
         wavesIn(row, answerWaves);
-        box.addView(row);
-        box.addView(footer(timeOf(cards.get(cards.size() - 1).optLong("at"))));
+        box.addView(row); // no time of their own: the message they went with has it
         out.add(new Item(at >= 0 ? at : cards.get(cards.size() - 1).optLong("at"), box));
         cards.clear();
+        return true;
+    }
+
+    /** The message right under the cards that went with it: close to them, as one. */
+    private View closeUnder(boolean cardsAbove, View message) {
+        if (cardsAbove && message.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+            ((LinearLayout.LayoutParams) message.getLayoutParams()).topMargin = dp(4);
+        }
+        return message;
     }
 
     /** The voice cards' waves in a row: they colour as they play, as the bubbles' do. */
