@@ -57,7 +57,7 @@ public class MainActivity extends Activity implements Audio.Listener {
     private ListView grid;
     private TextView status;
     private View card;
-    private TextView cardTitle, cardStatus, cardText, cardCancel;
+    private TextView cardTitle, cardStatus, cardText, cardCancel, cardSend;
     private TextView update;
     private LiveWaveView cardWave;
     private boolean resumed;
@@ -103,11 +103,14 @@ public class MainActivity extends Activity implements Audio.Listener {
         cardText = findViewById(R.id.card_text);
         cardCancel = findViewById(R.id.card_cancel);
         cardCancel.setOnClickListener(v -> audio.stopRecord(false));
-        card.setOnClickListener(v -> { // while listening, a tap on the card sends, whichever orb it is for
-            if (audio.recording() != null) {
-                audio.stopRecord(true, "card");
+        card.setOnClickListener(v -> { // while listening, the card leads to that orb's chat
+            String talking = audio.recording();
+            if (talking != null) {
+                startActivity(new Intent(this, OrbActivity.class).putExtra(OrbActivity.EXTRA_ID, talking));
             }
         });
+        cardSend = findViewById(R.id.card_send);
+        cardSend.setOnClickListener(v -> audio.stopRecord(true, "card send"));
         cardWave = findViewById(R.id.card_wave);
         cardWave.setColor(getColor(R.color.coral_text));
         findViewById(R.id.settings).setOnClickListener(v -> settings());
@@ -289,6 +292,7 @@ public class MainActivity extends Activity implements Audio.Listener {
             cardWave.setVisibility(View.GONE);
             cardWave.listen(null);
             cardCancel.setVisibility(View.GONE);
+            cardSend.setVisibility(View.GONE);
             hideCard.run();
         }
         if (talking != null) {
@@ -328,11 +332,9 @@ public class MainActivity extends Activity implements Audio.Listener {
         audio.startRecord(orb.id);
     }
 
+    /** While a recording runs, a tap on an orb opens its chat: the recording goes on there. */
     private void tapWhileTalking(Orb orb) {
-        if (orb.id.equals(audio.recording())) {
-            sentAt = SystemClock.elapsedRealtime();
-            audio.stopRecord(true, "tap");
-        }
+        startActivity(new Intent(this, OrbActivity.class).putExtra(OrbActivity.EXTRA_ID, orb.id));
     }
 
     /** The Archived row: a box, "Archived", how many; it opens them. Hidden until the list is pulled down. */
@@ -516,6 +518,7 @@ public class MainActivity extends Activity implements Audio.Listener {
         cardText.setText(text);
         cardText.setVisibility(text == null || text.isEmpty() ? View.GONE : View.VISIBLE);
         cardCancel.setVisibility(orb.id.equals(audio.recording()) ? View.VISIBLE : View.GONE);
+        cardSend.setVisibility(cardCancel.getVisibility());
         if (hideAfterMs > 0) {
             ui.postDelayed(hideCard, hideAfterMs);
         }
@@ -551,6 +554,7 @@ public class MainActivity extends Activity implements Audio.Listener {
             showCard(orb, "Listening", true, "", 0);
         } else {
             cardCancel.setVisibility(View.GONE);
+            cardSend.setVisibility(View.GONE);
             cardStatus.setText("Sending…");
             cardStatus.setTextColor(getColor(R.color.grey_text));
         }
@@ -621,7 +625,7 @@ public class MainActivity extends Activity implements Audio.Listener {
                                     return true;
                                 }
                                 if (audio.recording() != null) {
-                                    tapWhileTalking(orb); // while listening, a tap sends at once
+                                    tapWhileTalking(orb); // never sends: going back to the chat is just that
                                 } else if (SystemClock.elapsedRealtime() - sentAt > 800) {
                                     target.setPressed(true);
                                     target.postDelayed(() -> target.setPressed(false), 120);

@@ -197,6 +197,20 @@ public class ArtifactActivity extends Activity {
         }
         io.shutdownNow();
         handing.shutdown();
+        if (pdf != null) {
+            PdfRenderer open = pdf;
+            ParcelFileDescriptor fd = pdfFd;
+            pdf = null;
+            ExecutorService drawing = io;
+            new Thread(() -> { // once the page being drawn, if any, is done
+                try {
+                    drawing.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                    // close anyway
+                }
+                closePdf(open, fd);
+            }).start();
+        }
     }
 
     private int dp(float v) {
@@ -276,8 +290,9 @@ public class ArtifactActivity extends Activity {
                     }
                 });
                 ui.post(() -> then.accept(file));
-            } catch (Exception e) {
-                ui.post(() -> message("Laptop unreachable"));
+            } catch (Exception e) { // the laptop answered, but not with the whole file: say that, not "unreachable"
+                boolean answered = e.getMessage() != null && (e.getMessage().startsWith("HTTP") || e.getMessage().equals("cut off"));
+                ui.post(() -> message(answered ? "Couldn't download it" : "Laptop unreachable"));
             }
         });
     }
@@ -480,55 +495,108 @@ public class ArtifactActivity extends Activity {
 
     // PDF: page by page -------------------------------------------------------------------
     private void showPdf() {
-        fetch(file -> {
-            body.removeAllViews();
-            ScrollView scroll = new ScrollView(this);
-            LinearLayout pages = new LinearLayout(this);
-            pages.setOrientation(LinearLayout.VERTICAL);
-            pages.setPadding(0, dp(4), 0, dp(24));
-            scroll.addView(pages);
-            body.addView(scroll);
-            int width = getResources().getDisplayMetrics().widthPixels;
-            Tasks.run(io, () -> {
-                try (ParcelFileDescriptor fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
-                     PdfRenderer pdf = new PdfRenderer(fd)) {
-                    int count = Math.min(PDF_PAGES, pdf.getPageCount());
-                    long used = 0;
-                    for (int i = 0; i < count; i++) {
-                        if (isDestroyed()) {
-                            return;
-                        }
-                        Bitmap bitmap;
-                        try (PdfRenderer.Page page = pdf.openPage(i)) {
-                            int height = (int) Math.min(8192, (long) width * page.getHeight() / Math.max(1, page.getWidth()));
-                            if (used + (long) width * height * 4 > PDF_BYTES) {
-                                count = i; // the rest: "+N more pages"
-                                break;
-                            }
-                            used += (long) width * height * 4;
-                            bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-                            bitmap.eraseColor(Color.WHITE);
-                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                        }
-                        Bitmap shown = bitmap;
-                        ui.post(() -> {
-                            ImageView view = new ImageView(this);
-                            view.setAdjustViewBounds(true);
-                            view.setImageBitmap(shown);
-                            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                            lp.bottomMargin = dp(6);
-                            pages.addView(view, lp);
-                        });
+        fetch(file -> Tasks.run(io, () -> {
+            try {
+                ParcelFileDescriptor fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+                PdfRenderer pdf = new PdfRenderer(fd);
+                int width = getResources().getDisplayMetrics().widthPixels;
+                int[] heights = new int[pdf.getPageCount()]; // known first: the list doesn't jump as pages come
+                for (int i = 0; i < heights.length; i++) {
+                    try (PdfRenderer.Page page = pdf.openPage(i)) {
+                        heights[i] = (int) Math.max(1, Math.min(8192, (long) width * page.getHeight() / Math.max(1, page.getWidth())));
                     }
-                    if (pdf.getPageCount() > count) {
-                        int more = pdf.getPageCount() - count;
-                        ui.post(() -> pages.addView(text("+" + more + " more pages", 14, themed(R.attr.oSoft))));
-                    }
-                } catch (Throwable e) { // out of memory too: the file still opens in another app
-                    ui.post(this::showFile);
                 }
-            });
+                ui.post(() -> {
+                    if (isDestroyed()) {
+                        closePdf(pdf, fd);
+                        return;
+                    }
+                    this.pdf = pdf;
+                    this.pdfFd = fd;
+                    showPages(pdf, heights, width);
+                });
+            } catch (Throwable e) { // not a PDF this phone can read: another app may
+                ui.post(this::showFile);
+            }
+        }));
+    }
+
+    private PdfRenderer pdf;
+    private ParcelFileDescriptor pdfFd;
+    // the pages drawn lately, at most about 48 MB: those scrolled away are drawn again when they come back
+    private final android.util.LruCache<Integer, Bitmap> pageCache = new android.util.LruCache<Integer, Bitmap>(48 * 1024 * 1024) {
+        @Override
+        protected int sizeOf(Integer key, Bitmap value) {
+            return value.getByteCount();
+        }
+    };
+
+    private static void closePdf(PdfRenderer pdf, ParcelFileDescriptor fd) {
+        try {
+            pdf.close();
+            fd.close();
+        } catch (Exception ignored) {
+            // closed already
+        }
+    }
+
+    /** Every page in a list, each drawn when it scrolls into view (one at a time: PdfRenderer is not shared). */
+    private void showPages(PdfRenderer pdf, int[] heights, int width) {
+        body.removeAllViews();
+        android.widget.ListView list = new android.widget.ListView(this);
+        list.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        list.setDividerHeight(dp(6));
+        list.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        list.setAdapter(new android.widget.BaseAdapter() {
+            @Override
+            public int getCount() {
+                return heights.length;
+            }
+
+            @Override
+            public Object getItem(int i) {
+                return i;
+            }
+
+            @Override
+            public long getItemId(int i) {
+                return i;
+            }
+
+            @Override
+            public View getView(int i, View cell, ViewGroup parent) {
+                ImageView view = cell instanceof ImageView ? (ImageView) cell : new ImageView(ArtifactActivity.this);
+                view.setLayoutParams(new android.widget.AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, heights[i]));
+                view.setScaleType(ImageView.ScaleType.FIT_XY);
+                view.setBackgroundColor(Color.WHITE);
+                view.setTag(i);
+                Bitmap kept = pageCache.get(i);
+                view.setImageBitmap(kept);
+                if (kept == null) {
+                    Tasks.run(io, () -> {
+                        Bitmap drawn = pageCache.get(i);
+                        if (drawn == null && Integer.valueOf(i).equals(view.getTag()) && !isDestroyed()) {
+                            try (PdfRenderer.Page page = pdf.openPage(i)) {
+                                drawn = Bitmap.createBitmap(width, heights[i], Bitmap.Config.ARGB_8888);
+                                drawn.eraseColor(Color.WHITE);
+                                page.render(drawn, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                                pageCache.put(i, drawn);
+                            } catch (Throwable e) {
+                                return; // stays blank; the file still opens in another app
+                            }
+                        }
+                        Bitmap shown = drawn;
+                        ui.post(() -> {
+                            if (Integer.valueOf(i).equals(view.getTag())) { // still that page (rows are reused)
+                                view.setImageBitmap(shown);
+                            }
+                        });
+                    });
+                }
+                return view;
+            }
         });
+        body.addView(list, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
     // text: Markdown formatted, code in a fixed font -------------------------------------------
