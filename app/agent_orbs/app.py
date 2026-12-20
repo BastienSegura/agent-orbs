@@ -1324,6 +1324,7 @@ class Manager(QObject):
         if time.monotonic() - self._threads_at > 10:  # the Claude app's records, read again now and then
             self._threads, self._threads_at = wake.threads(), time.monotonic()
         threads = self._threads
+        latest = self.artifacts.latest()  # a sleeping orb's chat still shows the files it sent
         out = []
         for path in paths.JOINED.glob("*.json"):
             sid = path.stem
@@ -1346,6 +1347,7 @@ class Manager(QObject):
                 "wake": bool(thread.get("local")),
                 "archived": bool(thread.get("archived")),
                 "waking": self.waker.waking(sid),
+                "artifact": self.artifacts.public(latest[sid]) if sid in latest else None,  # its newest
             })
         out.sort(key=lambda o: -o["active"])
         return out
