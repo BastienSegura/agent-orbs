@@ -26,6 +26,13 @@ final class Api {
     private Api() {
     }
 
+    /**
+     * The laptop's clock minus the phone's (ms), from the last orb list: what the phone sent is
+     * placed among the laptop's answers on the laptop's clock (two clocks a few seconds apart put
+     * a voice message after the answer it got).
+     */
+    static volatile long skew;
+
     static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
@@ -149,6 +156,13 @@ final class Api {
             throw new IOException("HTTP " + reply.status);
         }
         JSONObject json = reply.json();
+        long now = json.optLong("now");
+        if (now > 0) {
+            long s = now - System.currentTimeMillis();
+            if (Math.abs(s - skew) > 1500) { // steady: a few ms of network either way change nothing
+                skew = s;
+            }
+        }
         Offline.save(c, Offline.orbs(), reply.body); // read while the laptop is away
         return json;
     }

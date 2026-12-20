@@ -376,7 +376,8 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 asleep = server.call(manager.asleep)  # closed threads, to wake
                 sig = hashlib.sha1(json.dumps([orbs, asleep], sort_keys=True).encode()).hexdigest()[:16]
                 if not waited or sig != waited or time.monotonic() >= until:
-                    return {"orbs": orbs, "asleep": asleep, "sig": sig, "apk": APK.exists(), "app": app_version()}
+                    return {"orbs": orbs, "asleep": asleep, "sig": sig, "apk": APK.exists(), "app": app_version(),
+                            "now": int(time.time() * 1000)}  # the phone sets what it sent on the laptop's clock
                 time.sleep(1.0)
 
         # checks ------------------------------------------------------------

@@ -566,6 +566,14 @@ public class OrbActivity extends Activity implements Audio.Listener {
         workBox = null;
         workShown = "";
         List<JSONObject> mine = Sent.list(this, id);
+        long skew = Api.skew;
+        for (JSONObject m : mine) { // on the laptop's clock, as its answers and prompts are
+            try {
+                m.put("at", m.optLong("at") + skew);
+            } catch (Exception ignored) {
+                // kept as it was
+            }
+        }
         JSONObject latest = history.optJSONObject(history.length() - 1);
         answeredUntil = latest == null ? 0 : latest.optLong("at") * 1000;
         List<Artifact> files = new ArrayList<>();
@@ -623,7 +631,10 @@ public class OrbActivity extends Activity implements Audio.Listener {
             }
             if (!goesWithPrompt(m) && Sent.delivered(m) && !m.optString("result").isEmpty()) {
                 int carrier = carrier(turn, at, busy, nowPromptAt); // sent as a turn ended: the next one's prompt
-                if (carrier >= 0) {
+                String ownPrompt = turn < history.length() ? history.optJSONObject(turn).optString("prompt") : "";
+                String nextPrompt = carrier < 0 ? "" : carrier < history.length()
+                        ? history.optJSONObject(carrier).optString("prompt") : busy ? orb.lastPrompt : "";
+                if (carrier >= 0 && carrier != turn && !isPrompt(m, ownPrompt) && isPrompt(m, nextPrompt)) {
                     turn = carrier;
                 }
             } else if (goesWithPrompt(m)) {
@@ -751,13 +762,13 @@ public class OrbActivity extends Activity implements Audio.Listener {
         }
         for (JSONObject m : turn) {
             if (!drawn && promptAt > 0 && m.optLong("at") > promptAt) {
-                out.add(new Item(promptAt, bubbleMine(prompt)));
+                out.add(new Item(promptAt, promptView(prompt, promptAt)));
                 drawn = true;
             }
             out.add(new Item(m.optLong("at"), mineView(m)));
         }
         if (!drawn) { // with no time known, right after your messages, before what it sent
-            out.add(new Item(promptAt > 0 ? promptAt : out.isEmpty() ? 0 : out.get(out.size() - 1).at, bubbleMine(prompt)));
+            out.add(new Item(promptAt > 0 ? promptAt : out.isEmpty() ? 0 : out.get(out.size() - 1).at, promptView(prompt, promptAt)));
         }
         return out;
     }
@@ -805,11 +816,46 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 : m.optString("text");
         String status = status(m);
         LinearLayout box = rightBox();
-        box.addView(bubbleMine(words));
+        View bubble = bubbleMine(words);
+        ((LinearLayout.LayoutParams) bubble.getLayoutParams()).topMargin = 0;
+        box.addView(bubble);
         if (!status.isEmpty()) {
-            box.addView(statusLine(status));
+            box.addView(statusLine(status)); // "Sending…" or what went wrong, in place of the time
+        } else {
+            box.addView(footer(timeOf(m.optLong("at"))));
         }
         return box;
+    }
+
+    /** A prompt typed on the laptop, with when it came. */
+    private View promptView(String prompt, long promptAt) {
+        LinearLayout box = rightBox();
+        View bubble = bubbleMine(prompt);
+        ((LinearLayout.LayoutParams) bubble.getLayoutParams()).topMargin = 0;
+        box.addView(bubble);
+        if (promptAt > 0) {
+            box.addView(footer(timeOf(promptAt)));
+        }
+        return box;
+    }
+
+    /** The line under a message of yours: its links, then its time, at the right. */
+    private LinearLayout footer(View... parts) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.END);
+        row.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        for (View part : parts) {
+            row.addView(part);
+        }
+        return row;
+    }
+
+    private TextView timeOf(long atMs) {
+        TextView t = small(new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(atMs)), Gravity.END);
+        t.setTextColor(themed(R.attr.oFaint));
+        return t;
     }
 
     /**
@@ -900,6 +946,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         String words = m.optString("text");
         long at = m.optLong("at");
+        LinearLayout foot = footer();
         if (!words.isEmpty()) {
             // the words show a few seconds after sending (to catch a mishearing), then fold away
             boolean fresh = System.currentTimeMillis() - m.optLong("wordsAt") < WORDS_SHOWN_MS;
@@ -920,12 +967,19 @@ public class OrbActivity extends Activity implements Audio.Listener {
                     unfolded.add(at);
                     redraw();
                 });
-                box.addView(show);
+                foot.addView(show);
             }
         }
         String status = status(m);
         if (!status.isEmpty()) {
-            box.addView(statusLine(status));
+            box.addView(statusLine(status)); // "Sending…" or what went wrong, in place of the time
+        } else {
+            TextView time = timeOf(at);
+            time.setPadding(dp(14), time.getPaddingTop(), dp(6), 0);
+            foot.addView(time);
+        }
+        if (foot.getChildCount() > 0) {
+            box.addView(foot);
         }
         return box;
     }
@@ -1222,6 +1276,10 @@ public class OrbActivity extends Activity implements Audio.Listener {
             said.setTextSize(14);
             said.setPadding(dp(8), dp(6), dp(8), 0);
             said.setTextIsSelectable(true);
+            said.setOnClickListener(v -> { // a tap folds it again, as on your own voice messages
+                transcripts.remove(fold);
+                redraw();
+            });
             box.addView(said);
         }
         LinearLayout row = new LinearLayout(this);
