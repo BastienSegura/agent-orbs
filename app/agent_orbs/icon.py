@@ -1,12 +1,11 @@
-"""The app icon: one blue orb drawn as the orbs are (glow, droplet, clouds) on a night backdrop.
+"""The app icon: one blue orb drawn as the orbs are (glow, droplet, clouds).
 
-The orb web page uses it as its home-screen icon. The Android app's icon is made from it:
+The orb web page uses it, on a night backdrop, as its home-screen icon. The Android app's icon
+is the orb filling the whole icon (whatever shape the launcher gives it):
 
     python -m agent_orbs.icon ../android/app/src/main/res
 
-writes the orb alone (the launcher adds the backdrop and the shape) as
-drawable-nodpi/ic_launcher_foreground.png; drawable/ic_launcher_background.xml
-holds the same backdrop as BACKDROP.
+writes it as drawable-nodpi/ic_launcher_background.png (the foreground layer is empty).
 """
 
 from __future__ import annotations
@@ -92,6 +91,40 @@ def image(size: int, radius: float, with_backdrop: bool = True) -> QImage:
     return picture
 
 
+def full_image(size: int) -> QImage:
+    """The Android icon: the orb fills the whole icon, whatever shape the launcher cuts it to
+    (circle, squircle): its sky edge to edge, shaded as a sphere around the middle, lit from the
+    top left (the owner's wish, 20/12/2026: "my icon would be an orb")."""
+    deep, mid, light, cloud = look.palette(PALETTE)
+    picture = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
+    picture.fill(mid)
+    painter = QPainter(picture)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    sky = Sky(SEED, False, 288).render(CLOUD_T, 1.25, [deep, mid, light, cloud]).copy()
+    # the launcher shows the middle two thirds: the sky is sized so that part looks like the orb
+    side = size * 0.86
+    painter.drawImage(QRectF((size - side) / 2, (size - side) / 2 - size * 0.04, side, side), sky)
+    painter.setPen(Qt.PenStyle.NoPen)
+    c = size / 2
+    vis = size / 3  # the visible radius (72 dp of 108)
+    shade = look.mix(deep, BLACK, 0.55)
+    edge = QRadialGradient(QPointF(c, c + vis * 0.08), vis * 1.42)
+    edge.setColorAt(0.0, _alpha(shade, 0.0))
+    edge.setColorAt(0.55, _alpha(shade, 0.0))
+    edge.setColorAt(0.78, _alpha(shade, 0.32))
+    edge.setColorAt(1.0, _alpha(shade, 0.62))
+    painter.setBrush(edge)
+    painter.drawRect(0, 0, size, size)
+    shine = QRadialGradient(QPointF(c - vis * 0.38, c - vis * 0.42), vis * 0.75)
+    shine.setColorAt(0.0, _alpha(QColor("#FFFFFF"), 0.22))
+    shine.setColorAt(1.0, _alpha(QColor("#FFFFFF"), 0.0))
+    painter.setBrush(shine)
+    painter.drawRect(0, 0, size, size)
+    painter.end()
+    return picture
+
+
 def png(size: int) -> bytes:
     """The orb web page's home-screen icon: square, backdrop included."""
     data = QByteArray()
@@ -106,9 +139,9 @@ def main(argv: list[str]) -> int:
 
     _app = QGuiApplication.instance() or QGuiApplication(["agent-orbs-icon"])
     res = Path(argv[0] if argv else "../android/app/src/main/res")
-    out = res / "drawable-nodpi" / "ic_launcher_foreground.png"
+    out = res / "drawable-nodpi" / "ic_launcher_background.png"
     out.parent.mkdir(parents=True, exist_ok=True)
-    image(ANDROID_SIZE, ANDROID_RADIUS, with_backdrop=False).save(str(out), "PNG")
+    full_image(ANDROID_SIZE).save(str(out), "PNG")  # the whole icon; the foreground layer is empty
     print(f"wrote {out}")
     return 0
 
