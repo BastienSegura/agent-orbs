@@ -885,7 +885,7 @@ class Manager(QObject):
         rows = []
         for sid in order:
             orb = self.orbs[sid]
-            rows.append(Row(sid, self._title(sid), orb.mode, orb.stops))
+            rows.append(Row(sid, self._title(sid), orb.mode, orb.colours))
         return rows
 
     def _pad_open(self, now: float) -> None:
@@ -1271,7 +1271,7 @@ class Manager(QObject):
             out.append({
                 "id": sid,
                 "title": self._title(sid),
-                "colors": [c.name() for c in orb.stops],
+                "colors": [c.name() for c in orb.colours],  # a world's own accent, else its palette
                 "state": state,
                 "summary": item.text if item else str(self.state.get(sid).get("lastSpoken", "")),
                 "lastPrompt": self.phone_prompt(session),
@@ -1305,7 +1305,7 @@ class Manager(QObject):
             orb = self.orbs.get(meta["sid"])
             if orb is not None:
                 item["title"] = self._title(meta["sid"])
-                item["colors"] = [c.name() for c in orb.stops]
+                item["colors"] = [c.name() for c in orb.colours]
             out.append(item)
         return out
 
@@ -1377,7 +1377,8 @@ class Manager(QObject):
             out.append({
                 "id": sid,
                 "title": (name or "").strip() or thread.get("title") or folder or "Agent session",
-                "colors": [c.name() for c in look.palette(colour)],
+                "colors": list(space.world(self._theme_for(sid)).accent) if space.world(self._theme_for(sid))
+                else [c.name() for c in look.palette(colour)],
                 "theme": self._theme_for(sid),
                 "summary": str(saved.get("lastSpoken") or ""),
                 "active": int(float(saved.get("active") or saved.get("seen") or 0)),  # epoch s

@@ -184,6 +184,14 @@ class Orb(QWidget):
         self.color_name = name
         self.stops = look.palette(name)
 
+    @property
+    def colours(self) -> list[QColor]:
+        """The four colours that stand for this orb elsewhere (the phone, the pad's menu): its palette's,
+        or for a world, its own accent."""
+        if self.world is not None:
+            return [QColor(c) for c in self.world.accent]
+        return list(self.stops)
+
     def _current_stops(self) -> list[QColor]:
         if self.old_stops is None or self.colour_blend >= 1.0:
             return self.stops

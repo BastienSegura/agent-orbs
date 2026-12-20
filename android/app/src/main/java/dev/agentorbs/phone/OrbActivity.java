@@ -1676,7 +1676,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
             }
         });
         View.OnClickListener read = v -> AnswerActivity.open(this, id, viaOrb ? null : entry,
-                orb != null ? orb.title : "", orb != null ? orb.colors : null, spoken, reply == null ? "" : reply, at,
+                orb != null ? orb.title : "", orb != null ? orb.colors : null, orb != null ? orb.theme : "clouds", spoken,
+                reply == null ? "" : reply, at,
                 viaOrb ? orb.voice : null);
         pill.setOnClickListener(hear);
         pill.setOnLongClickListener(v -> {

@@ -340,6 +340,9 @@ class World:
     image(t): the world drawn on a square covering -extent..extent R, or None while its maps are made."""
 
     glow = "#888888"
+    # its accent: deep, mid, light, pale, as a palette's four stops, for what carries an orb's colour beside
+    # the orb itself (the phone's waves, its notification, the pad's menu): a sun orange, a grey moon grey
+    accent = ("#3A3D42", "#7A7F88", "#C9CDD4", "#F1F2F4")
     glow_alpha = 0.0  # as tuned in the mocks; drawn at 60 % (Bastien found the first halos too strong)
     reach = 1.5
     body = 1.0
@@ -667,6 +670,41 @@ VARIANTS: dict[str, World] = {
     "earth/twilight": Earth((0.95, 0.15, -0.1), lights=True, sunrise=True),
 }
 NAMES = list(VARIANTS)
+
+GREY_MOON = ("#4A4E55", "#7C8088", "#C9CDD4", "#F1F2F4")
+BLOOD_MOON = ("#4A120A", "#B3361E", "#E08A70", "#F8DDD4")
+CORONA_GOLD = ("#3B2C1A", "#B8955E", "#F3D9A4", "#FCF5E6")
+FIRE_ACCENT = ("#5A1606", "#E2701F", "#FFD29A", "#FFF4E4")
+JUPITER_ACCENT = ("#6B4A30", "#B98A5E", "#E6CFAE", "#F8EFE3")
+EARTH_ACCENT = ("#0E3E7A", "#2A79B8", "#8CC4F0", "#E8F4FD")
+ACCENTS = {  # each world's colours, from its own (the phone's Space.java has none: the laptop sends them)
+    "sun/sunset": ("#7E1E0C", "#C8501A", "#F2A055", "#FDE6CF"),
+    "sun/red-giant": ("#6E140C", "#B8361C", "#E98A55", "#FBDCCB"),
+    "sun/dusk": ("#5E1210", "#A8301A", "#E8915A", "#F9DECF"),
+    "sun/red-sunset": ("#6E140C", "#A82A1C", "#E98A55", "#FBDCCB"),
+    "moon/crescent": GREY_MOON,
+    "moon/blood-moon": BLOOD_MOON,
+    "moon/blood-crescent": BLOOD_MOON,
+    "moon/half-moon": GREY_MOON,
+    "eclipse/total": CORONA_GOLD,
+    "eclipse/diamond-ring": CORONA_GOLD,
+    "eclipse/red-corona": ("#3A0A04", "#B23A10", "#F2873A", "#FDE2CC"),
+    "black-hole/accretion-disk": FIRE_ACCENT,
+    "black-hole/from-above": FIRE_ACCENT,
+    "saturn/night-side": ("#6B5530", "#C9A86A", "#E6CF9C", "#F9F1DF"),
+    "saturn/half-lit": ("#6B5530", "#C9A86A", "#E6CF9C", "#F9F1DF"),
+    "saturn/day-side": ("#6B5530", "#C9A86A", "#E6CF9C", "#F9F1DF"),
+    "jupiter/storms": JUPITER_ACCENT,
+    "jupiter/crescent": JUPITER_ACCENT,
+    "jupiter/stormy-crescent": JUPITER_ACCENT,
+    "jupiter/half-lit-storms": JUPITER_ACCENT,
+    "earth/blue-marble": EARTH_ACCENT,
+    "earth/night-lights": EARTH_ACCENT,
+    "earth/sunrise": EARTH_ACCENT,
+    "earth/twilight": EARTH_ACCENT,
+}
+for _name, _world in VARIANTS.items():
+    _world.accent = ACCENTS[_name]
 
 
 def world(theme: str) -> World | None:

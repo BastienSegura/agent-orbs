@@ -506,6 +506,11 @@ def test_the_phone_profile_renames_recolours_and_clears_notes(server, manager):
     assert post("look", {"look": "space:saturn/day-side"}) == "set"
     assert post("look", {"look": "space"}) == "set"  # already a world: it stays that one
     assert orb()["theme"] == "space:saturn/day-side" and manager.state.get("p1")["look"] == "space:saturn/day-side"
+    from agent_orbs import look, space
+    assert [c.upper() for c in orb()["colors"]] == list(space.ACCENTS["saturn/day-side"])  # the world's own colour
+    assert post("look", {"look": "clouds"}) == "set"
+    assert [c.upper() for c in orb()["colors"]] == [c.upper() for c in look.PALETTES[orb()["palette"]]]  # its own again
+    assert post("look", {"look": "space:saturn/day-side"}) == "set"
     manager.set_theme("clouds")  # the Theme menu leaves a look chosen for one orb
     assert orb()["theme"] == "space:saturn/day-side"
     assert post("look", {"look": "space:pluto"}) == "unknown"

@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.text.util.Linkify;
@@ -36,6 +35,7 @@ public class AnswerActivity extends Activity implements Audio.Listener {
     private static final String REPLY = "reply";
     private static final String AT = "at";
     private static final String VOICE = "voice";
+    private static final String THEME = "theme";
 
     private Audio audio;
     private String id;
@@ -46,11 +46,12 @@ public class AnswerActivity extends Activity implements Audio.Listener {
     private TextView listen;
 
     /** entry: the answer's id in the history (null: the latest); voice: its voice on the phone, if fetched. */
-    static void open(Context c, String orbId, String entry, String title, int[] colors, String spoken, String reply,
-                     long at, String voice) {
+    static void open(Context c, String orbId, String entry, String title, int[] colors, String theme, String spoken,
+                     String reply, long at, String voice) {
         c.startActivity(new Intent(c, AnswerActivity.class)
                 .putExtra(ID, orbId).putExtra(ENTRY, entry).putExtra(TITLE, title).putExtra(COLORS, colors)
-                .putExtra(SPOKEN, spoken).putExtra(REPLY, reply).putExtra(AT, at).putExtra(VOICE, voice));
+                .putExtra(THEME, theme).putExtra(SPOKEN, spoken).putExtra(REPLY, reply).putExtra(AT, at)
+                .putExtra(VOICE, voice));
     }
 
     @Override
@@ -83,14 +84,15 @@ public class AnswerActivity extends Activity implements Audio.Listener {
         back.setGravity(Gravity.CENTER);
         back.setOnClickListener(v -> finish());
         bar.addView(back, new LinearLayout.LayoutParams(dp(40), dp(48)));
-        View dot = new View(this);
-        GradientDrawable ball = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{colors[2], colors[1], colors[0]});
-        ball.setShape(GradientDrawable.OVAL);
-        ball.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        ball.setGradientRadius(dp(20));
-        ball.setGradientCenter(0.35f, 0.3f);
-        dot.setBackground(ball);
-        bar.addView(dot, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        Orb face = new Orb(); // the orb itself, as everywhere else: its sky, or its world
+        face.id = id == null ? "" : id;
+        face.title = title;
+        face.theme = in.getStringExtra(THEME) == null ? "clouds" : in.getStringExtra(THEME);
+        System.arraycopy(colors, 0, face.colors, 0, 4);
+        OrbView dot = new OrbView(this);
+        dot.setOrb(face);
+        dot.setRestFps(15);
+        bar.addView(dot, new LinearLayout.LayoutParams(dp(40), dp(40)));
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.setPadding(dp(10), 0, 0, 0);
