@@ -90,6 +90,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private volatile String artifactsFor = null; // the newest one when they were fetched
     private volatile boolean offline; // the laptop can't be reached: what the phone saved is shown
     private volatile long savedAt; // when that was saved (epoch ms)
+    private long answeredUntil; // when the latest answer shown came (epoch ms): what you sent before it went
     private final List<TextView> playButtons = new ArrayList<>();
 
     private OrbView orbView;
@@ -559,6 +560,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
         workBox = null;
         workShown = "";
         List<JSONObject> mine = Sent.list(this, id);
+        JSONObject latest = history.optJSONObject(history.length() - 1);
+        answeredUntil = latest == null ? 0 : latest.optLong("at") * 1000;
         List<Artifact> files = new ArrayList<>();
         for (Artifact a : artifacts) {
             if (before == 0 || a.at > before * 1000) { // not those of earlier exchanges, still hidden
@@ -786,7 +789,20 @@ public class OrbActivity extends Activity implements Audio.Listener {
         return box;
     }
 
-    private static String status(JSONObject m) {
+    /**
+     * What became of a message, under it: nothing once it went. "Waking it on the laptop" only while
+     * that is still true: the orb sleeps or wakes, and nothing has answered since (20/12/2026: it
+     * stayed under the message after the orb was back and had answered).
+     */
+    private String status(JSONObject m) {
+        if ("waking".equals(m.optString("result"))) {
+            boolean stillWaking = orb != null && (orb.asleep || "waking".equals(orb.state));
+            return stillWaking && m.optLong("at") > answeredUntil ? Api.WAKING : "";
+        }
+        return statusOf(m);
+    }
+
+    private static String statusOf(JSONObject m) {
         switch (m.optString("result")) {
             case "":
                 return "Sending…";
