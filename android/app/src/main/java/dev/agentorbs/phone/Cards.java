@@ -351,6 +351,10 @@ final class Cards {
                 BitmapFactory.Options bounds = new BitmapFactory.Options();
                 bounds.inJustDecodeBounds = true;
                 BitmapFactory.decodeFile(file.getPath(), bounds);
+                String view = keepView(c, file, bounds, at); // to look at it full size while you talk about it
+                if (!view.isEmpty()) {
+                    extra.put("view", view);
+                }
                 BitmapFactory.Options opts = new BitmapFactory.Options();
                 opts.inSampleSize = 1;
                 while (Math.max(bounds.outWidth, bounds.outHeight) / opts.inSampleSize > 640) {
@@ -382,7 +386,34 @@ final class Cards {
             try (java.io.FileOutputStream stream = new java.io.FileOutputStream(out)) {
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 82, stream);
             }
-            tidy(dir);
+            tidy(dir, 300);
+            return out.getPath();
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    /** A picture as sent, up to 2400 pixels (a phone's screenshot whole): files/views/<at>.jpg, the last 60. */
+    private static String keepView(android.content.Context c, File file, BitmapFactory.Options bounds, long at) {
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = 1;
+            while (Math.max(bounds.outWidth, bounds.outHeight) / opts.inSampleSize > 2400) {
+                opts.inSampleSize *= 2;
+            }
+            Bitmap bitmap = BitmapFactory.decodeFile(file.getPath(), opts);
+            if (bitmap == null) {
+                return "";
+            }
+            File dir = new File(c.getFilesDir(), "views");
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+            File out = new File(dir, at + ".jpg");
+            try (java.io.FileOutputStream stream = new java.io.FileOutputStream(out)) {
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 88, stream);
+            }
+            bitmap.recycle();
+            tidy(dir, 60);
             return out.getPath();
         } catch (Throwable e) {
             return "";
@@ -390,13 +421,13 @@ final class Cards {
     }
 
     /** The last 300 previews kept. */
-    private static void tidy(File dir) {
+    private static void tidy(File dir, int keep) {
         File[] all = dir.listFiles();
-        if (all == null || all.length <= 320) {
+        if (all == null || all.length <= keep + keep / 15) {
             return;
         }
         java.util.Arrays.sort(all, (x, y) -> Long.compare(x.lastModified(), y.lastModified()));
-        for (int i = 0; i < all.length - 300; i++) {
+        for (int i = 0; i < all.length - keep; i++) {
             //noinspection ResultOfMethodCallIgnored
             all[i].delete();
         }

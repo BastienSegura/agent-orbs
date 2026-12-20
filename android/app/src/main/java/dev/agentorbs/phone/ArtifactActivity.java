@@ -70,10 +70,7 @@ public class ArtifactActivity extends Activity {
     private TextView nameView;
     private ZoomImageView zoomView; // the picture shown, if any
     private android.view.GestureDetector swipes;
-    // swipe down to close, as in a photo viewer: the file follows the finger
-    private float pullX, pullY;
-    private boolean pulling, pullable;
-    private android.view.VelocityTracker pullSpeed;
+    private PullDown pull; // swipe down to close, as in a photo viewer
     private FrameLayout body;
     private TextView sub;
     private MediaPlayer player;
@@ -166,6 +163,10 @@ public class ArtifactActivity extends Activity {
         root.addView(bar);
 
         body = new FrameLayout(this);
+        pull = new PullDown(body, () -> {
+            finish();
+            overridePendingTransition(0, android.R.anim.fade_out);
+        });
         root.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
         NowBar.install(this, "");
@@ -223,7 +224,9 @@ public class ArtifactActivity extends Activity {
 
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
-        if (pullDown(ev)) {
+        if (pull != null && pull.onTouch(ev, // not while a picture is zoomed in, nor while a PDF or a text can scroll up
+                () -> artifact != null && (zoomView == null || !zoomView.zoomed()) && !scrollsUp(body),
+                cancel -> ArtifactActivity.super.dispatchTouchEvent(cancel))) {
             return true;
         }
         if (swipes != null && swipes.onTouchEvent(ev)) {
@@ -232,88 +235,8 @@ public class ArtifactActivity extends Activity {
         return super.dispatchTouchEvent(ev);
     }
 
-    /**
-     * Swipe down to close: the file follows the finger down and fades; let go far enough, or
-     * quickly, and the viewer closes, else it comes back. Not while a picture is zoomed in, nor
-     * while a PDF or a text can still scroll up (the finger scrolls it then).
-     */
-    private boolean pullDown(android.view.MotionEvent ev) {
-        if (body == null) {
-            return false;
-        }
-        switch (ev.getActionMasked()) {
-            case android.view.MotionEvent.ACTION_DOWN: {
-                pullX = ev.getRawX();
-                pullY = ev.getRawY();
-                pulling = false;
-                int[] at = new int[2];
-                body.getLocationOnScreen(at);
-                pullable = artifact != null && pullY >= at[1] && (zoomView == null || !zoomView.zoomed())
-                        && !scrollsUp(body);
-                if (pullSpeed != null) {
-                    pullSpeed.recycle();
-                }
-                pullSpeed = android.view.VelocityTracker.obtain();
-                pullSpeed.addMovement(ev);
-                return false;
-            }
-            case android.view.MotionEvent.ACTION_MOVE: {
-                if (pullSpeed != null) {
-                    pullSpeed.addMovement(ev);
-                }
-                float dx = ev.getRawX() - pullX;
-                float dy = ev.getRawY() - pullY;
-                if (!pulling) {
-                    if (!pullable || ev.getPointerCount() > 1 || dy < dp(16) || dy < Math.abs(dx) * 1.5f) {
-                        if (ev.getPointerCount() > 1 || Math.abs(dx) > dp(16) || dy < -dp(16)) {
-                            pullable = false; // a pinch, a swipe aside or up: not this
-                        }
-                        return false;
-                    }
-                    pulling = true;
-                    android.view.MotionEvent cancel = android.view.MotionEvent.obtain(ev);
-                    cancel.setAction(android.view.MotionEvent.ACTION_CANCEL); // the views below let go
-                    super.dispatchTouchEvent(cancel);
-                    cancel.recycle();
-                }
-                float down = Math.max(0, dy);
-                body.setTranslationY(down);
-                body.setAlpha(1f - Math.min(0.6f, down / Math.max(1, body.getHeight())));
-                return true;
-            }
-            case android.view.MotionEvent.ACTION_UP:
-            case android.view.MotionEvent.ACTION_CANCEL: {
-                if (!pulling) {
-                    return false;
-                }
-                pulling = false;
-                float dy = ev.getRawY() - pullY;
-                float speed = 0;
-                if (pullSpeed != null) {
-                    pullSpeed.addMovement(ev);
-                    pullSpeed.computeCurrentVelocity(1000);
-                    speed = pullSpeed.getYVelocity();
-                }
-                boolean close = ev.getActionMasked() == android.view.MotionEvent.ACTION_UP
-                        && (dy > body.getHeight() * 0.22f || (speed > dp(900) && dy > dp(48)));
-                if (close) {
-                    body.animate().translationY(body.getHeight()).alpha(0f).setDuration(160)
-                            .withEndAction(() -> {
-                                finish();
-                                overridePendingTransition(0, android.R.anim.fade_out);
-                            }).start();
-                } else {
-                    body.animate().translationY(0).alpha(1f).setDuration(160).start();
-                }
-                return true;
-            }
-            default:
-                return pulling;
-        }
-    }
-
     /** Something in it can still scroll up (a PDF's pages, a text): a finger moving down scrolls it. */
-    private static boolean scrollsUp(View view) {
+    static boolean scrollsUp(View view) {
         if (view.canScrollVertically(-1)) {
             return true;
         }

@@ -67,6 +67,12 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private String trayShown = "";
     private long trayNewest; // the newest card the tray showed: a newer one scrolls it into view
     private boolean trayToEnd; // one was added: the row scrolls to it once drawn (even if redrawn meanwhile)
+    // a picture you sent, full size over the chat (a tap on its card): look at it while you talk about it
+    private android.widget.FrameLayout picture;
+    private ZoomImageView pictureView;
+    private long pictureAt; // the card it is (its time), 0 when none
+    private PullDown picturePull;
+    private Object pictureBack; // Android 13+: the back gesture closes it first
     private final long openedAt = System.currentTimeMillis(); // a card newer than the screen: just added
     private String workShown = "";
 
@@ -133,6 +139,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         scroll = findViewById(R.id.scroll);
         // no message takes the focus: removed and drawn again, it would make the list jump to the top
         ((android.view.ViewGroup) findViewById(R.id.thread)).setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        makePicture();
         down = findViewById(R.id.down);
         down.setOnClickListener(v -> {
             stick = true;
@@ -724,6 +731,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         for (JSONObject m : waiting) {
             String noteId = m.optString("noteId");
             View card = Cards.sent(this, m, noteId.isEmpty() ? null : () -> confirmRemove(m), tapOn(m));
+            card.setTag(m.optLong("at")); // which picture it shows: ringed while it is open
             if (m.optString("result").isEmpty()) {
                 card.setAlpha(0.55f); // still on its way to the laptop
             }
@@ -733,6 +741,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         tray.addView(row);
         trayWaves.clear();
         wavesIn(row, trayWaves);
+        markTray();
         long newest = 0;
         for (JSONObject m : waiting) {
             newest = Math.max(newest, m.optLong("at"));
@@ -756,7 +765,157 @@ public class OrbActivity extends Activity implements Audio.Listener {
         if ("voice".equals(m.optString("kind")) && !m.optString("file").isEmpty()) {
             return v -> playClip(m.optString("file"), 0f);
         }
+        if (pictureOf(m) != null) {
+            return v -> togglePicture(m); // full size over the chat; recording goes on
+        }
         return null;
+    }
+
+    /** A picture you sent, as kept on the phone: its full-size copy, else its preview; null if none. */
+    private static String pictureOf(JSONObject m) {
+        if (!"photo".equals(m.optString("kind")) && !m.optString("mime").startsWith("image/")) {
+            return null;
+        }
+        for (String key : new String[]{"view", "thumb"}) {
+            String path = m.optString(key);
+            if (!path.isEmpty() && new File(path).isFile()) {
+                return path;
+            }
+        }
+        return null;
+    }
+
+    /** The full-size picture's place: over the chat, under the header; the tray and the message box stay. */
+    private void makePicture() {
+        android.widget.FrameLayout area = (android.widget.FrameLayout) scroll.getParent();
+        picture = new android.widget.FrameLayout(this);
+        picture.setBackgroundColor(0xFF0E1014);
+        picture.setClickable(true); // touches stay here, not on the chat below
+        picture.setVisibility(View.GONE);
+        pictureView = new ZoomImageView(this);
+        picture.addView(pictureView, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        android.widget.ImageView close = new android.widget.ImageView(this);
+        close.setImageResource(R.drawable.ic_close);
+        close.setColorFilter(0xFF15171C);
+        close.setPadding(dp(8), dp(8), dp(8), dp(8));
+        GradientDrawable disc = new GradientDrawable();
+        disc.setShape(GradientDrawable.OVAL);
+        disc.setColor(0xFFFFFFFF);
+        close.setBackground(disc);
+        close.setElevation(dp(3));
+        close.setContentDescription("Close");
+        close.setOnClickListener(v -> closePicture());
+        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(dp(36), dp(36),
+                Gravity.TOP | Gravity.END);
+        lp.setMargins(0, dp(12), dp(12), 0);
+        picture.addView(close, lp);
+        area.addView(picture, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        picturePull = new PullDown(picture, this::closePicture);
+    }
+
+    /** A tap on a picture's card: it shows full size (another one: that one); on the one shown, it closes. */
+    private void togglePicture(JSONObject m) {
+        long at = m.optLong("at");
+        if (picture.getVisibility() == View.VISIBLE && at == pictureAt) {
+            closePicture();
+            return;
+        }
+        String path = pictureOf(m);
+        if (path == null) {
+            return;
+        }
+        pictureAt = at;
+        markTray();
+        Tasks.run(io, () -> {
+            android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeFile(path);
+            ui.post(() -> {
+                if (pictureAt != at || bitmap == null) {
+                    return; // another one was asked for meanwhile
+                }
+                pictureView.setImageBitmap(bitmap);
+                picture.animate().cancel();
+                picture.setTranslationY(0);
+                picture.setAlpha(1f);
+                picture.setVisibility(View.VISIBLE);
+                holdBack(true);
+            });
+        });
+    }
+
+    private void closePicture() {
+        if (picture == null) {
+            return;
+        }
+        picture.setVisibility(View.GONE);
+        picture.setTranslationY(0);
+        picture.setAlpha(1f);
+        pictureView.setImageBitmap(null);
+        pictureAt = 0;
+        markTray();
+        holdBack(false);
+    }
+
+    /** The card whose picture is shown: ringed in the tray, so you see which one it is. */
+    private void markTray() {
+        if (tray.getChildCount() < 2 || !(tray.getChildAt(1) instanceof ViewGroup)) {
+            return;
+        }
+        ViewGroup row = (ViewGroup) tray.getChildAt(1);
+        if (row.getChildCount() == 0 || !(row.getChildAt(0) instanceof ViewGroup)) {
+            return;
+        }
+        ViewGroup line = (ViewGroup) row.getChildAt(0);
+        for (int i = 0; i < line.getChildCount(); i++) {
+            View card = line.getChildAt(i);
+            View box = card instanceof ViewGroup && ((ViewGroup) card).getChildCount() > 0
+                    ? ((ViewGroup) card).getChildAt(0) : card;
+            boolean on = pictureAt != 0 && Long.valueOf(pictureAt).equals(card.getTag());
+            GradientDrawable ring = null;
+            if (on) {
+                ring = new GradientDrawable();
+                ring.setCornerRadius(dp(14));
+                ring.setStroke(dp(3), Look.accent(this));
+            }
+            box.setForeground(ring);
+        }
+    }
+
+    /** Android 13 and later: the back gesture closes the picture before it leaves the chat. */
+    private void holdBack(boolean on) {
+        if (android.os.Build.VERSION.SDK_INT < 33) {
+            return; // onBackPressed does it
+        }
+        android.window.OnBackInvokedDispatcher back = getOnBackInvokedDispatcher();
+        if (on && pictureBack == null) {
+            android.window.OnBackInvokedCallback close = this::closePicture;
+            pictureBack = close;
+            back.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, close);
+        } else if (!on && pictureBack != null) {
+            back.unregisterOnBackInvokedCallback((android.window.OnBackInvokedCallback) pictureBack);
+            pictureBack = null;
+        }
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (picture != null && picture.getVisibility() == View.VISIBLE) {
+            closePicture();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (picturePull != null && picturePull.onTouch(ev, // swipe down to close it, as in the viewer
+                () -> picture.getVisibility() == View.VISIBLE && !pictureView.zoomed(),
+                cancel -> OrbActivity.super.dispatchTouchEvent(cancel))) {
+            return true;
+        }
+        return super.dispatchTouchEvent(ev);
     }
 
     /** The ✕ asks once more: a tap by mistake costs nothing. */
@@ -1011,7 +1170,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         if ("photo".equals(kind) || "file".equals(kind)) {
             LinearLayout box = rightBox();
             List<View> one = new ArrayList<>();
-            one.add(Cards.sent(this, m, null, null));
+            one.add(Cards.sent(this, m, null, tapOn(m)));
             box.addView(Cards.row(this, one, true));
             String status = status(m);
             box.addView(status.isEmpty() ? footer(timeOf(m.optLong("at"))) : statusLine(status));
@@ -1811,6 +1970,9 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 }
                 if (extra.has("ms")) {
                     Sent.put(app, orbId, at, "ms", extra.optLong("ms"));
+                }
+                if (extra.has("view")) { // a tap on its card shows it full size
+                    Sent.put(app, orbId, at, "view", extra.optString("view"));
                 }
                 ui.post(() -> {
                     shown = "";
