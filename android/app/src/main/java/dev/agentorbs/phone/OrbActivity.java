@@ -61,6 +61,9 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private final Set<String> transcripts = new HashSet<>(); // answers whose transcript is open
     private final List<WaveView> answerWaves = new ArrayList<>(); // tagged with what plays them
     private LinearLayout workBox; // while it works: its steps, updated in place
+    private LinearLayout tray; // above the message box: what goes with your next prompt, as cards
+    private String trayShown = "";
+    private long trayNewest; // the newest card the tray showed: a newer one scrolls it into view
     private String workShown = "";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -180,7 +183,16 @@ public class OrbActivity extends Activity implements Audio.Listener {
             return true;
         });
         findViewById(R.id.photo).setOnClickListener(v -> startActivityForResult(
-                new Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), PICK_PHOTO));
+                new Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+                        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), PICK_PHOTO)); // several at once
+        tray = new LinearLayout(this);
+        tray.setOrientation(LinearLayout.VERTICAL);
+        tray.setBackgroundColor(themed(R.attr.oPanel2));
+        tray.setPadding(0, dp(8), 0, dp(10));
+        tray.setVisibility(View.GONE);
+        android.view.ViewGroup column = (android.view.ViewGroup) hint.getParent();
+        column.addView(tray, column.indexOfChild(hint) + 1, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         marks = findViewById(R.id.marks);
         View.OnClickListener profile = v -> ProfileActivity.open(this, id); // as a contact's, in chat apps
@@ -212,9 +224,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
 
     /** Beside the name: a speaker when auto speak is on, a crossed bell when muted. */
     private void showMarks() {
-        String s = (Api.autospeak(this, id) ? "🔊" : "") + (Api.muted(this, id) ? " 🔕" : "");
-        marks.setText(s.trim());
-        marks.setVisibility(s.trim().isEmpty() ? View.GONE : View.VISIBLE);
+        marks.setVisibility(View.GONE); // no emoji: auto speak and mute live on the profile
     }
 
     /** Send when there is text (or a locked recording), the mic otherwise, as in chat apps. */
@@ -618,8 +628,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
         List<JSONObject> waiting = new ArrayList<>();
         for (JSONObject m : mine) {
             long at = m.optLong("at");
-            if (at <= from) {
-                continue; // hidden with the earlier exchanges
+            if (at <= from || "removed".equals(m.optString("result"))) {
+                continue; // hidden with the earlier exchanges, or removed from the queue
             }
             int turn = history.length(); // the answer it came before, by time
             for (int i = 0; i < history.length(); i++) {
@@ -677,18 +687,99 @@ public class OrbActivity extends Activity implements Audio.Listener {
         } else if (thread.getChildCount() == 0 && waiting.isEmpty()) {
             thread.addView(note("No messages yet"));
         }
-        if (!waiting.isEmpty()) { // what you are adding for your next prompt, below everything, said once
-            for (JSONObject m : waiting) {
-                thread.addView(mineView(m));
-            }
-            TextView label = small("Queued for your next prompt", Gravity.END);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.gravity = Gravity.END;
-            label.setLayoutParams(lp);
-            label.setTextColor(Look.accent(this));
-            thread.addView(label);
+        showTray(waiting);
+    }
+
+    /** What goes with your next prompt: one row of cards above the message box, each with its ✕. */
+    private void showTray(List<JSONObject> waiting) {
+        StringBuilder key = new StringBuilder();
+        for (JSONObject m : waiting) {
+            key.append(m.optLong("at")).append(m.optString("result")).append(m.optString("thumb")).append('|');
         }
+        if (key.toString().equals(trayShown)) {
+            return; // unchanged: the row keeps where it was scrolled
+        }
+        trayShown = key.toString();
+        int was = tray.getChildCount() > 1 ? tray.getChildAt(1).getScrollX() : 0;
+        tray.removeAllViews();
+        tray.setVisibility(waiting.isEmpty() ? View.GONE : View.VISIBLE);
+        if (waiting.isEmpty()) {
+            return;
+        }
+        TextView label = small("Queued for your next prompt", Gravity.START);
+        label.setTextColor(Look.accent(this));
+        label.setPadding(dp(14), 0, dp(14), dp(6));
+        tray.addView(label);
+        List<View> cards = new ArrayList<>();
+        for (JSONObject m : waiting) {
+            String noteId = m.optString("noteId");
+            cards.add(Cards.sent(this, m, noteId.isEmpty() ? null : () -> confirmRemove(m), tapOn(m)));
+        }
+        android.widget.HorizontalScrollView row = Cards.row(this, cards, false);
+        tray.addView(row);
+        long newest = 0;
+        for (JSONObject m : waiting) {
+            newest = Math.max(newest, m.optLong("at"));
+        }
+        boolean added = newest > trayNewest && trayNewest > 0;
+        trayNewest = newest;
+        row.post(() -> { // something just added: in view; else where you had scrolled
+            if (added) {
+                row.fullScroll(View.FOCUS_RIGHT);
+            } else {
+                row.scrollTo(was, 0);
+            }
+        });
+    }
+
+    /** A tap on a card: a voice message plays; the rest just show. */
+    private View.OnClickListener tapOn(JSONObject m) {
+        if ("voice".equals(m.optString("kind")) && !m.optString("file").isEmpty()) {
+            return v -> playClip(m.optString("file"), 0f);
+        }
+        return null;
+    }
+
+    /** The ✕ asks once more: a tap by mistake costs nothing. */
+    private void confirmRemove(JSONObject m) {
+        String kind = m.optString("kind");
+        String mime = m.optString("mime");
+        String what = "voice".equals(kind) ? "this voice message" : "text".equals(kind) ? "this message"
+                : mime.startsWith("image/") ? "this photo" : mime.startsWith("video/") ? "this video" : "this file";
+        String detail = "voice".equals(kind) || "text".equals(kind) ? m.optString("text") : m.optString("name");
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Remove " + what + "?")
+                .setMessage(detail.length() > 160 ? detail.substring(0, 160) + "…" : detail)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Remove", (d, w) -> removeQueued(m))
+                .show();
+    }
+
+    private void removeQueued(JSONObject m) {
+        android.content.Context app = getApplicationContext();
+        String orbId = id;
+        long at = m.optLong("at") - Api.skew; // as Sent keeps it, on the phone's clock
+        Tasks.run(SENDS, () -> {
+            String result;
+            try {
+                result = Api.post(app, "/api/orbs/" + Api.enc(orbId) + "/queued/" + Api.enc(m.optString("noteId"))
+                        + "/remove", "{}".getBytes(StandardCharsets.UTF_8), "application/json", 20_000).optString("result");
+            } catch (Exception e) {
+                result = "";
+            }
+            boolean gone = "removed".equals(result) || "gone".equals(result);
+            if (gone) {
+                Sent.update(app, orbId, at, null, "removed"); // out of the queue, and of the chat
+            }
+            ui.post(() -> {
+                if (!gone) {
+                    toast("Laptop unreachable");
+                }
+                shown = "";
+                trayShown = "";
+                redraw();
+            });
+        });
     }
 
     private static final int WAITING = -2; // not gone yet: it waits for your next prompt
@@ -760,17 +851,74 @@ public class OrbActivity extends Activity implements Audio.Listener {
             }
             drawn = joined.length() > 0 && squash(joined.toString()).equals(squash(prompt));
         }
+        List<JSONObject> cards = new ArrayList<>(); // queued things in a row, until the next message
         for (JSONObject m : turn) {
             if (!drawn && promptAt > 0 && m.optLong("at") > promptAt) {
+                flushCards(cards, out, promptAt);
                 out.add(new Item(promptAt, promptView(prompt, promptAt)));
                 drawn = true;
             }
+            if (goesWithPrompt(m)) {
+                cards.add(m);
+                continue;
+            }
+            flushCards(cards, out, m.optLong("at"));
             out.add(new Item(m.optLong("at"), mineView(m)));
         }
+        flushCards(cards, out, !drawn && promptAt > 0 ? promptAt : -1);
         if (!drawn) { // with no time known, right after your messages, before what it sent
             out.add(new Item(promptAt > 0 ? promptAt : out.isEmpty() ? 0 : out.get(out.size() - 1).at, promptView(prompt, promptAt)));
         }
         return out;
+    }
+
+    /**
+     * Queued things that went together: one row of cards, at your side, right before the message
+     * they went with (at: its time, so what the orb sent meanwhile shows above them), or -1.
+     */
+    private void flushCards(List<JSONObject> cards, List<Item> out, long at) {
+        if (cards.isEmpty()) {
+            return;
+        }
+        List<View> views = new ArrayList<>();
+        for (JSONObject m : cards) {
+            views.add(Cards.sent(this, m, null, tapOn(m)));
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+        box.setLayoutParams(lp);
+        box.addView(Cards.row(this, views, true));
+        box.addView(footer(timeOf(cards.get(cards.size() - 1).optLong("at"))));
+        out.add(new Item(at >= 0 ? at : cards.get(cards.size() - 1).optLong("at"), box));
+        cards.clear();
+    }
+
+    /** Files the orb sent one after the other: one row of cards, at its side. */
+    private View artifactRow(List<Artifact> files) {
+        List<View> views = new ArrayList<>();
+        List<Artifact> sent = new ArrayList<>(artifacts);
+        java.util.Collections.reverse(sent);
+        for (Artifact a : files) {
+            if (orb != null) {
+                System.arraycopy(orb.colors, 0, a.colors, 0, 4);
+            }
+            views.add(Cards.artifact(this, a, io, ui, v -> ArtifactActivity.open(this, a, sent)));
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+        box.setLayoutParams(lp);
+        box.addView(Cards.row(this, views, false));
+        TextView time = timeOf(files.get(files.size() - 1).at);
+        time.setGravity(Gravity.START);
+        time.setPadding(dp(14), dp(4), 0, 0);
+        box.addView(time);
+        return box;
     }
 
     /**
@@ -779,13 +927,21 @@ public class OrbActivity extends Activity implements Audio.Listener {
      */
     private int place(List<Item> items, List<Artifact> files, int fileAt, long end) {
         for (Item item : items) {
+            List<Artifact> together = new ArrayList<>(); // its files in a row, before your next message
             while (fileAt < files.size() && files.get(fileAt).at <= end && files.get(fileAt).at < item.at) {
-                thread.addView(artifactCard(files.get(fileAt++)));
+                together.add(files.get(fileAt++));
+            }
+            if (!together.isEmpty()) {
+                thread.addView(artifactRow(together));
             }
             thread.addView(item.view);
         }
+        List<Artifact> together = new ArrayList<>();
         while (fileAt < files.size() && files.get(fileAt).at <= end) {
-            thread.addView(artifactCard(files.get(fileAt++)));
+            together.add(files.get(fileAt++));
+        }
+        if (!together.isEmpty()) {
+            thread.addView(artifactRow(together));
         }
         return fileAt;
     }
@@ -810,10 +966,16 @@ public class OrbActivity extends Activity implements Audio.Listener {
             return voiceBubble(m);
         }
         String kind = m.optString("kind");
-        String words = "photo".equals(kind) ? "📷 " + (m.has("name") ? m.optString("name") : "Photo attached")
-                : "file".equals(kind) ? (m.optString("mime").startsWith("video/") ? "🎬 " : "📎 ") + m.optString("name")
-                + (m.optLong("size") > 0 ? " · " + Artifact.size(m.optLong("size")) : "")
-                : m.optString("text");
+        if ("photo".equals(kind) || "file".equals(kind)) {
+            LinearLayout box = rightBox();
+            List<View> one = new ArrayList<>();
+            one.add(Cards.sent(this, m, null, null));
+            box.addView(Cards.row(this, one, true));
+            String status = status(m);
+            box.addView(status.isEmpty() ? footer(timeOf(m.optLong("at"))) : statusLine(status));
+            return box;
+        }
+        String words = m.optString("text");
         String status = status(m);
         LinearLayout box = rightBox();
         View bubble = bubbleMine(words);
@@ -948,8 +1110,9 @@ public class OrbActivity extends Activity implements Audio.Listener {
         long at = m.optLong("at");
         LinearLayout foot = footer();
         if (!words.isEmpty()) {
-            // the words show a few seconds after sending (to catch a mishearing), then fold away
-            boolean fresh = System.currentTimeMillis() - m.optLong("wordsAt") < WORDS_SHOWN_MS;
+            // the words stay folded: on demand only (the agent asks when a transcription looks wrong;
+            // the owner, 20/12/2026: "I don't want to see the transcript")
+            boolean fresh = false;
             if (fresh || unfolded.contains(at)) {
                 TextView said = small("“" + words + "”", Gravity.END);
                 said.setTextIsSelectable(!fresh);
@@ -1074,7 +1237,11 @@ public class OrbActivity extends Activity implements Audio.Listener {
         meta.setTextSize(12);
         words.addView(meta);
         card.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        card.setOnClickListener(v -> ArtifactActivity.open(this, a));
+        card.setOnClickListener(v -> { // the orb's files, oldest first, as the chat shows them
+            List<Artifact> sent = new ArrayList<>(artifacts);
+            java.util.Collections.reverse(sent);
+            ArtifactActivity.open(this, a, sent);
+        });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams((int) (getResources().getDisplayMetrics().widthPixels * 0.8),
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(8);
@@ -1503,6 +1670,9 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 JSONObject reply = Api.post(app, "/api/orbs/" + Api.enc(orbId) + "/text", body, "application/json", 30_000);
                 String r = reply.optString("result");
                 result = "sent".equals(r) || "note".equals(r) || "waking".equals(r) ? r : Api.describe(reply);
+                if (!reply.optString("noteId").isEmpty()) {
+                    Sent.put(app, orbId, at, "noteId", reply.optString("noteId"));
+                }
             } catch (Exception e) {
                 result = "Not sent: laptop unreachable";
             }
@@ -1523,10 +1693,23 @@ public class OrbActivity extends Activity implements Audio.Listener {
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
-        if (code != PICK_PHOTO || result != RESULT_OK || data == null || data.getData() == null) {
+        if (code != PICK_PHOTO || result != RESULT_OK || data == null) {
             return;
         }
-        Uri uri = data.getData();
+        List<Uri> picked = new ArrayList<>();
+        if (data.getClipData() != null) { // several at once
+            for (int i = 0; i < data.getClipData().getItemCount(); i++) {
+                picked.add(data.getClipData().getItemAt(i).getUri());
+            }
+        } else if (data.getData() != null) {
+            picked.add(data.getData());
+        }
+        for (Uri uri : picked) {
+            pick(uri);
+        }
+    }
+
+    private void pick(Uri uri) {
         String type = getContentResolver().getType(uri);
         String mime = type == null ? "application/octet-stream" : type;
         String name = "file";
@@ -1575,10 +1758,25 @@ public class OrbActivity extends Activity implements Audio.Listener {
                         out.write(buffer, 0, n);
                     }
                 }
+                JSONObject extra = new JSONObject(); // its preview, kept: its card shows it, now and later
+                String thumb = Cards.keepPreview(app, copy, mime, at, extra);
+                if (!thumb.isEmpty()) {
+                    Sent.put(app, orbId, at, "thumb", thumb);
+                }
+                if (extra.has("ms")) {
+                    Sent.put(app, orbId, at, "ms", extra.optLong("ms"));
+                }
+                ui.post(() -> {
+                    shown = "";
+                    redraw();
+                });
                 JSONObject reply = Api.upload(app, "/api/orbs/" + Api.enc(orbId) + "/file?name=" + Api.enc(name),
                         copy, mime, 300_000); // a video's frames and words take the laptop a moment
                 done = "attached".equals(reply.optString("result")) ? "attached"
                         : Api.describe(reply);
+                if (!reply.optString("noteId").isEmpty()) {
+                    Sent.put(app, orbId, at, "noteId", reply.optString("noteId")); // its ✕ removes it
+                }
             } catch (Exception e) {
                 done = "Not sent: laptop unreachable";
             } finally {

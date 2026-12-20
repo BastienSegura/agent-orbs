@@ -76,6 +76,22 @@ final class Sent {
         Api.prefs(c).edit().putString(key(id), all.toString()).apply();
     }
 
+    /** One more thing about a message: its note's id on the laptop, its preview, its length. */
+    static synchronized void put(Context c, String id, long at, String key, Object value) {
+        JSONArray all = json(c, id);
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject m = all.optJSONObject(i);
+            if (m != null && m.optLong("at") == at) {
+                try {
+                    m.put(key, value);
+                } catch (Exception ignored) {
+                    // left as it was
+                }
+            }
+        }
+        Api.prefs(c).edit().putString(key(id), all.toString()).apply();
+    }
+
     /** What a send's message ("Sent", "Queued…", a problem) is kept as. */
     static String result(String message) {
         if ("Sent".equals(message)) {

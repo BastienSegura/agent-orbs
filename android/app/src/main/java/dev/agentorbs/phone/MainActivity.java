@@ -566,7 +566,7 @@ public class MainActivity extends Activity implements Audio.Listener {
             ui.post(hideCard);
             return;
         }
-        showCard(orb(id), message, false, words == null || words.isEmpty() ? "" : "“" + words + "”", 5000);
+        showCard(orb(id), message, false, "", 5000); // what was understood stays out of sight
     }
 
     // the computer's address --------------------------------------------------------
@@ -684,7 +684,10 @@ public class MainActivity extends Activity implements Audio.Listener {
             summary.setText(preview);
             summary.setTextColor(!busy.isEmpty() ? Look.accent(MainActivity.this)
                     : news ? themed(R.attr.oText) : themed(R.attr.oSoft));
-            time.setText(Api.muted(MainActivity.this, orb.id) ? "🔕 " + when(orb.active) : when(orb.active));
+            time.setText(when(orb.active));
+            time.setCompoundDrawablesRelativeWithIntrinsicBounds( // a crossed bell, drawn, when muted
+                    Api.muted(MainActivity.this, orb.id) ? R.drawable.ic_muted : 0, 0, 0, 0);
+            time.setCompoundDrawablePadding(dp(4));
             View unread = cell.findViewById(R.id.unread); // not read yet: a dot in the orb's colour
             unread.setVisibility(news ? View.VISIBLE : View.GONE);
             if (news) {

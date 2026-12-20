@@ -447,7 +447,8 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
             except Exception:  # noqa: BLE001
                 log.exception("phone file for %s", sid)
                 return self._json(500, {"error": "failed"})
-            return self._json(200 if ok else 409, {"result": "attached" if ok else "refused"})
+            return self._json(200 if ok else 409, {"result": "attached" if ok else "refused",
+                                                   "noteId": server.call(manager.last_note_id, sid) if ok else ""})
 
         # routes ------------------------------------------------------------
         def do_GET(self) -> None:  # noqa: N802
@@ -538,6 +539,12 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                     return self._json(401, {"error": "pair this phone first"})
                 return self._upload(unquote(sent.group(1)))
             if path != "/api/pair" and not self._authorized():
+                try:  # a small body is read and dropped, so the refusal arrives cleanly; a big one never is
+                    length = int(self.headers.get("Content-Length") or 0)
+                    if 0 < length <= 65536:
+                        self.rfile.read(length)
+                except (ValueError, OSError):
+                    pass
                 return self._json(401, {"error": "pair this phone first"})
             try:
                 body = self._body(1024 if path == "/api/pair" else MAX_BODY)
@@ -593,6 +600,10 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                                                 "error": str(done.get("error") or "")[:300]})
                     time.sleep(0.5)
                 return self._json(200, {"result": "pending"})  # asked; the bridge hasn't answered yet
+            match = re.fullmatch(r"/api/orbs/([^/]+)/queued/([^/]+)/remove", path)
+            if match:  # one card of the queue removed on the phone
+                return self._json(200, {"result": server.call(manager.phone_remove_note, unquote(match.group(1)),
+                                                               unquote(match.group(2)))})
             if path == "/api/wake-all":  # every sleeping orb, one after the other
                 return self._json(200, {"result": "waking", "count": server.call(manager.phone_wake_all)})
             match = re.fullmatch(r"/api/orbs/([^/]+)/(wake|forget)", path)
@@ -621,16 +632,19 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                     keep_recording(audio, sid[:8])
                     keep = query.get("note") == "1"  # queued: kept for the next prompt, not sent
                     result = server.call(manager.phone_deliver, sid, text, len(audio) / STT_RATE, keep)
-                    return self._json(200, {"result": result, "text": text})
+                    noted = server.call(manager.last_note_id, sid) if result == "note" else ""
+                    return self._json(200, {"result": result, "text": text, "noteId": noted})
                 if what == "text":
                     data = json.loads(body or b"{}")
                     keep = data.get("note") is True  # queued: kept for the next prompt, not sent
-                    return self._json(200, {"result": server.call(manager.phone_deliver, sid,
-                                                                  str(data.get("text", "")), 0.0, keep)})
+                    result = server.call(manager.phone_deliver, sid, str(data.get("text", "")), 0.0, keep)
+                    noted = server.call(manager.last_note_id, sid) if result == "note" else ""
+                    return self._json(200, {"result": result, "noteId": noted})
                 kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                 ext = {"image/png": "png", "image/webp": "webp", "image/gif": "gif"}.get(kind, "jpg")
                 ok = server.call(manager.phone_attach, sid, body, ext)
-                return self._json(200 if ok else 409, {"result": "attached" if ok else "refused"})
+                return self._json(200 if ok else 409, {"result": "attached" if ok else "refused",
+                                                   "noteId": server.call(manager.last_note_id, sid) if ok else ""})
             except TimeoutError:
                 return self._json(503, {"error": "the orb app is busy"})
             except Exception:  # noqa: BLE001

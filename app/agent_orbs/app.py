@@ -1037,6 +1037,7 @@ class Manager(QObject):
         log.info("note kept for %s", sid)
 
     _last_note = 0  # note names keep their order, even several within a millisecond
+    _note_ids: dict[str, str] = {}  # each orb's newest note: the phone keeps it, to remove it from the queue later
 
     @classmethod
     def _write_note(cls, sid: str, item: dict) -> None:
@@ -1044,7 +1045,26 @@ class Manager(QObject):
         folder.mkdir(parents=True, exist_ok=True)
         now = max(int(time.time() * 1000), cls._last_note + 1)
         cls._last_note = now
-        write_json(folder / f"{now}-{uuid.uuid4().hex[:6]}.json", {**item, "at": now})
+        name = f"{now}-{uuid.uuid4().hex[:6]}"
+        write_json(folder / f"{name}.json", {**item, "at": now})
+        cls._note_ids[sid] = name
+
+    def last_note_id(self, sid: str) -> str:
+        """The note just written for this orb (what the phone sent and the queue kept)."""
+        return self._note_ids.get(sid, "")
+
+    def phone_remove_note(self, sid: str, note_id: str) -> str:
+        """One thing queued for the next prompt, removed from the phone (its card's ✕)."""
+        if not re.fullmatch(r"\d{10,16}-[0-9a-f]{6}", note_id):
+            return "gone"
+        path = paths.NOTES / sid / f"{note_id}.json"
+        if not path.is_file():
+            return "gone"  # it went with a prompt meanwhile, or was cleared
+        path.unlink(missing_ok=True)
+        log.info("phone: removed a queued note of %s", sid)
+        if sid in self.orbs:
+            self._refresh(sid)
+        return "removed"
 
     def note_count(self, sid: str) -> int:
         return len(self.staged(sid))

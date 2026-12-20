@@ -27,6 +27,7 @@ final class Updater {
     // to make Android ask to confirm). After that, a tap means it got stuck: it is dropped and started
     // again, rather than ignoring taps for two minutes (19/12/2026, a screen recording of exactly that).
     private static volatile long committedAt;
+    static volatile int currentSession = -1; // the install the last tap started: only its failure is worth a word
     private static final long GRACE_MS = 15_000;
     static volatile Intent pendingConfirm; // Android's "Update?" screen, if it couldn't show by itself
 
@@ -145,6 +146,7 @@ final class Updater {
                 OrbsApp.report(a, "update: tapped on version " + installed(a) + ", installing version " + offered
                         + (dropped > 0 ? " (" + dropped + " earlier install(s) left waiting dropped)" : ""));
                 int id = installer.createSession(params);
+                currentSession = id;
                 try (PackageInstaller.Session session = installer.openSession(id)) {
                     try (OutputStream out = session.openWrite("orbs.apk", 0, reply.body.length)) {
                         out.write(reply.body);

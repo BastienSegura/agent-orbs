@@ -141,7 +141,7 @@ def test_speech_and_text_go_like_dictation(server, manager, monkeypatch):
     pcm = (np.sin(np.linspace(0, 3000, RATE)) * 8000).astype(np.int16).tobytes()
     status, body, _ = ask(server, "POST", "/api/orbs/p1/say", pcm, token=token, kind="application/octet-stream")
     data = json.loads(body)
-    assert status == 200 and data == {"result": "sent", "text": "check the $orb bank"}
+    assert status == 200 and data == {"result": "sent", "text": "check the $orb bank", "noteId": ""}
     assert "check the $orb bank" in (paths.INBOX / "p1.json").read_text(encoding="utf-8")
     (paths.INBOX / "p1.json").unlink()
     write_session("p1", working=True, notes=True)  # it works now: a note
@@ -752,3 +752,20 @@ def test_a_second_new_orb_through_the_same_orb_waits_its_turn(manager, tmp_path)
     asked = json.loads((paths.REQUESTS / "h9.json").read_text(encoding="utf-8"))
     assert asked["name"] == "One" and asked["at"] > 0
     (paths.REQUESTS / "h9.json").unlink()
+
+
+def test_a_queued_note_can_be_removed_from_the_phone(server, manager):
+    """Each thing queued from the phone comes back with its note's id; its card's ✕ removes it."""
+    token = paired(server)
+    write_session("r1", working=True, notes=True)
+    manager._poll()
+    reply = json.loads(ask(server, "POST", "/api/orbs/r1/text", json.dumps({"text": "Also this"}).encode(), token=token)[1])
+    assert reply["result"] == "note" and reply["noteId"]
+    assert [i["text"] for _p, i in manager.staged("r1")] == ["Also this"]
+    gone = f"/api/orbs/r1/queued/{reply['noteId']}/remove"
+    assert json.loads(ask(server, "POST", gone, b"{}", token=token)[1])["result"] == "removed"
+    assert manager.staged("r1") == []
+    assert json.loads(ask(server, "POST", gone, b"{}", token=token)[1])["result"] == "gone"
+    bad = "/api/orbs/r1/queued/..%2F..%2Fconfig/remove"
+    assert ask(server, "POST", bad, b"{}", token=token)[0] in (200, 404)
+    assert json.loads(ask(server, "POST", "/api/orbs/r1/queued/nope/remove", b"{}", token=token)[1])["result"] == "gone"

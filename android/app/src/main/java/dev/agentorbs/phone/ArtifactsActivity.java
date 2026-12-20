@@ -199,11 +199,14 @@ public class ArtifactsActivity extends Activity {
         return t;
     }
 
+    private final List<Artifact> shownOrder = new ArrayList<>(); // the files as listed, top to bottom
+
     private void drawList() {
         list.removeAllViews();
         // day -> orb -> files; the newest-first list gives every order: days, then within a
         // day the orb that sent the latest, then each orb's files
         Map<String, Map<String, List<Artifact>>> days = new LinkedHashMap<>();
+        shownOrder.clear();
         int shown = 0;
         for (Artifact a : all) {
             if (!filter.isEmpty() && !filter.equals(a.orb)) {
@@ -224,6 +227,7 @@ public class ArtifactsActivity extends Activity {
                 }
                 for (Artifact a : files) {
                     list.addView(row(a));
+                    shownOrder.add(a);
                 }
             }
         }
@@ -280,7 +284,7 @@ public class ArtifactsActivity extends Activity {
         String when = new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(a.at));
         words.addView(text(when + " · " + Artifact.size(a.size), 12, R.attr.oFaint));
         row.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        row.setOnClickListener(v -> ArtifactActivity.open(this, a));
+        row.setOnClickListener(v -> ArtifactActivity.open(this, a, shownOrder)); // a swipe goes on through the list
         return row;
     }
 
@@ -292,11 +296,18 @@ public class ArtifactsActivity extends Activity {
         bg.setCornerRadius(px * 0.22f);
         box.setBackground(bg);
         box.setClipToOutline(true);
-        TextView mark = new TextView(c);
-        mark.setText(a.icon());
-        mark.setTextSize(TypedValue.COMPLEX_UNIT_PX, px * 0.42f);
+        TextView mark = new TextView(c); // its kind on a page drawn: PDF, MP4, ZIP… (no emoji)
+        String ext = a.name.contains(".") ? a.name.substring(a.name.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT) : "FILE";
+        mark.setText(ext.length() > 4 ? ext.substring(0, 4) : ext);
+        mark.setTextSize(TypedValue.COMPLEX_UNIT_PX, px * 0.16f);
+        mark.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        mark.setTextColor(Look.accent(c));
         mark.setGravity(Gravity.CENTER);
-        box.addView(mark, new FrameLayout.LayoutParams(px, px));
+        GradientDrawable sheet = new GradientDrawable();
+        sheet.setColor(0xFFFFFFFF);
+        sheet.setCornerRadius(px * 0.06f);
+        mark.setBackground(sheet);
+        box.addView(mark, new FrameLayout.LayoutParams((int) (px * 0.46f), (int) (px * 0.6f), Gravity.CENTER));
         if ("image".equals(a.kind)) {
             ImageView image = new ImageView(c);
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);

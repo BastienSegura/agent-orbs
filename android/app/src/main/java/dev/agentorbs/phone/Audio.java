@@ -753,6 +753,9 @@ final class Audio {
                         "application/octet-stream", 180_000 + audio.length / 32); // + the message's length: read in full first
                 words = reply.optString("text");
                 message = Api.describe(reply);
+                if (!reply.optString("noteId").isEmpty()) {
+                    Sent.put(context, id, at, "noteId", reply.optString("noteId")); // its card's ✕ removes it
+                }
             } catch (Exception e) {
                 message = "Not sent: laptop unreachable";
             }

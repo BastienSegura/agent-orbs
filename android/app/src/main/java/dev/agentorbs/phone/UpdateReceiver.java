@@ -35,6 +35,12 @@ public class UpdateReceiver extends BroadcastReceiver {
             }
         } else if (status == PackageInstaller.STATUS_SUCCESS) {
             Updater.pendingConfirm = null;
+        } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED || session != Updater.currentSession) {
+            // an install left waiting from before, dropped by the app itself before a new one (or at its
+            // start): nothing went wrong, nothing to say (it used to pop up over other apps, 20/12/2026)
+            if (session == Updater.currentSession) {
+                Updater.installEnded();
+            }
         } else {
             Updater.installEnded();
             String why = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);

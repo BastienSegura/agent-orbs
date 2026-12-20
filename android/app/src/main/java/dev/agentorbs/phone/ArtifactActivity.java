@@ -66,6 +66,10 @@ public class ArtifactActivity extends Activity {
     private int videoAt = -1; // where the video was when the screen was left, or -1
     private boolean videoWasPlaying;
     private Artifact artifact;
+    private List<Artifact> around = new java.util.ArrayList<>(); // what a sideways swipe goes through
+    private TextView nameView;
+    private ZoomImageView zoomView; // the picture shown, if any
+    private android.view.GestureDetector swipes;
     private FrameLayout body;
     private TextView sub;
     private MediaPlayer player;
@@ -74,6 +78,17 @@ public class ArtifactActivity extends Activity {
     private SeekBar seek;
     private TextView clock;
     private TextView playButton;
+
+    /**
+     * The files around the one opened, in the order the screen that opened it shows them (a chat's,
+     * or the Artifacts list): a sideways swipe goes to the next or the previous one, as in a gallery.
+     */
+    static List<Artifact> browse = new java.util.ArrayList<>();
+
+    static void open(Context c, Artifact a, List<Artifact> around) {
+        browse = new java.util.ArrayList<>(around);
+        open(c, a);
+    }
 
     static void open(Context c, Artifact a) {
         JSONObject json = new JSONObject();
@@ -124,6 +139,24 @@ public class ArtifactActivity extends Activity {
         sub.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(sub);
         bar.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        nameView = name;
+        around = browse;
+        browse = new java.util.ArrayList<>();
+        swipes = new android.view.GestureDetector(this, new android.view.GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onFling(android.view.MotionEvent e1, android.view.MotionEvent e2, float vx, float vy) {
+                if (e1 == null || artifact == null || around.size() < 2 || (zoomView != null && zoomView.zoomed())) {
+                    return false;
+                }
+                float dx = e2.getX() - e1.getX();
+                if (Math.abs(dx) < dp(80) || Math.abs(vx) < Math.abs(vy) * 1.5f) {
+                    return false; // a scroll up or down (a PDF, a text), not a swipe
+                }
+                int at = indexOf(artifact);
+                switchTo(dx < 0 ? at + 1 : at - 1);
+                return true;
+            }
+        });
         bar.addView(pill("Open with", v -> handOver(false)));
         bar.addView(pill("Share", v -> handOver(true)));
         root.addView(bar);
@@ -182,6 +215,51 @@ public class ArtifactActivity extends Activity {
             videoAt = video.getCurrentPosition();
             video.pause();
         }
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        if (swipes != null && swipes.onTouchEvent(ev)) {
+            ev.setAction(android.view.MotionEvent.ACTION_CANCEL); // the swipe was ours: the views below let go
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    private int indexOf(Artifact a) {
+        for (int i = 0; i < around.size(); i++) {
+            if (around.get(i).id.equals(a.id)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** The next (or previous) file, in place: what played stops, the new one shows. */
+    private void switchTo(int i) {
+        if (i < 0 || i >= around.size()) {
+            return;
+        }
+        ui.removeCallbacks(tick);
+        if (player != null) {
+            player.release();
+            player = null;
+        }
+        if (video != null) {
+            video.stopPlayback();
+            video = null;
+        }
+        videoAt = -1;
+        if (pdf != null) {
+            PdfRenderer open = pdf;
+            ParcelFileDescriptor fd = pdfFd;
+            pdf = null;
+            Tasks.run(io, () -> closePdf(open, fd)); // after the pages still being drawn
+            pageCache.evictAll();
+        }
+        zoomView = null;
+        body.setBackgroundColor(Color.TRANSPARENT);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        show(nameView, around.get(i));
     }
 
     @Override
@@ -325,6 +403,7 @@ public class ArtifactActivity extends Activity {
                 }
                 body.removeAllViews();
                 ZoomImageView view = new ZoomImageView(this);
+                zoomView = view;
                 view.setBackgroundColor(Color.BLACK);
                 body.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 view.setImageBitmap(shown);

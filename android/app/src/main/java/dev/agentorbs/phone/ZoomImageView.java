@@ -18,6 +18,11 @@ public class ZoomImageView extends ImageView {
     private final GestureDetector gestures;
     private float base = 1f; // the scale that fits the image to the view
     private float zoom = 1f; // on top of it
+
+    /** Zoomed in: a sideways drag moves the picture, it doesn't go to the next file. */
+    boolean zoomed() {
+        return zoom > 1.05f;
+    }
     private int imageW;
     private int imageH;
 

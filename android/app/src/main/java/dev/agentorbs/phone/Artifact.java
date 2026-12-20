@@ -95,23 +95,6 @@ final class Artifact {
         return Api.base(c) + "/api/artifacts/" + Api.enc(id) + "/file";
     }
 
-    String icon() {
-        switch (kind) {
-            case "image":
-                return "🖼";
-            case "audio":
-                return "🎵";
-            case "video":
-                return "🎬";
-            case "pdf":
-                return "📄";
-            case "text":
-                return "📝";
-            default:
-                return "📦";
-        }
-    }
-
     String what() {
         switch (kind) {
             case "image":
