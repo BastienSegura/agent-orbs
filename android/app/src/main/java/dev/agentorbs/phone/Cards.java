@@ -37,7 +37,13 @@ final class Cards {
     static final int H = 114;
 
     /** Pictures kept on the phone for cards (a sent photo's preview), by path. */
-    private static final android.util.LruCache<String, Bitmap> KEPT = new android.util.LruCache<>(80);
+    private static final android.util.LruCache<String, Bitmap> KEPT = new android.util.LruCache<String, Bitmap>(
+            (int) Math.min(48L << 20, Runtime.getRuntime().maxMemory() / 8)) { // by their size: a sharp one weighs more
+        @Override
+        protected int sizeOf(String key, Bitmap b) {
+            return b.getByteCount();
+        }
+    };
 
     private Cards() {
     }
@@ -55,6 +61,52 @@ final class Cards {
             }
         }
         return hit;
+    }
+
+    /**
+     * A picture sent from the phone, sharp at about `side` px on its long side: from the full picture kept on the
+     * phone when there is one (else its small preview), decoded once.
+     */
+    static Bitmap sharp(JSONObject m, int side) {
+        String path = m.optString("view");
+        if (path.isEmpty() || !new File(path).isFile()) {
+            return kept(m.optString("thumb"));
+        }
+        String key = path + "@" + side;
+        Bitmap hit = KEPT.get(key);
+        if (hit == null) {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, opts);
+            int sample = 1;
+            while (Math.max(opts.outWidth, opts.outHeight) / (sample * 2) >= side) {
+                sample *= 2;
+            }
+            opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            hit = BitmapFactory.decodeFile(path, opts);
+            if (hit == null) {
+                return kept(m.optString("thumb"));
+            }
+            KEPT.put(key, hit);
+        }
+        return hit;
+    }
+
+    /** A picture's own width and height (its full copy's, else its preview's); {1, 1} if unknown. */
+    private static int[] shapeOf(JSONObject m) {
+        for (String key : new String[]{"view", "thumb"}) {
+            String path = m.optString(key);
+            if (!path.isEmpty() && new File(path).isFile()) {
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(path, opts);
+                if (opts.outWidth > 0 && opts.outHeight > 0) {
+                    return new int[]{opts.outWidth, opts.outHeight};
+                }
+            }
+        }
+        return new int[]{1, 1};
     }
 
     static int dp(Activity a, float v) {
@@ -199,10 +251,15 @@ final class Cards {
 
     /** A photo or a video as a tile: its preview kept on the phone (a video: a play mark and its length). */
     private static FrameLayout mediaTile(Activity a, JSONObject m, float radiusDp) {
+        return mediaTile(a, m, radiusDp, 0);
+    }
+
+    /** sharpPx: shown big, from the full picture at about this many px (0: its small preview is enough). */
+    private static FrameLayout mediaTile(Activity a, JSONObject m, float radiusDp, int sharpPx) {
         FrameLayout tile = new FrameLayout(a);
         tile.setBackground(roundRect(Look.color(a, R.attr.oTileA), dp(a, radiusDp)));
         tile.setClipToOutline(true);
-        Bitmap thumb = kept(m.optString("thumb"));
+        Bitmap thumb = sharpPx > 0 ? sharp(m, sharpPx) : kept(m.optString("thumb"));
         if (thumb != null) {
             ImageView view = new ImageView(a);
             view.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -350,7 +407,8 @@ final class Cards {
     }
 
     /**
-     * What went with a prompt, in one light frame across the width, right above it: the first picture big at
+     * What went with a prompt, right above it. A few (up to four, three pictures at most): each at its own size
+     * (loose). More: in one light frame across the width: the first picture big at
      * the left, the voice messages, typed words and documents stacked beside it, the next picture under them,
      * any more in rows below. Without pictures, the pills stacked; without pills, the pictures in rows.
      */
@@ -359,6 +417,9 @@ final class Cards {
         List<JSONObject> pills = new java.util.ArrayList<>();
         for (JSONObject m : items) {
             (isMedia(m) && !"voice".equals(m.optString("kind")) ? media : pills).add(m);
+        }
+        if (media.size() <= 3 && items.size() <= 4) {
+            return loose(a, media, pills, tapOf); // a few: each at its own size; the frame is for many
         }
         LinearLayout frame = new LinearLayout(a);
         frame.setOrientation(LinearLayout.VERTICAL);
@@ -422,6 +483,88 @@ final class Cards {
             tileRows(a, frame, media, 2, 3, 104, tapOf); // any more: in rows of three under all of it
         }
         return frame;
+    }
+
+    /**
+     * A few things that went with a prompt, at your side, each at its own size, with no frame (as WhatsApp
+     * shows them): one picture in its own shape, sharp; two or three side by side; voice messages, words and
+     * documents at a natural width, one under the other.
+     */
+    private static View loose(Activity a, List<JSONObject> media, List<JSONObject> pills,
+                              java.util.function.Function<JSONObject, View.OnClickListener> tapOf) {
+        LinearLayout column = new LinearLayout(a);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setGravity(Gravity.END);
+        if (media.size() == 1) {
+            JSONObject m = media.get(0);
+            int[] shape = shapeOf(m);
+            float aspect = shape[0] / (float) shape[1];
+            int maxW = dp(a, 240), maxH = dp(a, 300);
+            int w, h;
+            if (aspect >= 1) { // wide: as wide as allowed, its height follows
+                w = maxW;
+                h = Math.max(dp(a, 110), Math.round(w / aspect));
+            } else { // tall (a screenshot): as tall as allowed, its width follows
+                h = maxH;
+                w = Math.min(maxW, Math.max(dp(a, 120), Math.round(h * aspect)));
+            }
+            FrameLayout tile = mediaTile(a, m, 15, Math.max(w, h));
+            View.OnClickListener tap = tapOf.apply(m);
+            if (tap != null) {
+                tile.setOnClickListener(tap);
+            }
+            FrameLayout bubble = bubble(a); // in your bubble's colour, as WhatsApp frames a photo: a light one shows
+            bubble.addView(tile, new FrameLayout.LayoutParams(w, h));
+            column.addView(bubble, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT)); // only as wide as the picture, at your side
+        } else if (media.size() > 1) {
+            LinearLayout row = new LinearLayout(a);
+            int side = dp(a, media.size() == 2 ? 132 : 104);
+            for (int k = 0; k < media.size(); k++) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(side, side);
+                if (k > 0) {
+                    lp.setMarginStart(dp(a, GAP));
+                }
+                row.addView(tileIn(a, media.get(k), tapOf), lp);
+            }
+            FrameLayout bubble = bubble(a);
+            bubble.addView(row);
+            column.addView(bubble, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        for (JSONObject m : pills) {
+            String kind = m.optString("kind");
+            View v;
+            int width = ViewGroup.LayoutParams.WRAP_CONTENT;
+            if ("voice".equals(kind)) {
+                v = voicePill(a, m, 40, true);
+                width = dp(a, 220);
+            } else if ("text".equals(kind)) {
+                TextView words = textPill(a, m, 40, 3);
+                words.setMaxWidth(dp(a, 260));
+                v = words;
+            } else {
+                v = filePill(a, m, 40);
+            }
+            View.OnClickListener tap = tapOf.apply(m);
+            if (tap != null) {
+                v.setOnClickListener(tap);
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (column.getChildCount() > 0) {
+                lp.topMargin = dp(a, GAP);
+            }
+            column.addView(v, lp);
+        }
+        return column;
+    }
+
+    /** A thin frame in your bubble's colour around pictures you sent. */
+    private static FrameLayout bubble(Activity a) {
+        FrameLayout bubble = new FrameLayout(a);
+        bubble.setBackground(roundRect(Look.color(a, R.attr.oBubbleMe), dp(a, 18)));
+        bubble.setPadding(dp(a, 3), dp(a, 3), dp(a, 3), dp(a, 3));
+        return bubble;
     }
 
     /** Runs once the row is laid out, before it is drawn: a scroll then lands where it should, unseen. */
@@ -700,7 +843,7 @@ final class Cards {
                 android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
                 try {
                     r.setDataSource(file.getPath());
-                    bitmap = r.getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 480, 480);
+                    bitmap = r.getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 720, 720);
                     String ms = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);
                     if (ms != null) {
                         extra.put("ms", Long.parseLong(ms));

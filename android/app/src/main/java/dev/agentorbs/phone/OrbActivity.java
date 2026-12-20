@@ -1090,7 +1090,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         if (cards.isEmpty()) {
             return false;
         }
-        View box = Cards.bag(this, new ArrayList<>(cards), this::tapOn); // one light frame, across the width
+        View box = Cards.bag(this, new ArrayList<>(cards), this::tapOn); // a few loose at your side, many in a frame
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(12);
@@ -1896,6 +1896,11 @@ public class OrbActivity extends Activity implements Audio.Listener {
             // shown when the answer comes
         }
         text.setText("");
+        android.view.inputmethod.InputMethodManager keyboard = getSystemService(android.view.inputmethod.InputMethodManager.class);
+        if (keyboard != null) { // sent: the keyboard goes, the chat shows whole
+            keyboard.hideSoftInputFromWindow(text.getWindowToken(), 0);
+        }
+        text.clearFocus();
         followSent();
         android.content.Context app = getApplicationContext();
         String orbId = id;
