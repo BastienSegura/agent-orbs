@@ -14,7 +14,7 @@ import android.content.Intent;
  * notification says the update is in, to open the app again with a tap.
  */
 public class UpdatedReceiver extends BroadcastReceiver {
-    static final String CHANNEL = "updates";
+    static final String CHANNEL = "updated"; // no badge on the app's icon: only an unread chat counts
     static final int ID = 3;
 
     @Override
@@ -27,7 +27,10 @@ public class UpdatedReceiver extends BroadcastReceiver {
         if (nm == null) {
             return;
         }
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Updates", NotificationManager.IMPORTANCE_DEFAULT));
+        nm.deleteNotificationChannel("updates"); // before 0.55: its notification counted on the badge
+        NotificationChannel channel = new NotificationChannel(CHANNEL, "Updates", NotificationManager.IMPORTANCE_DEFAULT);
+        channel.setShowBadge(false);
+        nm.createNotificationChannel(channel);
         String name = ((OrbsApp) context.getApplicationContext()).version().split(" ")[0];
         PendingIntent open = PendingIntent.getActivity(context, 11, new Intent(context, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);

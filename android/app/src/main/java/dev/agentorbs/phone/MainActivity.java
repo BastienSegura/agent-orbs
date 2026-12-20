@@ -249,12 +249,6 @@ public class MainActivity extends Activity implements Audio.Listener {
                     if (archivedMode) {
                         update.setVisibility(View.GONE);
                     }
-                    long newest = 0; // a dot on Artifacts while one came that wasn't looked at
-                    for (Orb o : orbs) {
-                        newest = Math.max(newest, o.artifact == null ? 0 : o.artifact.at);
-                    }
-                    findViewById(R.id.artifacts_new).setVisibility(
-                            newest > Api.prefs(this).getLong("artifacts-seen", 0) ? View.VISIBLE : View.GONE);
                 });
             } catch (Exception e) {
                 ui.post(() -> {

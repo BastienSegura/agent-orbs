@@ -66,7 +66,6 @@ public class WatchService extends Service {
     // from the new answer until its voice has been spoken (five minutes at most).
     private static final long AWAKE_MS = 5 * 60_000;
     private PowerManager.WakeLock awake;
-    private final Map<String, String> sentSeen = new HashMap<>(); // orb id → the newest artifact already known
 
     static void start(Context c) {
         if (Api.base(c).isEmpty()) {
@@ -144,6 +143,15 @@ public class WatchService extends Service {
         nm.createNotificationChannel(watch);
         nm.createNotificationChannel(answers);
         nm.createNotificationChannel(new NotificationChannel(RECORDING, "Recording a message", NotificationManager.IMPORTANCE_LOW));
+        // only an unread chat notifies: a file the orb sends shows in its chat, which its answer
+        // then announces; what earlier versions posted for files goes (it kept the app's badge up)
+        for (android.service.notification.StatusBarNotification shown : nm.getActiveNotifications()) {
+            CharSequence title = shown.getNotification().extras.getCharSequence(Notification.EXTRA_TITLE);
+            if (ANSWERS.equals(shown.getNotification().getChannelId()) && title != null
+                    && title.toString().contains(" sent you ")) {
+                nm.cancel(shown.getTag(), shown.getId());
+            }
+        }
         floats = new Floats(this);
     }
 
@@ -230,11 +238,6 @@ public class WatchService extends Service {
                         fetchAhead(orb, false); // already new when the link started: its voice comes too, quietly
                     } else if (last == null) {
                         cancel(orb.id); // heard meanwhile (the link was down): its notification goes
-                    }
-                    String sent = orb.artifact == null ? "" : orb.artifact.id;
-                    String knew = sentSeen.put(orb.id, sent);
-                    if (last != null && !sent.isEmpty() && !sent.equals(knew)) {
-                        notifyArtifact(orb, orb.artifact);
                     }
                     if (last != null && orb.hasNews() && !orb.state.equals(before)) {
                         if ("new".equals(orb.state) && !orb.voice.isEmpty()) {
@@ -443,29 +446,6 @@ public class WatchService extends Service {
         }
         announced.put(orb.id, voiceReady ? orb.voice + "|ready" : orb.voice);
         notifyOrb(now, voiceReady && orb.voice.equals(told)); // "Voice ready" only as the quiet second word
-    }
-
-    /** A file the orb sent: a tap opens it. Not while its chat is open (it shows there), nor when muted. */
-    private void notifyArtifact(Orb orb, Artifact a) {
-        if (Api.muted(this, orb.id) || orb.id.equals(chatOpen)) {
-            return;
-        }
-        PendingIntent tap = PendingIntent.getActivity(this, notificationId("artifact|" + a.id),
-                ArtifactActivity.intent(this, a.id), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        String body = a.caption.isEmpty() ? a.name : a.caption + " · " + a.name;
-        Notification n = new Notification.Builder(this, ANSWERS)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setColor(orb.colors[1])
-                .setContentTitle(orb.title + " sent you " + a.what())
-                .setContentText(body)
-                .setStyle(new Notification.BigTextStyle().bigText(body))
-                .setAutoCancel(true)
-                .setContentIntent(tap)
-                .build();
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        if (nm != null) {
-            nm.notify(notificationId("artifact|" + a.id), n);
-        }
     }
 
     private void notifyOrb(Orb orb, boolean voiceReady) {

@@ -148,11 +148,6 @@ public class ArtifactsActivity extends Activity {
 
     private void show(List<Artifact> found) {
         all = found;
-        long newest = 0;
-        for (Artifact a : found) {
-            newest = Math.max(newest, a.at);
-        }
-        Api.prefs(this).edit().putLong("artifacts-seen", newest).apply(); // the main screen's dot goes
         drawChips();
         drawList();
     }

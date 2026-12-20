@@ -388,7 +388,7 @@ async function registerTool($: Engine): Promise<void> {
   const send = await $.tool.register({
     name: SEND,
     description:
-      "Sends a file from this computer to the user's phone (the Orbs app): an image, audio, video, PDF, text or any document. It shows in this orb's chat and the app's Artifacts list, with a notification, wherever the user is. Use it when the user asks to see or hear something that is on this computer, or when you made something worth showing them (a chart, a recording, an export). One file per call, up to 200 MB; zip a folder first.",
+      "Sends a file from this computer to the user's phone (the Orbs app): an image, audio, video, PDF, text or any document. It shows in this orb's chat and the app's Artifacts list, wherever the user is; it brings no notification of its own (your answer announces the chat). Use it when the user asks to see or hear something that is on this computer, or when you made something worth showing them (a chart, a recording, an export). One file per call, up to 200 MB; zip a folder first.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -911,7 +911,7 @@ export const register: Register = on => {
     const title = S.name || S.modelTitle
     const meta = { id, sid: S.sid, title, name, file: stored, caption, size, at: now, source: path }
     await $.fs.write(file('artifacts', `${id}.json`), JSON.stringify(meta, null, 1)) // last: the app now takes it
-    return { result: `Sent to the phone: ${name}. It shows in this orb's chat and the Artifacts list, with a notification.` }
+    return { result: `Sent to the phone: ${name}. It shows in this orb's chat and the Artifacts list.` }
   })
 
   on('session.end', async ($, e, next) => {
