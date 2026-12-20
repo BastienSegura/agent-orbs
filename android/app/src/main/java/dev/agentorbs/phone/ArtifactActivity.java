@@ -172,7 +172,7 @@ public class ArtifactActivity extends Activity {
         });
         root.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
-        MiniPlayer.install(this, "");
+        MiniPlayer.install(this, "").glass(); // over a file: glass, the file showing through
 
         String json = getIntent().getStringExtra(EXTRA_JSON);
         String id = getIntent().getStringExtra(EXTRA_ID);
