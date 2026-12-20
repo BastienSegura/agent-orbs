@@ -20,6 +20,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -108,7 +109,15 @@ public class ArtifactsActivity extends Activity {
                 List<Artifact> found = Artifact.list(this, null);
                 ui.post(() -> show(found));
             } catch (Exception e) {
-                ui.post(() -> empty.setText("The laptop can't be reached"));
+                List<Artifact> saved = Artifact.saved(this, null); // as last listed: those kept on the phone open
+                ui.post(() -> {
+                    show(saved);
+                    if (saved.isEmpty()) {
+                        empty.setText("The laptop can't be reached");
+                    } else {
+                        Toast.makeText(this, "The laptop can't be reached: the list as last saved", Toast.LENGTH_SHORT).show();
+                    }
+                });
             }
         });
     }

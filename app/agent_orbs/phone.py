@@ -474,6 +474,8 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 return self._json(200, self._orbs(self.path.split("?", 1)[1] if "?" in self.path else ""))
             if path == "/api/palettes":
                 return self._json(200, {"palettes": server.call(manager.phone_palettes)})
+            if path == "/api/folders":  # where a new orb may start: the orbs' folders, the latest first
+                return self._json(200, {"folders": server.call(manager.phone_folders)})
             if path == "/api/artifacts":  # what the orbs sent, newest first (?orb=<id>: one orb's)
                 query = dict(p.split("=", 1) for p in (self.path.split("?", 1)[1] if "?" in self.path else "").split("&") if "=" in p)
                 return self._json(200, {"artifacts": server.call(manager.phone_artifacts, unquote(query.get("orb", "")))})
@@ -555,6 +557,22 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 else:
                     result = server.call(manager.phone_clear_notes, sid)
                 return self._json(200, {"result": result})
+            if path == "/api/orbs/new":  # a new session with its own orb: started by an awake orb's bridge
+                data = json.loads(body or b"{}") if body else {}
+                asked = server.call(manager.phone_new_orb, str(data.get("folder", "")), str(data.get("name", "")),
+                                    str(data.get("text", "")))
+                if asked.get("result") != "asked":
+                    return self._json(200, asked)
+                # the bridge looks every second; a sleeping one first wakes (about ten seconds)
+                until = time.monotonic() + (90 if asked.get("waking") else 45)
+                while time.monotonic() < until:
+                    done = manager.new_orb_outcome(asked["host"], asked["id"])
+                    if done is not None:
+                        log.info("phone: new orb %s", "started" if done.get("ok") else f"not started: {done.get('error')}")
+                        return self._json(200, {"result": "started" if done.get("ok") else "failed",
+                                                "error": str(done.get("error") or "")[:300]})
+                    time.sleep(0.5)
+                return self._json(200, {"result": "pending"})  # asked; the bridge hasn't answered yet
             if path == "/api/wake-all":  # every sleeping orb, one after the other
                 return self._json(200, {"result": "waking", "count": server.call(manager.phone_wake_all)})
             match = re.fullmatch(r"/api/orbs/([^/]+)/(wake|forget)", path)

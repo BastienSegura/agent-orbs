@@ -667,3 +667,48 @@ def test_a_video_comes_with_its_frames_and_what_is_said_in_it(tmp_path):
     assert note["video"] and note["kind"] == "file"
     assert "its frames, one every 1 s (3)" in note["line"] and len(list((tmp_path / "screen.mp4-frames").glob("*.jpg"))) == 3
     assert 'what is said in it: "look at the list"' in note["line"] and heard and heard[0] > 16000 * 2
+
+
+def test_a_new_orb_asked_from_the_phone_is_started_by_an_awake_orb(server, manager, tmp_path, monkeypatch):
+    """The Claude app starts sessions only from one of its own: an awake orb's bridge gets the
+    request, starts the session and reports back; the phone hears how it went."""
+    token = paired(server)
+    records = tmp_path / "claude-code-sessions"
+    (records / "acct" / "org").mkdir(parents=True)
+    other = tmp_path / "other"
+    other.mkdir()
+    (records / "acct" / "org" / "local_y1.json").write_text(json.dumps(
+        {"sessionId": "local_y1", "cwd": str(other), "lastActivityAt": 5000}), encoding="utf-8")
+    (records / "acct" / "org" / "local_y2.json").write_text(json.dumps(  # the Claude app's own scratch folder
+        {"sessionId": "local_y2", "cwd": str(tmp_path / "Claude-Data" / "scratch"), "lastActivityAt": 9000}),
+        encoding="utf-8")
+    monkeypatch.setattr(wake, "claude_data_roots", lambda: [records])
+    work = tmp_path / "proj"
+    work.mkdir()
+    (paths.JOINED / "h2.json").write_text(json.dumps({"id": "h2", "cwd": str(work)}), encoding="utf-8")
+    folders = json.loads(ask(server, "GET", "/api/folders", token=token)[1])["folders"]
+    assert {"path": str(work), "name": "proj"} in folders and {"path": str(other), "name": "other"} in folders
+    assert not any("Claude-Data" in f["path"] for f in folders)
+    # no awake orb can start one, and none sleeps with a thread to reopen
+    (paths.JOINED / "h2.json").unlink()
+    manager._threads_at = -1e9
+    body = json.dumps({"folder": str(work), "name": "Taxes", "text": "Sort my receipts"}).encode()
+    assert json.loads(ask(server, "POST", "/api/orbs/new", body, token=token)[1])["result"] == "no host"
+    write_session("h1", working=False, notes=True, app="Claude", starts=True)
+    manager._poll()
+
+    def bridge():  # the awake orb's bridge: takes the request, starts the session, reports back
+        request = paths.REQUESTS / "h1.json"
+        for _ in range(200):
+            if request.exists():
+                asked = json.loads(request.read_text(encoding="utf-8"))
+                assert asked["folder"] == str(work) and asked["name"] == "Taxes" and asked["text"] == "Sort my receipts"
+                request.unlink()
+                (paths.REQUESTS / "h1.done.json").write_text(json.dumps({"id": asked["id"], "ok": True}), encoding="utf-8")
+                return
+            time.sleep(0.05)
+
+    threading.Thread(target=bridge).start()
+    assert json.loads(ask(server, "POST", "/api/orbs/new", body, token=token)[1])["result"] == "started"
+    missing = json.dumps({"folder": str(tmp_path / "nowhere")}).encode()
+    assert json.loads(ask(server, "POST", "/api/orbs/new", missing, token=token)[1])["result"] == "no folder"

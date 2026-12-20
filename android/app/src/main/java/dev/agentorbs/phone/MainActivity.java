@@ -94,6 +94,7 @@ public class MainActivity extends Activity implements Audio.Listener {
             ((TextView) findViewById(R.id.tip)).setText("Hold an orb to bring it back · a new answer brings it back too");
             findViewById(R.id.artifacts).setVisibility(View.GONE);
             findViewById(R.id.settings).setVisibility(View.GONE);
+            findViewById(R.id.new_orb).setVisibility(View.GONE);
         }
         grid.setAdapter(adapter);
         card = findViewById(R.id.card);
@@ -106,6 +107,8 @@ public class MainActivity extends Activity implements Audio.Listener {
         cardWave.setColor(getColor(R.color.coral_text));
         findViewById(R.id.settings).setOnClickListener(v -> settings());
         findViewById(R.id.artifacts).setOnClickListener(v -> ArtifactsActivity.open(this, null));
+        // a new session with its own orb, started on the laptop (WhatsApp's new chat button)
+        findViewById(R.id.new_orb).setOnClickListener(v -> startActivity(new android.content.Intent(this, NewOrbActivity.class)));
         update = findViewById(R.id.update);
         update.setOnClickListener(v -> Updater.update(this));
         if (Build.VERSION.SDK_INT >= 33
@@ -186,13 +189,28 @@ public class MainActivity extends Activity implements Audio.Listener {
             return;
         }
         Tasks.run(io, () -> {
+            JSONObject got;
+            boolean away = false;
             try {
-                JSONObject reply = Api.orbs(this, null);
+                got = Api.orbs(this, null);
+            } catch (Exception e) {
+                got = Api.savedOrbs(this); // the laptop is away: the chats as the phone last saw them
+                away = true;
+            }
+            JSONObject reply = got;
+            boolean offline = away;
+            try {
+                if (reply == null) {
+                    throw new java.io.IOException("nothing saved");
+                }
                 List<Orb> all = Orb.parseAll(reply); // asleep ones too: chats like the others
                 List<Orb> orbs = new ArrayList<>();
                 int archived = 0;
                 for (Orb o : all) {
-                    if (Api.archived(this, o.id) && o.hasNews() && !o.voice.equals(Api.archivedVoice(this, o.id))) {
+                    if (offline) {
+                        o.saved(); // nothing is known to be under way
+                    }
+                    if (!offline && Api.archived(this, o.id) && o.hasNews() && !o.voice.equals(Api.archivedVoice(this, o.id))) {
                         Api.archive(this, o.id, null, false); // a new answer brings it back, as in WhatsApp
                     }
                     boolean hidden = Api.archived(this, o.id);
@@ -207,10 +225,10 @@ public class MainActivity extends Activity implements Audio.Listener {
                 if (sig.isEmpty()) {
                     sig = reply.getJSONArray("orbs").toString(); // an older orb app: compare the list itself
                 }
-                String seen = sig;
-                String newer = Updater.newer(this, reply);
+                String seen = sig + (offline ? "|offline" : "");
+                String newer = offline ? null : Updater.newer(this, reply);
                 ui.post(() -> {
-                    status.setText("connected");
+                    status.setText(offline ? "laptop unreachable · saved chats" : "connected");
                     update.setVisibility(newer == null ? View.GONE : View.VISIBLE);
                     update.setText("Version " + newer + " of Orbs is ready · tap to update");
                     if (!seen.equals(shownSig)) { // redrawn only when something changed

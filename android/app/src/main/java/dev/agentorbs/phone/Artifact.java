@@ -72,7 +72,18 @@ final class Artifact {
         if (reply.status != 200) {
             throw new IOException("HTTP " + reply.status);
         }
-        JSONArray items = reply.json().optJSONArray("artifacts");
+        Offline.save(c, Offline.artifacts(orbId), reply.body); // shown while the laptop is away
+        return parse(reply.json());
+    }
+
+    /** The files the laptop last listed (one orb's, or all), or an empty list. */
+    static List<Artifact> saved(Context c, String orbId) {
+        org.json.JSONObject json = Offline.load(c, Offline.artifacts(orbId));
+        return json == null ? new ArrayList<>() : parse(json);
+    }
+
+    private static List<Artifact> parse(org.json.JSONObject reply) {
+        JSONArray items = reply.optJSONArray("artifacts");
         List<Artifact> out = new ArrayList<>();
         for (int i = 0; items != null && i < items.length(); i++) {
             out.add(from(items.optJSONObject(i)));

@@ -1339,6 +1339,73 @@ class Manager(QObject):
         log.info("waking %d orbs", len(todo))
         return len(todo)
 
+    # a new orb from the phone: a new session, started by an awake orb's bridge ---------------
+    def phone_folders(self) -> list[dict]:
+        """The project folders the orbs and the Claude app's sessions worked in, the latest
+        first: where a new orb may start."""
+        found: dict[str, tuple[float, str]] = {}
+        for active, cwd in wake.folders():  # the Claude app's sessions, orbs or not
+            if os.path.isdir(cwd):
+                found[os.path.normcase(os.path.normpath(cwd))] = (active, cwd)
+        for path in paths.JOINED.glob("*.json"):
+            joined = read_json(path) or {}
+            cwd = str(joined.get("cwd") or "").strip()
+            if not cwd or not os.path.isdir(cwd):
+                continue
+            saved = self.state.get(path.stem)
+            active = float(saved.get("active") or saved.get("seen") or 0) or float(joined.get("at") or 0) / 1000
+            key = os.path.normcase(os.path.normpath(cwd))
+            if active >= found.get(key, (-1.0, ""))[0]:
+                found[key] = (active, cwd)
+        ordered = sorted(found.values(), key=lambda item: -item[0])
+        return [{"path": cwd, "name": os.path.basename(cwd.rstrip("\\/")) or cwd} for _, cwd in ordered]
+
+    def _start_host(self) -> str | None:
+        """An awake orb whose bridge can start sessions in the Claude app: an idle one first."""
+        best: tuple[int, float, str] | None = None
+        for sid in self.orbs:
+            session = self.folder.sessions.get(sid)
+            if session is None or not session.raw.get("starts"):
+                continue
+            rank = (0 if session.working else 1, float(self.state.get(sid).get("active") or 0), sid)
+            if best is None or rank > best:
+                best = rank
+        return best[2] if best else None
+
+    def phone_new_orb(self, folder: str, name: str, text: str) -> dict:
+        """A new session with its own orb, asked from the phone. The Claude app starts sessions
+        only from one of its own, so an awake orb's bridge asks it (requests/<that orb>.json);
+        with none awake, the latest sleeping one is woken first and asks once it is back."""
+        folder = folder.strip()
+        if folder and not os.path.isdir(folder):
+            return {"result": "no folder"}
+        host = self._start_host()
+        woken = False
+        if host is None:
+            sleeping = [o["id"] for o in self.asleep() if o["wake"] and not o["archived"]]
+            if not sleeping:
+                return {"result": "no host"}
+            host = sleeping[0]
+            if self.phone_wake(host) not in ("waking", "awake"):
+                return {"result": "cannot wake"}
+            woken = True
+        rid = uuid.uuid4().hex
+        paths.REQUESTS.mkdir(parents=True, exist_ok=True)
+        (paths.REQUESTS / f"{host}.done.json").unlink(missing_ok=True)
+        request = {"id": rid, "folder": folder, "name": name.strip()[:60], "text": text.strip()[:20000]}
+        write_json(paths.REQUESTS / f"{host}.json", request)
+        log.info("phone: new orb asked (in %s), through %s%s", folder or "its folder", host, " once awake" if woken else "")
+        return {"result": "asked", "id": rid, "host": host, "waking": woken}
+
+    @staticmethod
+    def new_orb_outcome(host: str, rid: str) -> dict | None:
+        """What the bridge reported for that request, once it has (None: not yet)."""
+        done = read_json(paths.REQUESTS / f"{host}.done.json")
+        if not isinstance(done, dict) or done.get("id") != rid:
+            return None
+        (paths.REQUESTS / f"{host}.done.json").unlink(missing_ok=True)
+        return done
+
     def phone_forget(self, sid: str) -> str:
         """A sleeping orb removed: its thread, when reopened, has no orb."""
         if sid in self.orbs:

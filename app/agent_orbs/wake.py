@@ -50,6 +50,26 @@ def threads(roots: list[Path] | None = None) -> dict[str, dict]:
     return found
 
 
+def folders(roots: list[Path] | None = None) -> list[tuple[float, str]]:
+    """The folders the Claude app's sessions worked in, with when each was last active (epoch s);
+    its own scratch folders left out: where a new session may start."""
+    found: dict[str, tuple[float, str]] = {}
+    for root in claude_data_roots() if roots is None else roots:
+        for record in root.glob("*/*/local_*.json"):
+            try:
+                data = json.loads(record.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            cwd = str(data.get("cwd") or data.get("originCwd") or "").strip()
+            if not cwd or "claude-data" in cwd.lower().replace("/", "\\") or data.get("isArchived"):
+                continue
+            key = os.path.normcase(os.path.normpath(cwd))
+            active = float(data.get("lastActivityAt") or 0) / 1000
+            if active >= found.get(key, (-1.0, ""))[0]:
+                found[key] = (active, cwd)
+    return list(found.values())
+
+
 def open_thread(local: str) -> None:
     """Asks the Claude app to open that thread (it starts if it isn't running)."""
     url = LINK.format(local)

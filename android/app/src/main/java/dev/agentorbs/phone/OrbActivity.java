@@ -88,6 +88,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private boolean stick = true; // following the latest messages, until you scroll up; back down, it follows again
     private View down; // back to the latest messages
     private volatile String artifactsFor = null; // the newest one when they were fetched
+    private volatile boolean offline; // the laptop can't be reached: what the phone saved is shown
+    private volatile long savedAt; // when that was saved (epoch ms)
     private final List<TextView> playButtons = new ArrayList<>();
 
     private OrbView orbView;
@@ -390,12 +392,47 @@ public class OrbActivity extends Activity implements Audio.Listener {
                     artifacts = newest.isEmpty() ? new ArrayList<>() : Artifact.list(this, id);
                     artifactsFor = newest;
                 }
+                offline = false;
                 ui.post(() -> show(found, items));
             } catch (Exception e) {
-                ui.post(() -> state.setText("The laptop can't be reached"));
+                showSaved(); // the laptop is away: the chat as the phone last saw it
             }
             ui.postDelayed(() -> poll(mine), 2000);
         });
+    }
+
+    /**
+     * With the laptop away: the orb, its latest exchanges and its files as the phone last saved
+     * them (on the polling thread). Its kept voices still play; what you send waits for nothing.
+     */
+    private void showSaved() {
+        JSONObject list = Api.savedOrbs(this);
+        JSONObject page = Offline.load(this, Offline.history(id));
+        Orb found = null;
+        try {
+            found = list == null ? null : Orb.find(Orb.parseAll(list), id);
+        } catch (Exception ignored) {
+            // nothing usable kept
+        }
+        if (found == null || page == null) {
+            ui.post(() -> state.setText("The laptop can't be reached"));
+            return;
+        }
+        JSONArray items = page.optJSONArray("items") == null ? new JSONArray() : page.optJSONArray("items");
+        boolean first = !offline;
+        offline = true;
+        savedAt = Offline.when(this, Offline.history(id));
+        if (first || fetched == null) {
+            fetched = items;
+            total = page.optInt("total", items.length());
+            before = page.optLong("before");
+            historyKey = ""; // fetched again once the laptop is back
+            artifacts = Artifact.saved(this, id);
+            artifactsFor = null;
+        }
+        Orb shownOrb = found;
+        JSONArray shownItems = fetched;
+        ui.post(() -> show(shownOrb, shownItems));
     }
 
     private void show(Orb found, JSONArray items) {
@@ -404,6 +441,19 @@ public class OrbActivity extends Activity implements Audio.Listener {
             return;
         }
         orb = found;
+        if (offline) {
+            orbView.setOrb(found);
+            title.setText(found.title);
+            String since = Offline.since(savedAt);
+            state.setText("Laptop unreachable · saved" + (since.isEmpty() ? "" : " " + since));
+            String key = "offline|" + items.toString() + "|" + Sent.json(this, id) + "|" + artifacts.size();
+            if (!key.equals(shown)) {
+                shown = key;
+                history = items;
+                redraw();
+            }
+            return;
+        }
         if (resumed && found.hasNews()) { // you're reading it, as in a chat app
             WatchService.seen(this, id);
             if ("new".equals(found.state) && !found.voice.isEmpty() && !found.voice.equals(readVoice)) {
@@ -535,9 +585,41 @@ public class OrbActivity extends Activity implements Audio.Listener {
         // exchange, the laptop's history began then: up to two hours before its first answer)
         JSONObject first = history.optJSONObject(0);
         long from = before > 0 ? before * 1000 : first == null ? 0 : first.optLong("at") * 1000 - 2 * 3_600_000L;
-        int next = 0;
-        while (next < mine.size() && mine.get(next).optLong("at") <= from) {
-            next++;
+        boolean busy = orb != null && ("working".equals(orb.state) || "waiting".equals(orb.state)); // a turn under way
+        boolean working = !offline && orb != null && "working".equals(orb.state); // its steps: not while the laptop is away
+        long nowPromptAt = orb == null ? 0 : orb.promptAt > 0 ? orb.promptAt : orb.active * 1000;
+        // notes and attachments go with your next prompt: drawn just before the prompt they went
+        // with, and while they wait, together at the very bottom
+        List<List<JSONObject>> turns = new ArrayList<>();
+        for (int i = 0; i <= history.length(); i++) {
+            turns.add(new ArrayList<>()); // one per answer, the last for the turn under way or to come
+        }
+        List<JSONObject> waiting = new ArrayList<>();
+        for (JSONObject m : mine) {
+            long at = m.optLong("at");
+            if (at <= from) {
+                continue; // hidden with the earlier exchanges
+            }
+            int turn = history.length(); // the answer it came before, by time
+            for (int i = 0; i < history.length(); i++) {
+                JSONObject e = history.optJSONObject(i);
+                if (e != null && at <= e.optLong("at") * 1000) {
+                    turn = i;
+                    break;
+                }
+            }
+            if (goesWithPrompt(m)) {
+                int carrier = carrier(turn, at, busy, nowPromptAt);
+                if (carrier == WAITING) {
+                    if (orb != null && orb.staged > 0) {
+                        waiting.add(m);
+                        continue;
+                    }
+                } else if (carrier >= 0) {
+                    turn = carrier;
+                }
+            }
+            turns.get(turn).add(m);
         }
         for (int i = 0; i < history.length(); i++) {
             JSONObject e = history.optJSONObject(i);
@@ -545,19 +627,15 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 continue;
             }
             long end = e.optLong("at") * 1000;
-            List<JSONObject> turn = new ArrayList<>();
-            while (next < mine.size() && mine.get(next).optLong("at") <= end) {
-                turn.add(mine.get(next++));
-            }
+            List<JSONObject> turn = turns.get(i);
+            turn.sort((a, b) -> Long.compare(a.optLong("at"), b.optLong("at")));
             fileAt = place(turnItems(turn, e.optString("prompt"), e.optLong("promptAt")), files, fileAt, end);
             thread.addView(answer(e.optString("id"), e.optString("spoken"), e.optString("reply"), e.optLong("at"), e));
         }
-        List<JSONObject> later = new ArrayList<>(mine.subList(next, mine.size())); // since the last answer
-        boolean working = orb != null && "working".equals(orb.state);
-        boolean busy = working || (orb != null && "waiting".equals(orb.state)); // a turn under way
+        List<JSONObject> later = turns.get(history.length()); // since the last answer
+        later.sort((a, b) -> Long.compare(a.optLong("at"), b.optLong("at")));
         // the prompt the orb works on (none for a turn a task or a timer started), and what it sent since
-        place(turnItems(later, busy ? orb.lastPrompt : "", orb == null ? 0 : orb.promptAt > 0 ? orb.promptAt : orb.active * 1000),
-                files, fileAt, Long.MAX_VALUE);
+        place(turnItems(later, busy ? orb.lastPrompt : "", nowPromptAt), files, fileAt, Long.MAX_VALUE);
         if (orb == null) {
             return;
         }
@@ -567,9 +645,58 @@ public class OrbActivity extends Activity implements Audio.Listener {
             thread.addView(answer(null, orb.summary, "", 0, null));
         } else if (history.length() == 0 && !orb.summary.isEmpty()) {
             thread.addView(answer(null, orb.summary, "", 0, null)); // before the history began
-        } else if (thread.getChildCount() == 0) {
+        } else if (thread.getChildCount() == 0 && waiting.isEmpty()) {
             thread.addView(note("No messages yet. Tap the mic to send a voice message."));
         }
+        if (!waiting.isEmpty()) { // what you are adding for your next prompt, below everything, said once
+            for (JSONObject m : waiting) {
+                thread.addView(mineView(m));
+            }
+            TextView label = small(waiting.size() == 1 ? "Goes with your next prompt" : "These go with your next prompt",
+                    Gravity.END);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.gravity = Gravity.END;
+            label.setLayoutParams(lp);
+            label.setTextColor(Look.accent(this));
+            thread.addView(label);
+        }
+    }
+
+    private static final int WAITING = -2; // not gone yet: it waits for your next prompt
+    private static final int UNKNOWN = -1; // kept where it was sent
+
+    /** A note kept while it worked, or a file or photo: it goes with your next prompt, not on its own. */
+    private static boolean goesWithPrompt(JSONObject m) {
+        String r = m.optString("result");
+        return "note".equals(r) || "attached".equals(r);
+    }
+
+    /**
+     * The turn whose prompt took this note along: the first prompt you sent after it. {@code turn}
+     * is the answer it was sent before; sent while that turn worked, it went with a later prompt.
+     */
+    private int carrier(int turn, long at, boolean busy, long nowPromptAt) {
+        for (int i = turn; i < history.length(); i++) {
+            JSONObject e = history.optJSONObject(i);
+            if (e == null) {
+                continue;
+            }
+            long promptAt = e.optLong("promptAt");
+            if (promptAt <= 0) {
+                if (i == turn) {
+                    return UNKNOWN; // a prompt from before its time was kept: left where it was sent
+                }
+                continue; // a turn you didn't start (a task, a timer)
+            }
+            if (promptAt > at) {
+                return i;
+            }
+        }
+        if (busy && !orb.lastPrompt.isEmpty() && nowPromptAt > at) {
+            return history.length(); // the turn under way
+        }
+        return WAITING;
     }
 
     /** One message of yours in the chat, with when it was sent. */
@@ -665,10 +792,9 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 return "Sending…";
             case "sent":
                 return "";
-            case "note":
-                return "Kept as a note for your next prompt";
+            case "note": // said once for all of them, below them while they wait
             case "attached":
-                return "Goes with your next prompt";
+                return "";
             case "waking":
                 return Api.WAKING;
             default:

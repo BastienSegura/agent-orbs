@@ -19,6 +19,9 @@ Inside it:
                        the session worked, and files, images, links or text I
                        dropped on the orb; written by the app, taken by the bridge
 - attachments/<id>/    images dropped or pasted without a file of their own
+- requests/<id>.json   a new session asked for from the phone, for that awake
+                       orb's bridge to start (in the Claude app); its outcome
+                       comes back in requests/<id>.done.json
 - history/<id>.json    the orb's recent exchanges (prompt, spoken answer, reply),
                        written by the app, for the phone's conversation view
 - voice-cache/         the voices already made, kept ten days: a restart
@@ -62,6 +65,7 @@ JOINED = ROOT / "joined"
 INBOX = ROOT / "inbox"
 NOTES = ROOT / "notes"
 ATTACHMENTS = ROOT / "attachments"
+REQUESTS = ROOT / "requests"  # new sessions asked for from the phone, for one orb's bridge to start
 HISTORY = ROOT / "history"
 ARTIFACTS = ROOT / "artifacts"  # files orbs sent to the phone (artifacts.py)
 VOICE_CACHE = ROOT / "voice-cache"

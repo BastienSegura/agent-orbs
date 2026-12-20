@@ -83,6 +83,7 @@ const S = {
   instructed: false, // the full orb instructions are in the conversation
   spokenFresh: false, // orb_say ran since the last turn started
   delivering: false, // a dictated prompt is being picked up
+  starting: false, // a new session asked for from the phone is being started
   ready: undefined as Promise<void> | undefined,
 }
 
@@ -289,6 +290,7 @@ async function save($: Engine): Promise<void> {
     pidStarted: S.agentPid?.started ?? null,
     dictation: 'inbox',
     notes: true, // what the user says while a turn runs waits for their next prompt
+    starts: S.app === 'Claude', // can start a new session asked from the phone (requests/<id>.json)
     working: S.working,
     waiting: S.waiting ?? null,
     lastPrompt: S.lastPrompt.slice(0, 6000),
@@ -443,6 +445,46 @@ async function heartbeat($: Engine): Promise<void> {
   await ensureApp($)
 }
 
+// A session given its orb with "$orb" and a message in the same prompt (as a new orb started
+// from the phone is): the mod loads only once that turn has ended, so its answer, and the
+// message it answered, come from the transcript. The phone's chat then starts with them, and
+// the orb tells the user it has answered. Only for an orb that has no history yet.
+async function firstAnswer($: Engine): Promise<void> {
+  if (S.replyId || S.replyText || (await $.fs.exists(file('history', `${S.sid}.json`)))) return
+  let messages: { role: string; text: string; toolResults?: unknown[] }[]
+  try {
+    messages = await $.session.messages()
+  } catch {
+    return
+  }
+  let answer = '' // the last thing it said: the end of the turn that just ended
+  for (let i = messages.length - 1; i >= Math.max(0, messages.length - 200); i--) {
+    const m = messages[i]
+    if (!m) continue
+    if (m.role === 'assistant') {
+      if (!answer && m.text.trim()) answer = m.text.trim()
+      continue
+    }
+    if (m.toolResults?.length) continue
+    // the prompt that gave it the orb: a line "$orb [name]", then the user's message (a session
+    // started from another one gets that session's background first)
+    const said = m.text
+      .replace(/<(task-notification|system-reminder)>[\s\S]*?<\/\1>/g, '')
+      .trim()
+      .match(/(?:^|\n)\$orb\b[^\n]*\n+([\s\S]+)$/)
+    if (!said) continue
+    // without what the Claude app adds after a started session's task (its shared notes folder)
+    const message = said[1]?.replace(/\n+Shared notes folder for this group of sessions[\s\S]*$/, '').trim()
+    if (message && answer) {
+      S.replyId = `first-${S.sid.slice(0, 8)}`
+      S.replyText = answer
+      S.replyPrompt = { text: message, at: await $.clock.now() }
+      S.lastPrompt = message
+    }
+    return
+  }
+}
+
 async function resume($: Engine): Promise<void> {
   const record = await readJson($, file('joined', `${S.sid}.json`))
   if (!record) return
@@ -450,6 +492,7 @@ async function resume($: Engine): Promise<void> {
   S.instructed = false
   S.name = typeof record.name === 'string' ? record.name : ''
   await restore($)
+  await firstAnswer($)
   await registerTool($)
   await loadProfile($)
   await findAgent($)
@@ -595,6 +638,69 @@ async function pollInbox($: Engine): Promise<void> {
   }
 }
 
+// A new session asked for from the phone (requests/<id>.json, written by the orb
+// app to one awake orb): started through the Claude app's own session tools,
+// with the user's $orb shortcut first so it gives itself an orb, then their
+// first message. Moved to the top level so it lives on its own. The outcome
+// goes to requests/<id>.done.json for the orb app.
+type StartRequest = { id: string; folder: string; name: string; text: string }
+
+async function startSession($: Engine, req: StartRequest): Promise<Record<string, unknown>> {
+  const prompt = [`$orb${req.name ? ` ${req.name}` : ''}`, req.text].filter(Boolean).join('\n\n')
+  const title = (req.name || req.text.split(/\s+/).slice(0, 7).join(' ') || 'New orb').slice(0, 58)
+  const args: Record<string, unknown> = {
+    initiation: 'user_asked',
+    title,
+    prompt,
+    background:
+      'Started from the Orbs phone app: the user asked on their phone for a new Claude Code session with its own floating orb. ' +
+      "The prompt's first line is the user's $orb shortcut (give this session an orb, as their instructions describe); " +
+      'what follows, if anything, is their first message, to answer as usual.',
+    context: 'fresh',
+    use_worktree: false,
+  }
+  if (req.folder) args.cwd = req.folder
+  const said = (result: { content: { type: string; text?: string }[] }) =>
+    result.content.map(block => (block.type === 'text' ? (block.text ?? '') : '')).join('\n').trim()
+  try {
+    const started = await $.mcp.call('ccd_session', 'start_session', args)
+    const text = said(started)
+    if (started.isError) return { ok: false, error: text.slice(0, 600) }
+    const session = /local_[0-9A-Za-z-]+/.exec(text)?.[0] ?? ''
+    let detached = ''
+    if (session) {
+      try {
+        const moved = await $.mcp.call('ccd_session_mgmt', 'detach_session', { session_id: session })
+        detached = moved.isError ? said(moved).slice(0, 300) : 'yes'
+      } catch (err) {
+        detached = String(err).slice(0, 300)
+      }
+    }
+    return { ok: true, session, detached, said: text.slice(0, 600) }
+  } catch (err) {
+    return { ok: false, error: String(err).slice(0, 600) }
+  }
+}
+
+async function pollRequests($: Engine): Promise<void> {
+  if (!S.joined || S.starting) return
+  const path = file('requests', `${S.sid}.json`)
+  if (!(await $.fs.exists(path))) return
+  S.starting = true
+  try {
+    const data = await readJson($, path)
+    await $.fs.remove(path)
+    const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
+    const req = { id: text(data?.id), folder: text(data?.folder), name: text(data?.name).slice(0, 60), text: text(data?.text) }
+    const outcome = await startSession($, req)
+    await $.fs.write(file('requests', `${S.sid}.done.json`), JSON.stringify({ ...outcome, id: req.id, at: await $.clock.now() }))
+  } catch (err) {
+    $.ui.log(`agent-orbs: a new session asked from the phone could not be started (${String(err)})`)
+  } finally {
+    S.starting = false
+  }
+}
+
 async function removeSessionFile($: Engine): Promise<void> {
   try {
     await $.fs.remove(file('sessions', `${S.sid}.json`))
@@ -610,6 +716,7 @@ export const register: Register = on => {
     await resume($)
     $.clock.every(HEARTBEAT_MS, () => void heartbeat($))
     $.clock.every(1000, () => void pollInbox($))
+    $.clock.every(1000, () => void pollRequests($))
     return next(e)
   })
 

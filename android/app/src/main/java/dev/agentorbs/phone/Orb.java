@@ -125,6 +125,17 @@ final class Orb {
         return null;
     }
 
+    /** As the phone saved it, with the laptop away: nothing is known to be under way. */
+    void saved() {
+        if ("working".equals(state) || "waking".equals(state)) {
+            state = "idle";
+        }
+        step = "";
+        action = "";
+        planText = new String[0];
+        planState = new String[0];
+    }
+
     boolean hasNews() {
         return "new".equals(state) || "waiting".equals(state);
     }

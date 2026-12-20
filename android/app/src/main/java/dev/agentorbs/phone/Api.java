@@ -145,7 +145,14 @@ final class Api {
         if (reply.status != 200) {
             throw new IOException("HTTP " + reply.status);
         }
-        return reply.json();
+        JSONObject json = reply.json();
+        Offline.save(c, Offline.orbs(), reply.body); // read while the laptop is away
+        return json;
+    }
+
+    /** The orb list the laptop last gave, or null: what the app shows while it can't be reached. */
+    static JSONObject savedOrbs(Context c) {
+        return Offline.load(c, Offline.orbs());
     }
 
     /** The orb's recent exchanges, oldest first. */
@@ -155,7 +162,9 @@ final class Api {
         if (reply.status != 200) {
             throw new IOException("HTTP " + reply.status);
         }
-        return reply.json();
+        JSONObject json = reply.json();
+        Offline.save(c, Offline.history(id), reply.body); // the chat reads while the laptop is away
+        return json;
     }
 
     static org.json.JSONArray history(Context c, String id) throws Exception {
