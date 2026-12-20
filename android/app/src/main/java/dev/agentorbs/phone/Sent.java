@@ -16,6 +16,9 @@ import java.util.List;
  */
 final class Sent {
     private static final int KEEP = 200; // more than the laptop's 40 exchanges hold
+    private static final long SHOWN_AT_WORK_MS = 120_000; // the list shows a prompt at work this long at most
+    private static final List<Runnable> WATCHERS = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final android.os.Handler UI = new android.os.Handler(android.os.Looper.getMainLooper());
 
     private Sent() {
     }
@@ -54,6 +57,54 @@ final class Sent {
             kept.put(all.opt(i));
         }
         Api.prefs(c).edit().putString(key(id), kept.toString()).apply();
+        for (Runnable w : WATCHERS) {
+            UI.post(w);
+        }
+    }
+
+    /** Told each time something is sent, from anywhere: the list shows it at once. */
+    static void watch(Runnable r) {
+        WATCHERS.add(r);
+    }
+
+    static void unwatch(Runnable r) {
+        WATCHERS.remove(r);
+    }
+
+    /**
+     * The list as it will be, before the laptop says so: the chat you just wrote to goes to the top (its
+     * time is your message's), and a prompt shows the orb at work until the laptop has it (two minutes at
+     * most). Returns a mark of what it changed, for the list to redraw when that changes.
+     */
+    static String showInList(Context c, Orb o, long now) {
+        JSONArray all = json(c, o.id);
+        JSONObject last = null;
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject m = all.optJSONObject(i);
+            if (m != null && delivered(m) && (last == null || m.optLong("at") > last.optLong("at"))) {
+                last = m;
+            }
+        }
+        if (last == null) {
+            return "";
+        }
+        long at = last.optLong("at");
+        long laptopActive = o.active * 1000;
+        o.active = Math.max(o.active, at / 1000);
+        String r = last.optString("result");
+        String kind = last.optString("kind");
+        boolean prompt = ("voice".equals(kind) || "text".equals(kind)) && !last.optBoolean("queued")
+                && !"note".equals(r);
+        boolean laptopHasIt = o.promptAt >= at - 1500 || "working".equals(o.state) || "waking".equals(o.state)
+                || (o.hasNews() && laptopActive > at);
+        if (prompt && !laptopHasIt && now - at < SHOWN_AT_WORK_MS) {
+            o.state = "working";
+            o.preparing = false;
+            o.step = "";
+            o.action = "";
+            return o.id + "@" + at + "w";
+        }
+        return o.id + "@" + at;
     }
 
     /** words: the words the computer understood (null: unchanged); result: what became of it. */

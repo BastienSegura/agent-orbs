@@ -58,6 +58,9 @@ final class Audio {
     private static String fetchingId;
     private static Audio owner; // the screen that started it: it hears what becomes of it
     private static String nowOrb = "", nowTitle = "";
+    private static volatile int[] playLevels; // what plays, read from its file: its live wave
+    private static volatile String levelsOf; // what they are of
+    private static final ExecutorService LEVELS_READER = Executors.newSingleThreadExecutor();
     private static int[] nowColors;
     private static final java.util.ArrayDeque<String> next = new java.util.ArrayDeque<>(); // answers to play after
     private static final java.util.List<Runnable> watchers = new java.util.ArrayList<>();
@@ -76,7 +79,7 @@ final class Audio {
     private static Thread thread;
     private static volatile boolean recording;
     private static volatile int level;
-    // the whole message's levels, one every 50 ms (ten minutes at most): its wave, from the first word on
+    // the message's levels, one every 50 ms (ten minutes at most): its live wave shows the last seconds
     private static final int[] LEVELS = new int[(int) (MAX_RECORDING_MS / 50) + 40];
     private static int levelCount;
     private static ByteArrayOutputStream pcm;
@@ -272,11 +275,24 @@ final class Audio {
         return sendingId;
     }
 
-    /** The levels (0..100) of the message being recorded, from its start: its whole wave so far. */
-    static int[] levelsSoFar() {
+    /** How many levels (one every 50 ms) the message being recorded has so far. */
+    static int recordedCount() {
         synchronized (LEVELS) {
-            return java.util.Arrays.copyOf(LEVELS, levelCount);
+            return levelCount;
         }
+    }
+
+    /** One of its levels (0..100), the i-th 50 ms from its start. */
+    static int recordedLevel(int i) {
+        synchronized (LEVELS) {
+            return i >= 0 && i < levelCount ? LEVELS[i] : 0;
+        }
+    }
+
+    /** What plays, as levels (0..100) one every 50 ms, for its live wave; null until read (or for none). */
+    static int[] playLevels() {
+        String key = playingId;
+        return key != null && key.equals(levelsOf) ? playLevels : null;
     }
 
     /** How long the message being recorded is so far (0 when none). */
@@ -509,6 +525,7 @@ final class Audio {
             player.start();
             paused = false;
             playingId = id;
+            readLevels(id, wav);
             if (!id.startsWith("clip:")) {
                 markPlayed(context, id);
             }
@@ -516,6 +533,82 @@ final class Audio {
         } catch (Exception e) {
             stopPlay();
             tell(id, "Could not play it");
+        }
+    }
+
+    /** The levels of a file that plays (16-bit PCM WAV, as the laptop and the microphone make them). */
+    private static void readLevels(String id, File wav) {
+        playLevels = null; // read each time: the latest answer's file is the same, its voice a new one
+        levelsOf = id;
+        Tasks.run(LEVELS_READER, () -> {
+            int[] levels = levelsOfWav(wav);
+            if (id.equals(levelsOf)) {
+                playLevels = levels;
+            }
+        });
+    }
+
+    /** Every 50 ms of a WAV file (0..100), its loud parts near the top; null if not readable. */
+    static int[] levelsOfWav(File wav) {
+        try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(wav, "r")) {
+            byte[] head = new byte[12];
+            in.readFully(head);
+            if (head[0] != 'R' || head[1] != 'I' || head[2] != 'F' || head[3] != 'F') {
+                return null;
+            }
+            int rate = RATE;
+            int channels = 1;
+            int bits = 16;
+            byte[] chunk = new byte[8];
+            while (true) { // its chunks: the format, then the samples
+                in.readFully(chunk);
+                int size = (chunk[4] & 0xFF) | (chunk[5] & 0xFF) << 8 | (chunk[6] & 0xFF) << 16 | (chunk[7] & 0xFF) << 24;
+                String name = new String(chunk, 0, 4, java.nio.charset.StandardCharsets.US_ASCII);
+                if ("fmt ".equals(name)) {
+                    byte[] fmt = new byte[size];
+                    in.readFully(fmt);
+                    channels = (fmt[2] & 0xFF) | (fmt[3] & 0xFF) << 8;
+                    rate = (fmt[4] & 0xFF) | (fmt[5] & 0xFF) << 8 | (fmt[6] & 0xFF) << 16 | (fmt[7] & 0xFF) << 24;
+                    bits = (fmt[14] & 0xFF) | (fmt[15] & 0xFF) << 8;
+                } else if ("data".equals(name)) {
+                    if (bits != 16 || channels < 1 || rate <= 0) {
+                        return null;
+                    }
+                    long left = Math.min(size & 0xFFFFFFFFL, in.length() - in.getFilePointer());
+                    int frame = 2 * channels;
+                    int per = Math.max(1, rate / 20) * frame; // 50 ms of samples
+                    int[] out = new int[(int) (left / per) + 1];
+                    byte[] buf = new byte[per];
+                    int n = 0;
+                    while (left > 0 && n < out.length) {
+                        int got = (int) Math.min(per, left);
+                        in.readFully(buf, 0, got);
+                        left -= got;
+                        long sum = 0;
+                        int count = 0;
+                        for (int i = 0; i + 1 < got; i += frame * 4) { // every fourth sample is enough
+                            int sample = (short) ((buf[i] & 0xFF) | (buf[i + 1] << 8));
+                            sum += (long) sample * sample;
+                            count++;
+                        }
+                        double rms = Math.sqrt(sum / Math.max(1.0, count)) / 32768.0;
+                        out[n++] = (int) Math.min(100, rms * 400);
+                    }
+                    int[] levels = java.util.Arrays.copyOf(out, n);
+                    int[] sorted = levels.clone();
+                    java.util.Arrays.sort(sorted);
+                    int loud = n == 0 ? 0 : sorted[Math.min(n - 1, (int) (n * 0.95))];
+                    float gain = loud <= 0 ? 1f : Math.max(0.5f, Math.min(3f, 65f / loud)); // a voice made loud
+                    for (int i = 0; i < n; i++) { // or soft reads the same: its loud parts near the top, not all of it
+                        levels[i] = Math.min(100, Math.round(levels[i] * gain));
+                    }
+                    return levels;
+                } else {
+                    in.seek(in.getFilePointer() + size + (size & 1));
+                }
+            }
+        } catch (Exception e) {
+            return null;
         }
     }
 

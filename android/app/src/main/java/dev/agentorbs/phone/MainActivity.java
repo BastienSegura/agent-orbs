@@ -157,6 +157,8 @@ public class MainActivity extends Activity implements Audio.Listener {
         Look.refresh(this, applied);
         resumed = true;
         shownSig = ""; // back from an orb's screen: its auto speak may have changed
+        showSent();
+        Sent.watch(sentNow);
         poll(++chain);
         tick();
         WatchService.appInFront(this, true);
@@ -170,6 +172,7 @@ public class MainActivity extends Activity implements Audio.Listener {
     protected void onPause() {
         super.onPause();
         resumed = false;
+        Sent.unwatch(sentNow);
         WatchService.appInFront(this, false);
         // a recording goes on while you move around the app (a chat, an orb's profile, …)
     }
@@ -185,6 +188,26 @@ public class MainActivity extends Activity implements Audio.Listener {
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
         audio.onPermission(code, results);
+    }
+
+    /** Something was sent (here, from the mini player, from a chat just left): the list shows it at once. */
+    private final Runnable sentNow = () -> {
+        showSent();
+        poll(++chain);
+    };
+
+    /** The list as last shown, with what you sent since: its chat at the top, a prompt at work. */
+    private void showSent() {
+        List<Orb> shown = new ArrayList<>(adapter.orbs);
+        if (shown.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        for (Orb o : shown) {
+            Sent.showInList(this, o, now);
+        }
+        shown.sort((a, b) -> Long.compare(b.active, a.active));
+        adapter.set(shown);
     }
 
     // the orbs, every two seconds while the app is in front -----------------------
@@ -223,13 +246,18 @@ public class MainActivity extends Activity implements Audio.Listener {
                         orbs.add(o);
                     }
                 }
+                StringBuilder sent = new StringBuilder(); // what you just sent shows before the laptop says so
+                long now = System.currentTimeMillis();
+                for (Orb o : orbs) {
+                    sent.append(Sent.showInList(this, o, now)).append(',');
+                }
                 orbs.sort((a, b) -> Long.compare(b.active, a.active)); // the latest first, as chats
                 int archivedCount = archived;
                 String sig = reply.optString("sig", "");
                 if (sig.isEmpty()) {
                     sig = reply.getJSONArray("orbs").toString(); // an older orb app: compare the list itself
                 }
-                String seen = sig + (offline ? "|offline" : "");
+                String seen = sig + (offline ? "|offline" : "") + "|" + sent;
                 String newer = offline ? null : Updater.newer(this, reply);
                 ui.post(() -> {
                     status.setText(offline ? "Laptop unreachable" : ""); // nothing to say while connected

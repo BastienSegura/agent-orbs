@@ -29,7 +29,6 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
@@ -40,10 +39,10 @@ import java.util.Map;
 
 /**
  * The mini player, floating at the foot of every screen (over a file too) but the chat it belongs to: the
- * message you record, or the answer that plays. A card (the time, and the whole message's wave: an answer's
- * fills with the accent as it plays) and under it, part of it, a light bar (the orb and the start of its
- * name; Queue and Send while you record; pause and close while it plays). Swipe it away: a recording is
- * dropped, with Undo for five seconds; an answer stops. A tap on the card opens its chat.
+ * message you record, or the answer that plays. A card (the time, and the voice's last seconds sliding from
+ * right to left) and under it, part of it, a light bar (the orb and the start of its name; Queue and Send
+ * while you record; pause and close while it plays), the card only as wide as they need. Swipe it away: a
+ * recording is dropped, with Undo for five seconds; an answer stops. A tap on the card opens its chat.
  */
 final class MiniPlayer extends FrameLayout {
     private static final long UNDO_MS = 5000;
@@ -63,7 +62,7 @@ final class MiniPlayer extends FrameLayout {
     private String mode = ""; // "", "recording", "playing", "undo"
     private String shownFor = ""; // the orb (and what plays) the views were made for
     private TextView timer, time, playButton;
-    private WaveView playWave;
+    private int recordingWidth; // px: the undo card keeps the recording's width
     private int inset, lift; // px: the system bars below, a chat's message box below
     private java.util.function.IntConsumer onShown;
     private final Runnable changed = this::refresh;
@@ -140,9 +139,8 @@ final class MiniPlayer extends FrameLayout {
         piece.setOrientation(LinearLayout.VERTICAL);
         piece.setVisibility(GONE);
         piece.setClipChildren(false);
-        int screen = getResources().getDisplayMetrics().widthPixels;
-        addView(piece, new FrameLayout.LayoutParams(Math.min(Math.round(screen * 0.86f), dp(440)),
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM));
+        addView(piece, new FrameLayout.LayoutParams(widest(), ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM));
 
         card = new LinearLayout(a);
         card.setOrientation(LinearLayout.HORIZONTAL);
@@ -250,7 +248,6 @@ final class MiniPlayer extends FrameLayout {
             case "playing":
                 int[] t = Audio.times();
                 time.setText(clock(t[0]));
-                playWave.setProgress(Audio.progress(), true);
                 playButton.setText(Audio.nowPaused() ? "▶" : OrbActivity.PAUSE);
                 break;
             default:
@@ -291,6 +288,7 @@ final class MiniPlayer extends FrameLayout {
             undo.setOnClickListener(v -> undo());
             card.addView(undo, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
             bar.setVisibility(GONE);
+            setWidth(recordingWidth > 0 ? recordingWidth : widest());
             tellShown();
             return;
         }
@@ -300,7 +298,7 @@ final class MiniPlayer extends FrameLayout {
         Orb orb = orb(c, orbId);
         String name = recording ? orb.title : Audio.nowTitle().isEmpty() ? orb.title : Audio.nowTitle();
         int[] colors = recording ? orb.colors : Audio.nowColors() != null ? Audio.nowColors() : orb.colors;
-        if (recording) { // the card: the time, the whole message's wave
+        if (recording) { // the card: the time, the last seconds of your voice
             View dot = new View(c);
             GradientDrawable red = new GradientDrawable();
             red.setShape(GradientDrawable.OVAL);
@@ -315,16 +313,16 @@ final class MiniPlayer extends FrameLayout {
             LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(0, dp(30), 1);
             wl.setMarginStart(dp(14));
             card.addView(wave, wl);
-            wave.listenWhole(true);
-        } else { // where it is, and its wave filling as it plays
+            wave.listenRecording(true);
+        } else { // where it is, and the last seconds of the voice
             time = text("0:00", 14, Look.color(c, R.attr.oSoft), false);
             card.addView(time, new LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.WRAP_CONTENT));
-            playWave = new WaveView(c);
-            playWave.set(peaksFor(c, Audio.now(), orbId), Look.accent(c), Look.restBars(c), 0);
-            playWave.hideDot();
+            LiveWaveView wave = new LiveWaveView(c);
+            wave.setColor(Look.accent(c));
             LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(0, dp(30), 1);
             wl.setMarginStart(dp(10));
-            card.addView(playWave, wl);
+            card.addView(wave, wl);
+            wave.listenPlaying(true);
         }
         // the bar: the orb and the start of its name, then what you can do
         View face = new View(c);
@@ -362,8 +360,8 @@ final class MiniPlayer extends FrameLayout {
                     Audio.pause();
                 }
             });
-            LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.MATCH_PARENT);
-            pl.setMarginStart(dp(10));
+            LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.MATCH_PARENT);
+            pl.setMarginStart(dp(6));
             bar.addView(playButton, pl);
             ImageView close = new ImageView(c);
             close.setImageResource(R.drawable.ic_close);
@@ -373,7 +371,27 @@ final class MiniPlayer extends FrameLayout {
             close.setOnClickListener(v -> Audio.stopAll());
             bar.addView(close, new LinearLayout.LayoutParams(dp(40), dp(40)));
         }
+        // the card only as wide as the bar needs (its joins clear the card's corners) and the wave a few seconds
+        bar.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), MeasureSpec.makeMeasureSpec(dp(46),
+                MeasureSpec.EXACTLY));
+        int width = Math.min(widest(), Math.max(bar.getMeasuredWidth() + dp(48), dp(recording ? 250 : 226)));
+        if (recording) {
+            recordingWidth = width;
+        }
+        setWidth(width);
         tellShown();
+    }
+
+    private int widest() {
+        return Math.min(Math.round(getResources().getDisplayMetrics().widthPixels * 0.86f), dp(440));
+    }
+
+    private void setWidth(int width) {
+        LayoutParams lp = (LayoutParams) piece.getLayoutParams();
+        if (lp.width != width) {
+            lp.width = width;
+            piece.setLayoutParams(lp);
+        }
     }
 
     // what it does ---------------------------------------------------------------------------------------------------
@@ -485,36 +503,6 @@ final class MiniPlayer extends FrameLayout {
     static String shortName(String name) {
         String n = name == null || name.isEmpty() ? "An orb" : name.trim();
         return n.length() <= 10 ? n : n.substring(0, 9).trim() + "…";
-    }
-
-    /** The bars of what plays: your voice message's, or the answer's as the phone kept its chat. */
-    private static int[] peaksFor(Context c, String key, String orbId) {
-        JSONArray found = null;
-        if (key != null && key.startsWith("clip:")) {
-            String file = key.substring(5);
-            for (JSONObject m : Sent.list(c, orbId)) {
-                if (file.equals(m.optString("file"))) {
-                    found = m.optJSONArray("peaks");
-                }
-            }
-        } else if (key != null) {
-            JSONObject page = Offline.load(c, Offline.history(orbId));
-            JSONArray items = page == null ? null : page.optJSONArray("items");
-            String entry = key.contains("#") ? key.substring(key.indexOf('#') + 1) : null;
-            for (int i = 0; items != null && i < items.length(); i++) {
-                JSONObject e = items.optJSONObject(i);
-                if (e != null && (entry == null ? i == items.length() - 1 : entry.equals(e.optString("id")))) {
-                    found = e.optJSONArray("peaks");
-                }
-            }
-        }
-        int[] peaks = new int[found != null && found.length() > 0 ? found.length() : 36];
-        int seed = key == null ? 7 : key.hashCode();
-        for (int i = 0; i < peaks.length; i++) { // unknown: a wave of its own, the same every time
-            peaks[i] = found != null && found.length() > 0 ? found.optInt(i)
-                    : 30 + Math.abs((seed >> (i % 16)) ^ (i * 37)) % 60;
-        }
-        return peaks;
     }
 
     private GradientDrawable sphere(int[] colors) {

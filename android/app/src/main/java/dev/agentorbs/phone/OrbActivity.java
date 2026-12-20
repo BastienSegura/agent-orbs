@@ -1861,7 +1861,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
             cancel.setVisibility(View.GONE);
             queue.setVisibility(View.GONE);
         }
-        wave.listenWhole(on); // the whole message as you speak, from its first word: the mic hears you
+        wave.listenRecording(on); // the last seconds of your voice, sliding by: the mic hears you
         composeButtons();
     }
 

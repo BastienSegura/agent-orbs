@@ -6,40 +6,21 @@ import android.graphics.Paint;
 import android.util.AttributeSet;
 import android.view.View;
 
-import java.util.function.IntSupplier;
-
 /**
- * Your voice while you record: bars scrolling from right to left, one every
- * 50 ms, as tall as you are loud. Proof the microphone hears you.
+ * A voice as it is heard now: its last few seconds, bars sliding from right to left, the newest growing
+ * in at the right edge, the oldest fading out at the left. What you record (the microphone's levels), or
+ * what plays (its file's levels, at the player's position). A bar keeps its height as it slides: each
+ * stands for its own stretch of time, so nothing twitches.
  */
 public class LiveWaveView extends View {
-    private static final int BARS = 48;
-    private static final long STEP_MS = 50;
+    static final int SLOT_MS = 90; // one bar: this long a stretch of voice
+    private static final float PITCH_DP = 4.5f; // one bar and its gap
+
+    private enum Source { NONE, RECORDING, PLAYING }
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final int[] levels = new int[BARS];
-    private int head; // where the next level goes
-    private IntSupplier source;
-    private boolean whole; // the whole message so far, squeezed to fit, rather than the last seconds
-    private int[] all = new int[0];
+    private Source source = Source.NONE;
     private int color = 0xFFFF6F8A;
-
-    private final Runnable step = new Runnable() {
-        @Override
-        public void run() {
-            if (source == null && !whole) {
-                return;
-            }
-            if (whole) {
-                all = Audio.levelsSoFar();
-            } else {
-                levels[head] = Math.max(0, Math.min(100, source.getAsInt()));
-                head = (head + 1) % BARS;
-            }
-            invalidate();
-            postDelayed(this, STEP_MS);
-        }
-    };
 
     public LiveWaveView(Context context) {
         this(context, null);
@@ -52,83 +33,86 @@ public class LiveWaveView extends View {
 
     void setColor(int color) {
         this.color = color;
-    }
-
-    /** Draws the whole message being recorded, from its first word, squeezed to fit; false stops and clears. */
-    void listenWhole(boolean on) {
-        removeCallbacks(step);
-        source = null;
-        whole = on;
-        all = new int[0];
         invalidate();
-        if (on) {
-            post(step);
-        }
     }
 
-    /** Starts drawing the levels this gives (0..100); null stops and clears. */
-    void listen(IntSupplier levels) {
-        removeCallbacks(step);
-        whole = false;
-        source = levels;
-        java.util.Arrays.fill(this.levels, 0);
-        head = 0;
+    /** Follows the message being recorded; false stops and clears. */
+    void listenRecording(boolean on) {
+        follow(on ? Source.RECORDING : Source.NONE);
+    }
+
+    /** Follows what plays, at the player's position; false stops and clears. */
+    void listenPlaying(boolean on) {
+        follow(on ? Source.PLAYING : Source.NONE);
+    }
+
+    private void follow(Source s) {
+        source = s;
         invalidate();
-        if (levels != null) {
-            post(step);
-        }
-    }
-
-    @Override
-    protected void onDetachedFromWindow() {
-        removeCallbacks(step);
-        super.onDetachedFromWindow();
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (whole) {
-            drawWhole(canvas, all, color, getWidth(), getHeight(), paint);
+        if (source == Source.NONE) {
             return;
         }
         float w = getWidth();
         float h = getHeight();
-        float gap = w / BARS;
-        paint.setStrokeWidth(Math.max(2f, gap * 0.55f));
-        for (int i = 0; i < BARS; i++) {
-            int level = levels[(head + i) % BARS]; // oldest on the left, newest on the right
-            float x = gap * (i + 0.5f);
-            float bar = Math.max(h * 0.08f, h * 0.95f * (float) Math.sqrt(level / 100f));
-            paint.setColor(level > 2 ? color : (color & 0x00FFFFFF) | 0x55000000);
-            canvas.drawLine(x, (h - bar) / 2f, x, (h + bar) / 2f, paint);
+        canvas.save();
+        canvas.clipRect(0, 0, w, h);
+        float pitch = PITCH_DP * getResources().getDisplayMetrics().density;
+        if (source == Source.RECORDING) {
+            draw(canvas, paint, w, h, pitch, color, Audio.recordedMs(), Audio.recordedCount(), Audio::recordedLevel);
+        } else {
+            int[] levels = Audio.playLevels();
+            if (levels != null && Audio.now() != null) {
+                draw(canvas, paint, w, h, pitch, color, Audio.times()[0], levels.length, i -> levels[i]);
+            }
+        }
+        canvas.restore();
+        if (source == Source.PLAYING && Audio.nowPaused()) {
+            postInvalidateDelayed(250); // paused: it stays where it is
+        } else {
+            postInvalidateOnAnimation(); // every frame: it slides smoothly, not in steps
         }
     }
 
     /**
-     * A whole recording's levels as bars: one per level while they fit (it grows from the left), then
-     * squeezed, each bar the loudest of its share, so the start of the message stays in view.
+     * The last w / pitch bars up to nowMs. levelAt gives the 50 ms levels (0..100) known so far (count): a bar
+     * is the loudest of its stretch; the newest, still being heard, grows in as it slides into view.
      */
-    static void drawWhole(Canvas canvas, int[] levels, int color, float w, float h, Paint paint) {
-        float step = Math.max(4f, h / 7f);
-        int fit = Math.max(1, (int) (w / step));
-        int bars = Math.min(fit, levels.length);
-        paint.setStrokeWidth(Math.max(2f, step * 0.55f));
+    static void draw(Canvas canvas, Paint paint, float w, float h, float pitch, int color, long nowMs, int count,
+                     java.util.function.IntUnaryOperator levelAt) {
+        int bars = Math.max(1, (int) (w / pitch));
+        long base = Math.max(0, nowMs) / SLOT_MS;
+        float frac = (Math.max(0, nowMs) % SLOT_MS) / (float) SLOT_MS; // how far the newest has slid in
+        float stroke = pitch * 0.52f;
+        paint.setStrokeWidth(stroke);
         paint.setStrokeCap(Paint.Cap.ROUND);
-        for (int b = 0; b < bars; b++) {
-            int level = 0;
-            if (levels.length <= fit) {
-                level = levels[b];
-            } else {
-                int from = (int) ((long) b * levels.length / fit);
-                int to = (int) ((long) (b + 1) * levels.length / fit);
-                for (int i = from; i < Math.max(to, from + 1); i++) {
-                    level = Math.max(level, levels[i]);
-                }
+        float fadeOver = w * 0.28f;
+        for (int k = 0; k <= bars + 1; k++) {
+            long slot = base - k;
+            if (slot < 0) {
+                break; // before the start: nothing yet, the bars come in from the right
             }
-            float x = step * (b + 0.5f);
-            float bar = Math.max(h * 0.1f, h * 0.95f * (float) Math.sqrt(Math.min(100, level) / 100f));
-            paint.setColor(level > 2 ? color : (color & 0x00FFFFFF) | 0x55000000);
-            canvas.drawLine(x, (h - bar) / 2f, x, (h + bar) / 2f, paint);
+            float x = w - pitch * 0.5f - (k + frac - 1) * pitch;
+            if (x < -pitch) {
+                break;
+            }
+            int from = (int) (slot * SLOT_MS / 50);
+            int to = (int) (((slot + 1) * SLOT_MS - 1) / 50);
+            int level = 0;
+            for (int i = from; i <= to && count > 0; i++) {
+                level = Math.max(level, levelAt.applyAsInt(Math.min(i, count - 1))); // not in yet: the latest
+            }
+            if (k == 0) {
+                level = (int) (level * Math.min(1f, frac * 1.6f));
+            }
+            float bar = Math.max(stroke * 1.05f, h * 0.95f * (float) Math.sqrt(Math.min(100, level) / 100f));
+            float alpha = Math.max(0f, Math.min(1f, x / fadeOver));
+            paint.setColor((color & 0x00FFFFFF) | (Math.round(alpha * (color >>> 24)) << 24));
+            float half = (bar - stroke) / 2f;
+            canvas.drawLine(x, h / 2f - half, x, h / 2f + half, paint);
         }
     }
 }
