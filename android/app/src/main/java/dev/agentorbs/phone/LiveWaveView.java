@@ -70,7 +70,7 @@ public class LiveWaveView extends View {
             }
         }
         canvas.restore();
-        if (source == Source.PLAYING && Audio.nowPaused()) {
+        if (source == Source.PLAYING && Audio.nowPaused() && !Audio.scrubbing()) {
             postInvalidateDelayed(250); // paused: it stays where it is
         } else {
             postInvalidateOnAnimation(); // every frame: it slides smoothly, not in steps

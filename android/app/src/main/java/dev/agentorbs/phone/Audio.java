@@ -196,6 +196,66 @@ final class Audio {
         }
     }
 
+    private static boolean scrubbing; // held and dragged: silent meanwhile, on from there when let go
+    private static int scrubMs;
+
+    /** Held: what plays goes quiet while the finger moves it (paused, it stays paused afterwards). */
+    static void startScrub() {
+        if (player == null || scrubbing) {
+            return;
+        }
+        try {
+            scrubMs = player.getCurrentPosition();
+            scrubbing = true;
+            if (!paused) {
+                player.pause(); // not "paused": the mini player still shows it playing
+            }
+        } catch (Exception ignored) {
+            scrubbing = false;
+        }
+    }
+
+    /** Where the finger has moved it to, in ms. */
+    static void scrubTo(int ms) {
+        try {
+            if (scrubbing && player != null) {
+                scrubMs = Math.max(0, Math.min(player.getDuration(), ms));
+            }
+        } catch (Exception ignored) {
+            // released meanwhile
+        }
+    }
+
+    static int scrubStart() {
+        return scrubMs;
+    }
+
+    static boolean scrubbing() {
+        return scrubbing;
+    }
+
+    /** Let go: on from there (or still paused there). */
+    static void endScrub() {
+        if (!scrubbing) {
+            return;
+        }
+        scrubbing = false;
+        try {
+            if (player != null) {
+                player.seekTo(scrubMs, MediaPlayer.SEEK_CLOSEST);
+                if (!paused) {
+                    if (recording || !holdFocus()) {
+                        pause();
+                    } else {
+                        player.start();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // released meanwhile
+        }
+    }
+
     /** The next time this starts, it starts at this point (its wave was touched). */
     void startAt(String key, float fraction) {
         seekKey = key;
@@ -229,7 +289,7 @@ final class Audio {
     static int[] times() {
         try {
             if (player != null) {
-                return new int[]{player.getCurrentPosition(), player.getDuration()};
+                return new int[]{scrubbing ? scrubMs : player.getCurrentPosition(), player.getDuration()};
             }
         } catch (Exception ignored) {
             // released meanwhile
@@ -405,6 +465,16 @@ final class Audio {
                 }
             });
         });
+    }
+
+    /**
+     * You replied to this orb (a prompt, not a note): its answer you were hearing, or had paused to answer,
+     * is done with: it closes, and the mini player with it.
+     */
+    static void closeAnswered(String orbId) {
+        if (orbId != null && orbId.equals(nowOrb) && (playingId != null || fetchingId != null)) {
+            stopAll();
+        }
     }
 
     /** A voice still on its way for something else no longer plays when it comes. */
@@ -636,6 +706,7 @@ final class Audio {
         }
         playingId = null;
         paused = false;
+        scrubbing = false;
         dropFocus();
         if (id != null) {
             tell(id, "stopped");
@@ -844,6 +915,10 @@ final class Audio {
             return;
         }
         keepClip(audio);
+        boolean note = keep || Orb.working(id);
+        if (!note) {
+            closeAnswered(id);
+        }
         // kept as sent from here, wherever it was recorded: the chat shows it as a voice message
         long at = System.currentTimeMillis();
         try {
@@ -854,7 +929,7 @@ final class Audio {
             Sent.remember(context, id, new JSONObject().put("at", at).put("kind", "voice")
                     .put("file", lastClip == null ? "" : lastClip.getPath()).put("ms", lastClipMs)
                     .put("peaks", peaks).put("text", "").put("result", "")
-                    .put("queued", keep || Orb.working(id))); // for the next prompt: its card, at once
+                    .put("queued", note)); // for the next prompt: its card, at once
         } catch (Exception ignored) {
             // not kept: the chat shows the words when the answer comes
         }

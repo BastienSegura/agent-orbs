@@ -1885,9 +1885,13 @@ public class OrbActivity extends Activity implements Audio.Listener {
             return;
         }
         long at = System.currentTimeMillis();
+        boolean note = keep || Orb.working(id);
+        if (!note) {
+            Audio.closeAnswered(id); // you replied: its answer is done with
+        }
         try {
             Sent.remember(this, id, new JSONObject().put("at", at).put("kind", "text").put("text", message).put("result", "")
-                    .put("queued", keep || Orb.working(id))); // for the next prompt: its card, at once
+                    .put("queued", note)); // for the next prompt: its card, at once
         } catch (Exception ignored) {
             // shown when the answer comes
         }

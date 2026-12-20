@@ -41,11 +41,14 @@ import java.util.Map;
  * The mini player, floating at the foot of every screen (over a file too) but the chat it belongs to: the
  * message you record, or the answer that plays. A card (the time, and the voice's last seconds sliding from
  * right to left) and under it, part of it, a light bar (the orb and the start of its name; Queue and Send
- * while you record; pause and close while it plays), the card only as wide as they need. Swipe it away: a
- * recording is dropped, with Undo for five seconds; an answer stops. A tap on the card opens its chat.
+ * while you record; pause and close while it plays), the card only as wide as they need. A tap on the waves
+ * plays or pauses; hold them, then drag, to go back or forward (what is under the finger stays under it). A
+ * tap on the orb or its name opens its chat. Swipe it away: a recording is dropped, with Undo for five
+ * seconds; an answer stops.
  */
 final class MiniPlayer extends FrameLayout {
     private static final long UNDO_MS = 5000;
+    private static final long HOLD_MS = 280; // held this long on the waves without moving: it scrubs
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static final List<MiniPlayer> SHOWN = new ArrayList<>(); // every screen's: all redrawn together
     private static String discarding; // a recording swiped away: it runs on until Undo, or is dropped
@@ -152,7 +155,7 @@ final class MiniPlayer extends FrameLayout {
         cardShape.setStroke(Math.max(1, dp(1) / 2), Look.color(a, R.attr.oCardStroke));
         card.setBackground(cardShape);
         card.setElevation(dp(6));
-        card.setOnClickListener(v -> openChat());
+        card.setOnClickListener(v -> tapWaves());
         piece.addView(card, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(58)));
 
         bar = new Hang(a);
@@ -324,14 +327,20 @@ final class MiniPlayer extends FrameLayout {
             card.addView(wave, wl);
             wave.listenPlaying(true);
         }
-        // the bar: the orb and the start of its name, then what you can do
+        // the bar: the orb and the start of its name (a tap opens its chat), then what you can do
+        LinearLayout chat = new LinearLayout(c);
+        chat.setOrientation(LinearLayout.HORIZONTAL);
+        chat.setGravity(Gravity.CENTER_VERTICAL);
+        chat.setOnClickListener(v -> openChat());
         View face = new View(c);
         face.setBackground(sphere(colors));
-        bar.addView(face, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        chat.addView(face, new LinearLayout.LayoutParams(dp(22), dp(22)));
         TextView who = text(shortName(name), 14, Look.color(c, R.attr.oText), true);
         who.setSingleLine();
-        who.setPadding(dp(8), 0, 0, 0);
-        bar.addView(who);
+        who.setPadding(dp(8), 0, dp(4), 0);
+        chat.addView(who);
+        bar.addView(chat, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
         if (recording) {
             TextView queue = text("Queue", 15, Look.accent(c), true);
             queue.setGravity(Gravity.CENTER);
@@ -418,6 +427,18 @@ final class MiniPlayer extends FrameLayout {
             });
         }
         return audio;
+    }
+
+    /** The waves: while it plays, a tap plays or pauses it; while you record, nothing. */
+    private void tapWaves() {
+        if (!"playing".equals(mode)) {
+            return;
+        }
+        if (Audio.nowPaused()) {
+            Audio.resume();
+        } else {
+            Audio.pause();
+        }
     }
 
     private void openChat() {
@@ -537,12 +558,27 @@ final class MiniPlayer extends FrameLayout {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    /** The card and its bar, swiped away sideways (or down) as a notification is. */
+    /**
+     * The card and its bar, swiped away sideways (or down) as a notification is; while an answer plays, the
+     * waves held a moment, then dragged, move it back or forward instead (and it isn't swiped away then).
+     */
     private final class Piece extends LinearLayout {
         private final float slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+        private final float pitch = 4.5f * getResources().getDisplayMetrics().density; // one bar of the wave
         private float downX, downY;
-        private boolean dragging, down;
+        private boolean dragging, down, scrubbing;
+        private int scrubFrom; // ms: where it was when held
         private VelocityTracker speed;
+        private final Runnable hold = () -> {
+            if (!"playing".equals(mode) || dragging) {
+                return;
+            }
+            scrubbing = true;
+            Audio.startScrub();
+            scrubFrom = Audio.scrubStart();
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            getParent().requestDisallowInterceptTouchEvent(true);
+        };
 
         Piece(Context c) {
             super(c);
@@ -551,13 +587,31 @@ final class MiniPlayer extends FrameLayout {
         @Override
         public boolean onInterceptTouchEvent(MotionEvent e) {
             track(e);
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            int action = e.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
                 downX = e.getRawX();
                 downY = e.getRawY();
                 dragging = false;
+                scrubbing = false;
+                removeCallbacks(hold);
+                if ("playing".equals(mode) && e.getY() < card.getBottom()) {
+                    postDelayed(hold, HOLD_MS); // held still on the waves: it moves through the answer
+                }
                 return false;
             }
-            if (e.getActionMasked() == MotionEvent.ACTION_MOVE && !dragging) {
+            if (scrubbing) {
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    finishScrub(); // let go: the waves' tap doesn't count
+                } else {
+                    scrubTo(e);
+                }
+                return true;
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                removeCallbacks(hold);
+                return false;
+            }
+            if (action == MotionEvent.ACTION_MOVE && !dragging) {
                 float dx = e.getRawX() - downX;
                 float dy = e.getRawY() - downY;
                 if (Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy) * 1.2f) {
@@ -568,6 +622,7 @@ final class MiniPlayer extends FrameLayout {
                     down = true;
                 }
                 if (dragging) {
+                    removeCallbacks(hold); // moved at once: a swipe
                     getParent().requestDisallowInterceptTouchEvent(true);
                 }
             }
@@ -577,6 +632,14 @@ final class MiniPlayer extends FrameLayout {
         @Override
         public boolean onTouchEvent(MotionEvent e) {
             track(e);
+            if (scrubbing) {
+                if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                    finishScrub();
+                } else {
+                    scrubTo(e);
+                }
+                return true;
+            }
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     downX = e.getRawX();
@@ -589,6 +652,7 @@ final class MiniPlayer extends FrameLayout {
                     if (!dragging && (Math.abs(dx) > slop || dy > slop)) {
                         dragging = true;
                         down = dy > Math.abs(dx);
+                        removeCallbacks(hold);
                     }
                     if (dragging) {
                         if (down) {
@@ -603,6 +667,7 @@ final class MiniPlayer extends FrameLayout {
                 }
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL: {
+                    removeCallbacks(hold);
                     if (!dragging) {
                         return true;
                     }
@@ -632,6 +697,27 @@ final class MiniPlayer extends FrameLayout {
                 default:
                     return true;
             }
+        }
+
+        /** As tape: dragged right, the last seconds come back under the finger; left, it goes ahead. */
+        private void scrubTo(MotionEvent e) {
+            float dx = e.getRawX() - downX;
+            Audio.scrubTo(scrubFrom - Math.round(dx / pitch * LiveWaveView.SLOT_MS));
+        }
+
+        private void finishScrub() {
+            scrubbing = false;
+            Audio.endScrub();
+            MiniPlayer.this.refresh();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            removeCallbacks(hold);
+            if (scrubbing) {
+                finishScrub();
+            }
+            super.onDetachedFromWindow();
         }
 
         private void track(MotionEvent e) {
