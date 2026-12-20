@@ -75,6 +75,9 @@ public class ArtifactActivity extends Activity {
     private TextView sub;
     private MediaPlayer player;
     private VideoView video;
+    private MediaPlayer videoPlayer; // the video's own player, to loop it or not
+    private boolean looping = true; // a video plays round and round, until its loop button stops it
+    private ImageView loopButton;
     private final Runnable tick = this::tick;
     private SeekBar seek;
     private TextView clock;
@@ -275,6 +278,9 @@ public class ArtifactActivity extends Activity {
             video.stopPlayback();
             video = null;
         }
+        videoPlayer = null;
+        loopButton = null;
+        looping = true; // the next video loops again
         videoAt = -1;
         if (pdf != null) {
             PdfRenderer open = pdf;
@@ -573,6 +579,25 @@ public class ArtifactActivity extends Activity {
         MediaController controls = new MediaController(this);
         controls.setAnchorView(video);
         video.setMediaController(controls);
+        loopButton = new ImageView(this); // in its corner: round and round (lit), or once (dim)
+        loopButton.setImageResource(R.drawable.ic_repeat);
+        loopButton.setPadding(dp(10), dp(10), dp(10), dp(10));
+        loopButton.setContentDescription("Loop");
+        loopButton.setOnClickListener(v -> {
+            looping = !looping;
+            showLoop();
+            try {
+                if (videoPlayer != null) {
+                    videoPlayer.setLooping(looping);
+                }
+            } catch (IllegalStateException ignored) {
+                // released: the next start takes it
+            }
+        });
+        FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP | Gravity.END);
+        at.setMargins(0, dp(12), dp(12), 0);
+        body.addView(loopButton, at);
+        showLoop();
         File local = artifact.local(this);
         if (local.isFile() && local.length() == artifact.size) {
             video.setVideoPath(local.getPath());
@@ -580,6 +605,8 @@ public class ArtifactActivity extends Activity {
             video.setVideoURI(Uri.parse(artifact.fileUrl(this)), Artifact.headers());
         }
         video.setOnPreparedListener(p -> {
+            videoPlayer = p;
+            p.setLooping(looping);
             if (videoAt >= 0) { // back to the screen: where it was, playing only if it was
                 video.seekTo(videoAt);
                 videoAt = -1;
@@ -598,6 +625,18 @@ public class ArtifactActivity extends Activity {
             message("Can't play this here");
             return true;
         });
+    }
+
+    /** The loop button as it is: lit on the accent while it loops, dim when it plays once. */
+    private void showLoop() {
+        if (loopButton == null) {
+            return;
+        }
+        android.graphics.drawable.GradientDrawable disc = new android.graphics.drawable.GradientDrawable();
+        disc.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        disc.setColor(looping ? Look.accent(this) : 0x66000000);
+        loopButton.setBackground(disc);
+        loopButton.setAlpha(looping ? 1f : 0.6f);
     }
 
     // PDF: page by page -------------------------------------------------------------------
