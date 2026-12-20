@@ -396,6 +396,64 @@ final class Cards {
         return tile;
     }
 
+    /**
+     * Voice messages, words and documents under one another; three voice messages or more go three a row
+     * (a long run of them reads as a grid, not a wall), their places kept the same size.
+     */
+    private static void pillRows(Activity a, LinearLayout into, List<JSONObject> pills,
+                                 java.util.function.Function<JSONObject, View.OnClickListener> tapOf) {
+        int voices = 0;
+        for (JSONObject m : pills) {
+            voices += "voice".equals(m.optString("kind")) ? 1 : 0;
+        }
+        boolean grid = voices >= 3;
+        LinearLayout row = null;
+        for (JSONObject m : pills) {
+            boolean voice = "voice".equals(m.optString("kind"));
+            if (grid && voice) {
+                if (row == null || row.getChildCount() == 3) {
+                    row = new LinearLayout(a);
+                    LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+                    if (into.getChildCount() > 0) {
+                        rl.topMargin = dp(a, GAP);
+                    }
+                    into.addView(row, rl);
+                }
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+                if (row.getChildCount() > 0) {
+                    lp.setMarginStart(dp(a, GAP));
+                }
+                LinearLayout pill = voicePill(a, m, 40, true);
+                pill.setPadding(dp(a, 10), 0, dp(a, 10), 0);
+                View.OnClickListener tap = tapOf.apply(m);
+                if (tap != null) {
+                    pill.setOnClickListener(tap);
+                }
+                row.addView(pill, lp);
+                continue;
+            }
+            fillRow(a, row);
+            row = null;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (into.getChildCount() > 0) {
+                lp.topMargin = dp(a, GAP);
+            }
+            into.addView(inBag(a, m, tapOf), lp);
+        }
+        fillRow(a, row);
+    }
+
+    /** A row of voice messages short of three: empty places, so each keeps the size of the others. */
+    private static void fillRow(Activity a, LinearLayout row) {
+        while (row != null && row.getChildCount() < 3) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 1, 1);
+            lp.setMarginStart(dp(a, GAP));
+            row.addView(new View(a), lp);
+        }
+    }
+
     /** Pictures in rows: n per row, each `heightDp` high, sharing the width. */
     private static void tileRows(Activity a, LinearLayout into, List<JSONObject> media, int from, int perRow,
                                  int heightDp, java.util.function.Function<JSONObject, View.OnClickListener> tapOf) {
@@ -442,14 +500,7 @@ final class Cards {
         frame.setPadding(dp(a, GAP), dp(a, GAP), dp(a, GAP), dp(a, GAP));
         frame.setBackground(roundRect(mix(Look.color(a, R.attr.oBg), Look.color(a, R.attr.oBubbleMe), 0.55f), dp(a, 20)));
         if (media.isEmpty()) {
-            for (JSONObject m : pills) {
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-                if (frame.getChildCount() > 0) {
-                    lp.topMargin = dp(a, GAP);
-                }
-                frame.addView(inBag(a, m, tapOf), lp);
-            }
+            pillRows(a, frame, pills, tapOf);
         } else if (pills.isEmpty()) {
             if (media.size() == 1) {
                 tileRows(a, frame, media, 0, 1, 190, tapOf);
@@ -466,12 +517,7 @@ final class Cards {
                     tileRows(a, frame, media.subList(0, 2), 0, 2, 140, tapOf);
                     tileRows(a, frame, media, 2, 3, 104, tapOf);
                 }
-                for (JSONObject m : pills) {
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT);
-                    lp.topMargin = dp(a, GAP);
-                    frame.addView(inBag(a, m, tapOf), lp);
-                }
+                pillRows(a, frame, pills, tapOf);
                 return frame;
             }
             LinearLayout top = new LinearLayout(a); // the first picture beside the pills, as tall as they are

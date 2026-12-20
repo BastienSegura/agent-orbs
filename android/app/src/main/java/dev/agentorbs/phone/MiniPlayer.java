@@ -177,6 +177,17 @@ final class MiniPlayer extends FrameLayout {
         return this;
     }
 
+    /** On clear glass: light words with a soft shadow, readable over a dark video as over a white page (the timer keeps its red). */
+    private TextView onGlass(TextView t) {
+        if (glass) {
+            if (t.getCurrentTextColor() != getContext().getColor(R.color.coral_text)) {
+                t.setTextColor(0xFFFFFFFF);
+            }
+            t.setShadowLayer(dp(4), 0, dp(1), 0xCC000000);
+        }
+        return t;
+    }
+
     /** The card's and the bar's outline together, in the piece's coordinates. */
     private Path glassShape() {
         Path shape = new Path();
@@ -215,7 +226,7 @@ final class MiniPlayer extends FrameLayout {
                 rc.translate(pageAt[0] - at[0], pageAt[1] - at[1]);
                 page.draw(rc);
                 node.endRecording();
-                android.graphics.RenderEffect blur = android.graphics.RenderEffect.createBlurEffect(dp(12), dp(12),
+                android.graphics.RenderEffect blur = android.graphics.RenderEffect.createBlurEffect(dp(1.5f), dp(1.5f),
                         android.graphics.Shader.TileMode.CLAMP);
                 android.graphics.RenderEffect effect = blur;
                 if (Build.VERSION.SDK_INT >= 33) {
@@ -229,8 +240,8 @@ final class MiniPlayer extends FrameLayout {
                     shader.setFloatUniform("barRect", withBar ? bar.getLeft() + fillet : -1, withBar ? card.getBottom() - dp(20) : -1,
                             withBar ? bar.getRight() - fillet : -1, withBar ? bar.getBottom() : -1);
                     shader.setFloatUniform("barRadius", dp(16));
-                    shader.setFloatUniform("bend", dp(9));
-                    shader.setFloatUniform("rim", dp(16));
+                    shader.setFloatUniform("bend", dp(16));
+                    shader.setFloatUniform("rim", dp(24));
                     effect = android.graphics.RenderEffect.createChainEffect(
                             android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content"), blur);
                 }
@@ -243,15 +254,15 @@ final class MiniPlayer extends FrameLayout {
             }
         }
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(drawn ? 0x80FFFFFF : 0xE6FFFFFF); // frosted enough for its words to read; without the blur (older Android) nearly opaque
+        p.setColor(drawn ? 0x14FFFFFF : 0xE6FFFFFF); // clear, as glass is (its words carry a shadow); older Android: frosted
         canvas.drawPath(shape, p);
         if (bar.getVisibility() == VISIBLE) { // the bar a touch more frosted: its words sit on it
             Path hang = bar.outline();
             hang.offset(bar.getLeft(), bar.getTop());
-            p.setColor(0x26FFFFFF);
+            p.setColor(0x0FFFFFFF);
             canvas.drawPath(hang, p);
         }
-        p.setShader(new android.graphics.LinearGradient(0, 0, 0, card.getHeight() * 0.6f, 0x40FFFFFF, 0x00FFFFFF,
+        p.setShader(new android.graphics.LinearGradient(0, 0, 0, card.getHeight() * 0.5f, 0x2EFFFFFF, 0x00FFFFFF,
                 android.graphics.Shader.TileMode.CLAMP));
         canvas.save();
         canvas.clipPath(shape);
@@ -277,8 +288,12 @@ final class MiniPlayer extends FrameLayout {
             + "                    sd(p + float2(0.0, 1.0)) - sd(p - float2(0.0, 1.0)));"
             + "  float2 n = g / max(length(g), 1e-4);"
             + "  float t = clamp(1.0 + d / rim, 0.0, 1.0);"
-            + "  float2 q = p - n * (t * t * bend);"
-            + "  return content.eval(q); }";
+            + "  float k = t * t * bend;"
+            + "  float2 q = p - n * k;"
+            + "  half4 c = content.eval(q);"
+            + "  c.r = content.eval(p - n * (k * 1.08)).r;"  // a touch of colour at the rim, as a prism splits it
+            + "  c.b = content.eval(p - n * (k * 0.92)).b;"
+            + "  return c; }";
 
     /** Told how much room it takes at the foot of the screen (0: none), e.g. to lift a floating button. */
     void onShown(java.util.function.IntConsumer then) {
@@ -434,7 +449,7 @@ final class MiniPlayer extends FrameLayout {
             bin.setImageResource(R.drawable.ic_delete);
             bin.setColorFilter(Look.color(c, R.attr.oFaint));
             card.addView(bin, new LinearLayout.LayoutParams(dp(22), dp(22)));
-            TextView said = text("Recording discarded", 15, Look.color(c, R.attr.oSoft), false);
+            TextView said = onGlass(text("Recording discarded", 15, Look.color(c, R.attr.oSoft), false));
             said.setPadding(dp(12), 0, 0, 0);
             card.addView(said, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             TextView undo = text("Undo", 15, Look.accent(c), true);
@@ -463,7 +478,7 @@ final class MiniPlayer extends FrameLayout {
             red.setColor(coral);
             dot.setBackground(red);
             card.addView(dot, new LinearLayout.LayoutParams(dp(9), dp(9)));
-            timer = text("0:00", 16, coral, true);
+            timer = onGlass(text("0:00", 16, coral, true));
             timer.setPadding(dp(8), 0, 0, 0);
             card.addView(timer);
             LiveWaveView wave = new LiveWaveView(c);
@@ -473,7 +488,7 @@ final class MiniPlayer extends FrameLayout {
             card.addView(wave, wl);
             wave.listenRecording(true);
         } else { // where it is, and the last seconds of the voice
-            time = text("0:00", 14, Look.color(c, R.attr.oSoft), false);
+            time = onGlass(text("0:00", 14, Look.color(c, R.attr.oSoft), false));
             card.addView(time, new LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.WRAP_CONTENT));
             LiveWaveView wave = new LiveWaveView(c);
             wave.setColor(Look.accent(c));
@@ -500,14 +515,14 @@ final class MiniPlayer extends FrameLayout {
         fl.setMarginEnd(-dp(4));
         chat.addView(face, fl);
         liven();
-        TextView who = text(shortName(name), 14, Look.color(c, R.attr.oText), true);
+        TextView who = onGlass(text(shortName(name), 14, Look.color(c, R.attr.oText), true));
         who.setSingleLine();
         who.setPadding(dp(8), 0, dp(4), 0);
         chat.addView(who);
         bar.addView(chat, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         if (recording) {
-            TextView queue = text("Queue", 15, Look.accent(c), true);
+            TextView queue = onGlass(text("Queue", 15, Look.accent(c), true));
             queue.setGravity(Gravity.CENTER);
             queue.setPadding(dp(20), 0, dp(14), 0);
             queue.setOnClickListener(v -> recorder().stopRecord(true, "queue", true));
@@ -525,7 +540,7 @@ final class MiniPlayer extends FrameLayout {
             send.setOnClickListener(v -> recorder().stopRecord(true, "mini player"));
             bar.addView(send, new LinearLayout.LayoutParams(dp(34), dp(34)));
         } else {
-            playButton = text(OrbActivity.PAUSE, 14, Look.accent(c), false);
+            playButton = onGlass(text(OrbActivity.PAUSE, 14, Look.accent(c), false));
             playButton.setGravity(Gravity.CENTER);
             playButton.setOnClickListener(v -> {
                 if (Audio.nowPaused()) {
@@ -539,7 +554,10 @@ final class MiniPlayer extends FrameLayout {
             bar.addView(playButton, pl);
             ImageView close = new ImageView(c);
             close.setImageResource(R.drawable.ic_close);
-            close.setColorFilter(Look.color(c, R.attr.oSoft));
+            close.setColorFilter(glass ? 0xFFFFFFFF : Look.color(c, R.attr.oSoft));
+            if (glass) {
+                close.setElevation(0);
+            }
             close.setPadding(dp(11), dp(11), dp(11), dp(11));
             close.setContentDescription("Close");
             close.setOnClickListener(v -> Audio.stopAll());
