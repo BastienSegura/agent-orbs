@@ -1207,7 +1207,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         ((LinearLayout.LayoutParams) bubble.getLayoutParams()).topMargin = 0;
         box.addView(bubble);
         if (!status.isEmpty()) {
-            box.addView(statusLine(status)); // "Sending…" or what went wrong, in place of the time
+            box.addView(retryable(statusLine(status), m)); // "Sending…" or what went wrong, in place of the time
         } else {
             box.addView(footer(timeOf(m.optLong("at"))));
         }
@@ -1360,7 +1360,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         }
         String status = status(m);
         if (!status.isEmpty()) {
-            box.addView(statusLine(status)); // "Sending…" or what went wrong, in place of the time
+            box.addView(retryable(statusLine(status), m)); // "Sending…" or what went wrong, in place of the time
         } else {
             TextView time = timeOf(at);
             time.setPadding(dp(14), time.getPaddingTop(), dp(6), 0);
@@ -1370,6 +1370,29 @@ public class OrbActivity extends Activity implements Audio.Listener {
             box.addView(foot);
         }
         return box;
+    }
+
+    /** What went wrong under a message that can go again: a tap sends it again, as it was meant. */
+    private TextView retryable(TextView line, JSONObject m) {
+        if (!Resend.can(m)) {
+            return line;
+        }
+        line.setOnClickListener(v -> {
+            if (text.getText().toString().trim().equals(m.optString("text").trim())) {
+                text.setText(""); // it was put back in the box when it failed: it goes now, not twice
+            }
+            try {
+                JSONObject kept = new JSONObject(m.toString());
+                kept.put("at", m.optLong("at") - Api.skew); // as Sent keeps it, on the phone's clock
+                Resend.send(this, id, kept, () -> {
+                    shown = "";
+                    redraw();
+                });
+            } catch (Exception ignored) {
+                // left as it is
+            }
+        });
+        return line;
     }
 
     /** Under a message of yours: "Sending…", or what went wrong, in red. */
@@ -1908,7 +1931,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
             String result;
             try {
                 byte[] body = new JSONObject().put("text", message).put("note", keep).toString().getBytes(StandardCharsets.UTF_8);
-                JSONObject reply = Api.post(app, "/api/orbs/" + Api.enc(orbId) + "/text", body, "application/json", 30_000);
+                JSONObject reply = Api.postSure(app, "/api/orbs/" + Api.enc(orbId) + "/text", body, "application/json", 30_000);
                 String r = reply.optString("result");
                 result = "sent".equals(r) || "note".equals(r) || "waking".equals(r) ? r : Api.describe(reply);
                 if (!reply.optString("noteId").isEmpty()) {
@@ -2015,7 +2038,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
                     shown = "";
                     redraw();
                 });
-                JSONObject reply = Api.upload(app, "/api/orbs/" + Api.enc(orbId) + "/file?name=" + Api.enc(name),
+                JSONObject reply = Api.uploadSure(app, "/api/orbs/" + Api.enc(orbId) + "/file?name=" + Api.enc(name),
                         copy, mime, 300_000); // a video's frames and words take the laptop a moment
                 done = "attached".equals(reply.optString("result")) ? "attached"
                         : Api.describe(reply);

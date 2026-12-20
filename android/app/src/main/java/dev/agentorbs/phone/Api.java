@@ -106,8 +106,87 @@ final class Api {
         }
     }
 
+    private static final int SURE_TRIES = 6; // about half a minute: an orb app restart takes a few seconds
+
+    /**
+     * A message, sent again while the laptop can't take it yet (its orb app restarting, the link coming
+     * back): a refused connection or a gateway error means nothing arrived, so trying again can't send it
+     * twice. A reply that is late is never sent again (it may have arrived).
+     */
+    static JSONObject postSure(Context c, String path, byte[] body, String type, int readTimeoutMs) throws Exception {
+        Exception last = null;
+        for (int attempt = 0; attempt < SURE_TRIES; attempt++) {
+            if (attempt > 0) {
+                Thread.sleep(Math.min(6000L, 3000L * attempt));
+            }
+            try {
+                Reply reply = call(c, "POST", path, body, type, readTimeoutMs);
+                if (notThere(reply.status)) {
+                    last = new IOException("HTTP " + reply.status);
+                    continue;
+                }
+                try {
+                    return reply.json();
+                } catch (Exception e) {
+                    return new JSONObject().put("result", "failed");
+                }
+            } catch (IOException e) {
+                if (!neverArrived(e)) {
+                    throw e;
+                }
+                last = e;
+            }
+        }
+        throw last;
+    }
+
+    /** As postSure, a file. */
+    static JSONObject uploadSure(Context c, String path, java.io.File file, String type, int readTimeoutMs) throws Exception {
+        Exception last = null;
+        for (int attempt = 0; attempt < SURE_TRIES; attempt++) {
+            if (attempt > 0) {
+                Thread.sleep(Math.min(6000L, 3000L * attempt));
+            }
+            try {
+                Reply reply = uploadOnce(c, path, file, type, readTimeoutMs);
+                if (notThere(reply.status)) {
+                    last = new IOException("HTTP " + reply.status);
+                    continue;
+                }
+                try {
+                    return reply.json();
+                } catch (Exception e) {
+                    return new JSONObject().put("result", "failed");
+                }
+            } catch (IOException e) {
+                if (!neverArrived(e)) {
+                    throw e;
+                }
+                last = e;
+            }
+        }
+        throw last;
+    }
+
+    /** The gateway answered for the laptop: its orb app isn't there right now. */
+    private static boolean notThere(int status) {
+        return status == 502 || status == 503 || status == 504;
+    }
+
+    /** Failed before anything reached the laptop. */
+    private static boolean neverArrived(IOException e) {
+        String m = String.valueOf(e.getMessage()).toLowerCase(java.util.Locale.ROOT);
+        return e instanceof java.net.ConnectException || e instanceof java.net.UnknownHostException
+                || e instanceof java.net.NoRouteToHostException
+                || (e instanceof java.net.SocketTimeoutException && m.contains("connect"));
+    }
+
     /** A file sent as it is read, never whole in memory (videos: up to 200 MB). */
     static JSONObject upload(Context c, String path, java.io.File file, String type, int readTimeoutMs) throws Exception {
+        return uploadOnce(c, path, file, type, readTimeoutMs).json();
+    }
+
+    private static Reply uploadOnce(Context c, String path, java.io.File file, String type, int readTimeoutMs) throws IOException {
         String base = base(c);
         if (base.isEmpty()) {
             throw new IOException("no address");
@@ -130,7 +209,7 @@ final class Api {
             }
             int status = http.getResponseCode();
             InputStream in = status >= 400 ? http.getErrorStream() : http.getInputStream();
-            return new Reply(status, in == null ? new byte[0] : readAll(in)).json();
+            return new Reply(status, in == null ? new byte[0] : readAll(in));
         } finally {
             http.disconnect();
         }

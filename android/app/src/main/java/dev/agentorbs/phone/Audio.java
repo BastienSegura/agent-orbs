@@ -945,7 +945,7 @@ final class Audio {
             String words = "";
             try {
                 String query = (why == null || why.isEmpty() ? "" : "end=" + Api.enc(why)) + (keep ? "&note=1" : "");
-                JSONObject reply = Api.post(context, "/api/orbs/" + Api.enc(id) + "/say"
+                JSONObject reply = Api.postSure(context, "/api/orbs/" + Api.enc(id) + "/say"
                                 + (query.isEmpty() ? "" : "?" + query.replaceFirst("^&", "")), audio,
                         "application/octet-stream", 180_000 + audio.length / 32); // + the message's length: read in full first
                 words = reply.optString("text");
