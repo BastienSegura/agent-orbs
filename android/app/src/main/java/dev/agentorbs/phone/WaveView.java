@@ -24,6 +24,7 @@ public class WaveView extends View {
     private int rest = 0x77EEF0F4; // not heard yet
     private int dotColor = 0xFFEEF0F4; // where it is: the app's accent, whoever speaks
     private OnSeek onSeek;
+    private boolean showDot = true; // a voice card's small wave goes without: its colour alone shows where it is
     private boolean dragging;
     private float dragAt;
     private float downX, downY;
@@ -53,6 +54,12 @@ public class WaveView extends View {
             this.active = active;
             invalidate();
         }
+    }
+
+    /** No dot: the part heard is coloured, nothing more (a voice card). */
+    void hideDot() {
+        showDot = false;
+        invalidate();
     }
 
     void setOnSeek(OnSeek onSeek) {
@@ -114,7 +121,7 @@ public class WaveView extends View {
         float h = getHeight();
         float step = w / n;
         float at = dragging ? dragAt : progress;
-        boolean dot = true; // always, at the start until it plays, as in WhatsApp
+        boolean dot = showDot; // always, at the start until it plays, as in WhatsApp
         paint.setStrokeWidth(Math.max(2f, step * 0.55f));
         for (int i = 0; i < peaks.length; i++) {
             float x = step * (i + 0.5f);

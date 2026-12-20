@@ -20,6 +20,7 @@ import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
@@ -60,10 +61,13 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private final Set<Long> unfolded = new HashSet<>(); // voice messages whose words were opened
     private final Set<String> transcripts = new HashSet<>(); // answers whose transcript is open
     private final List<WaveView> answerWaves = new ArrayList<>(); // tagged with what plays them
+    private final List<WaveView> trayWaves = new ArrayList<>(); // the queued voice cards' (the tray is drawn apart)
     private LinearLayout workBox; // while it works: its steps, updated in place
     private LinearLayout tray; // above the message box: what goes with your next prompt, as cards
     private String trayShown = "";
     private long trayNewest; // the newest card the tray showed: a newer one scrolls it into view
+    private boolean trayToEnd; // one was added: the row scrolls to it once drawn (even if redrawn meanwhile)
+    private final long openedAt = System.currentTimeMillis(); // a card newer than the screen: just added
     private String workShown = "";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -93,6 +97,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private volatile String artifactsFor = null; // the newest one when they were fetched
     private volatile boolean offline; // the laptop can't be reached: what the phone saved is shown
     private volatile long savedAt; // when that was saved (epoch ms)
+    private long orbAskedAt; // when the orb list shown was asked for (phone clock)
     private long answeredUntil; // when the latest answer shown came (epoch ms): what you sent before it went
     private final List<TextView> playButtons = new ArrayList<>();
 
@@ -379,6 +384,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         }
         Tasks.run(io, () -> {
             try {
+                long asked = System.currentTimeMillis();
                 List<Orb> orbs = Orb.parseAll(Api.orbs(this, null)); // asleep too: its chat reads the same
                 Orb found = Orb.find(orbs, id);
                 // the history again only when the orb changed (or more of it is asked): not every 2 s
@@ -406,7 +412,10 @@ public class OrbActivity extends Activity implements Audio.Listener {
                     artifactsFor = newest;
                 }
                 offline = false;
-                ui.post(() -> show(found, items));
+                ui.post(() -> {
+                    orbAskedAt = asked;
+                    show(found, items);
+                });
             } catch (Exception e) {
                 showSaved(); // the laptop is away: the chat as the phone last saw it
             }
@@ -650,7 +659,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
             } else if (goesWithPrompt(m)) {
                 int carrier = carrier(turn, at, busy, nowPromptAt);
                 if (carrier == WAITING) {
-                    if (orb != null && orb.staged > 0) {
+                    if (orb != null && (orb.staged > 0 || newerThanList(m))) {
                         waiting.add(m);
                         continue;
                     }
@@ -694,7 +703,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private void showTray(List<JSONObject> waiting) {
         StringBuilder key = new StringBuilder();
         for (JSONObject m : waiting) {
-            key.append(m.optLong("at")).append(m.optString("result")).append(m.optString("thumb")).append('|');
+            key.append(m.optLong("at")).append(m.optString("result")).append(m.optString("thumb"))
+                    .append(m.optString("noteId")).append('|');
         }
         if (key.toString().equals(trayShown)) {
             return; // unchanged: the row keeps where it was scrolled
@@ -713,19 +723,28 @@ public class OrbActivity extends Activity implements Audio.Listener {
         List<View> cards = new ArrayList<>();
         for (JSONObject m : waiting) {
             String noteId = m.optString("noteId");
-            cards.add(Cards.sent(this, m, noteId.isEmpty() ? null : () -> confirmRemove(m), tapOn(m)));
+            View card = Cards.sent(this, m, noteId.isEmpty() ? null : () -> confirmRemove(m), tapOn(m));
+            if (m.optString("result").isEmpty()) {
+                card.setAlpha(0.55f); // still on its way to the laptop
+            }
+            cards.add(card);
         }
         android.widget.HorizontalScrollView row = Cards.row(this, cards, false);
         tray.addView(row);
+        trayWaves.clear();
+        wavesIn(row, trayWaves);
         long newest = 0;
         for (JSONObject m : waiting) {
             newest = Math.max(newest, m.optLong("at"));
         }
-        boolean added = newest > trayNewest && trayNewest > 0;
+        if (newest > trayNewest && (trayNewest > 0 || newest > openedAt)) {
+            trayToEnd = true; // (newer than the screen: added from the picker, which may have rebuilt it)
+        }
         trayNewest = newest;
-        row.post(() -> { // something just added: in view; else where you had scrolled
-            if (added) {
-                row.fullScroll(View.FOCUS_RIGHT);
+        Cards.once(row, () -> { // laid out: something just added in view, else where you had scrolled
+            if (trayToEnd) {
+                trayToEnd = false;
+                Cards.toEnd(row);
             } else {
                 row.scrollTo(was, 0);
             }
@@ -788,7 +807,16 @@ public class OrbActivity extends Activity implements Audio.Listener {
     /** A note kept while it worked, or a file or photo: it goes with your next prompt, not on its own. */
     private static boolean goesWithPrompt(JSONObject m) {
         String r = m.optString("result");
-        return "note".equals(r) || "attached".equals(r);
+        return "note".equals(r) || "attached".equals(r) || r.isEmpty() && m.optBoolean("queued")
+                && System.currentTimeMillis() - m.optLong("at") < 10 * 60_000; // on its way to the queue
+    }
+
+    /**
+     * Something queued the orb list can't count yet (on its way, or answered after the list was
+     * asked for): it stays in the tray rather than dropping into the chat for a moment.
+     */
+    private boolean newerThanList(JSONObject m) {
+        return m.optString("result").isEmpty() || m.optLong("doneAt") >= orbAskedAt;
     }
 
     /**
@@ -890,10 +918,24 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(12);
         box.setLayoutParams(lp);
-        box.addView(Cards.row(this, views, true));
+        View row = Cards.row(this, views, true);
+        wavesIn(row, answerWaves);
+        box.addView(row);
         box.addView(footer(timeOf(cards.get(cards.size() - 1).optLong("at"))));
         out.add(new Item(at >= 0 ? at : cards.get(cards.size() - 1).optLong("at"), box));
         cards.clear();
+    }
+
+    /** The voice cards' waves in a row: they colour as they play, as the bubbles' do. */
+    private static void wavesIn(View view, List<WaveView> into) {
+        if (view instanceof WaveView) {
+            into.add((WaveView) view);
+        } else if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                wavesIn(group.getChildAt(i), into);
+            }
+        }
     }
 
     /** Files the orb sent one after the other: one row of cards, at its side. */
@@ -1589,9 +1631,11 @@ public class OrbActivity extends Activity implements Audio.Listener {
         String playing = audio.playing();
         String current = audio.current(); // playing or paused
         float heard = Audio.progress();
-        for (WaveView w : answerWaves) {
-            boolean on = same(w.getTag(), current);
-            w.setProgress(on ? heard : 0f, on);
+        for (List<WaveView> waves : java.util.Arrays.asList(answerWaves, trayWaves)) {
+            for (WaveView w : waves) {
+                boolean on = same(w.getTag(), current);
+                w.setProgress(on ? heard : 0f, on);
+            }
         }
         markPlaying(); // it may have been paused or moved on from the bar, or by what follows
         orbView.setLive(playing != null && playing.startsWith(id), talking,
@@ -1655,7 +1699,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
         }
         long at = System.currentTimeMillis();
         try {
-            Sent.remember(this, id, new JSONObject().put("at", at).put("kind", "text").put("text", message).put("result", ""));
+            Sent.remember(this, id, new JSONObject().put("at", at).put("kind", "text").put("text", message).put("result", "")
+                    .put("queued", keep || Orb.working(id))); // for the next prompt: its card, at once
         } catch (Exception ignored) {
             // shown when the answer comes
         }
@@ -1739,7 +1784,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
         boolean image = mime.startsWith("image/");
         try {
             Sent.remember(this, id, new JSONObject().put("at", at).put("kind", image ? "photo" : "file")
-                    .put("name", name).put("mime", mime).put("size", Math.max(0, size)).put("result", ""));
+                    .put("name", name).put("mime", mime).put("size", Math.max(0, size)).put("result", "")
+                    .put("queued", true)); // a file always waits for the next prompt: its card, at once
         } catch (Exception ignored) {
             // shown once sent
         }

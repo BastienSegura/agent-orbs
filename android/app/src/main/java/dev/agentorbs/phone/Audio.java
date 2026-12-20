@@ -737,7 +737,8 @@ final class Audio {
             }
             Sent.remember(context, id, new JSONObject().put("at", at).put("kind", "voice")
                     .put("file", lastClip == null ? "" : lastClip.getPath()).put("ms", lastClipMs)
-                    .put("peaks", peaks).put("text", "").put("result", ""));
+                    .put("peaks", peaks).put("text", "").put("result", "")
+                    .put("queued", keep || Orb.working(id))); // for the next prompt: its card, at once
         } catch (Exception ignored) {
             // not kept: the chat shows the words when the answer comes
         }

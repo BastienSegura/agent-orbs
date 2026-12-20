@@ -68,6 +68,7 @@ final class Sent {
                         m.put("wordsAt", System.currentTimeMillis());
                     }
                     m.put("result", result);
+                    m.put("doneAt", System.currentTimeMillis()); // the laptop's answer: newer than what it said before
                 } catch (Exception ignored) {
                     // left as it was
                 }

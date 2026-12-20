@@ -62,11 +62,31 @@ final class Cards {
         scroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         if (alignEnd) { // yours start at the right, as your messages do, and scroll back to the left
-            scroll.post(() -> scroll.fullScroll(View.FOCUS_RIGHT));
+            once(scroll, () -> toEnd(scroll));
             line.setMinimumWidth(a.getResources().getDisplayMetrics().widthPixels);
             line.setGravity(Gravity.END);
         }
         return scroll;
+    }
+
+    /** Runs once the row is laid out, before it is drawn: a scroll then lands where it should, unseen. */
+    static void once(View row, Runnable then) {
+        row.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                row.getViewTreeObserver().removeOnPreDrawListener(this);
+                then.run();
+                return true;
+            }
+        });
+    }
+
+    /** A row scrolled to its last card. */
+    static void toEnd(HorizontalScrollView row) {
+        View line = row.getChildAt(0);
+        if (line != null) {
+            row.scrollTo(Math.max(0, line.getWidth() - row.getWidth()), 0);
+        }
     }
 
     /** The card's frame: rounded, its content clipped to the corners. */
@@ -212,6 +232,8 @@ final class Cards {
                 peaks[i] = p.optInt(i * Math.max(1, p.length() / 18));
             }
             wave.set(peaks, Look.accent(a), Look.restBars(a), 0);
+            wave.hideDot(); // as it plays, its bars take the accent colour, nothing more
+            wave.setTag("clip:" + m.optString("file")); // what plays it: the chat colours it as it goes
             LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(a, 24));
             wl.topMargin = dp(a, 4);
             inside.addView(wave, wl);
@@ -233,7 +255,8 @@ final class Cards {
             words.setTextColor(Look.color(a, R.attr.oText));
             words.setMaxLines(6);
             words.setEllipsize(TextUtils.TruncateAt.END);
-            words.setPadding(dp(a, 9), dp(a, remove != null ? 26 : 9), dp(a, 9), dp(a, 6));
+            boolean xComes = remove != null || m.optString("result").isEmpty() && m.optBoolean("queued"); // its ✕ (soon): room for it
+            words.setPadding(dp(a, 9), dp(a, xComes ? 26 : 9), dp(a, 9), dp(a, 6));
             box.addView(words);
             name = "Text";
         } else { // a photo, a video, a document: its preview, kept on the phone when it was sent

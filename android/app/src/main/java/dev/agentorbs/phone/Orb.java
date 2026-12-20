@@ -36,6 +36,14 @@ final class Orb {
     boolean asleep; // its thread is closed on the laptop: its chat reads as any other, a message wakes it
     final int[] colors = {0xFF0D7DFF, 0xFF47B8FF, 0xFFBDEDFF, 0xFFFAFCFA}; // deep, mid, light, cloud
 
+    /** Each orb's state as last read, wherever: what you send it now can tell it will wait. */
+    private static final java.util.Map<String, String> seen = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** It works on a turn: what you send it now waits for your next prompt, as a note. */
+    static boolean working(String id) {
+        return id != null && "working".equals(seen.get(id));
+    }
+
     static List<Orb> parse(JSONArray array) throws JSONException {
         List<Orb> orbs = new ArrayList<>();
         for (int i = 0; i < array.length(); i++) {
@@ -93,6 +101,7 @@ final class Orb {
                 orb.artifact.title = orb.title;
             }
             orbs.add(orb);
+            seen.put(orb.id, orb.state);
         }
         return orbs;
     }
@@ -110,6 +119,7 @@ final class Orb {
                 Orb o = asleep.get(i);
                 o.asleep = true;
                 o.state = sleeping.getJSONObject(i).optBoolean("waking") ? "waking" : "idle";
+                seen.put(o.id, o.state);
                 all.add(o);
             }
         }
