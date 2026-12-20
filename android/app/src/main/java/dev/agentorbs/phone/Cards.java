@@ -260,6 +260,9 @@ final class Cards {
         tile.setBackground(roundRect(Look.color(a, R.attr.oTileA), dp(a, radiusDp)));
         tile.setClipToOutline(true);
         Bitmap thumb = sharpPx > 0 ? sharp(m, sharpPx) : kept(m.optString("thumb"));
+        if (thumb == null && !m.optString("view").isEmpty()) {
+            thumb = sharp(m, 480); // its small preview is gone: from the full picture
+        }
         if (thumb != null) {
             ImageView view = new ImageView(a);
             view.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -285,9 +288,22 @@ final class Cards {
         return tile;
     }
 
+    /**
+     * A picture or a video shown as one: its preview is on the phone (or is being made, just sent). One sent
+     * before the phone kept previews (0.53 and older) shows as a document, by its name, rather than empty.
+     */
     private static boolean isMedia(JSONObject m) {
         String mime = m.optString("mime");
-        return "photo".equals(m.optString("kind")) || mime.startsWith("image/") || mime.startsWith("video/");
+        if (!("photo".equals(m.optString("kind")) || mime.startsWith("image/") || mime.startsWith("video/"))) {
+            return false;
+        }
+        for (String key : new String[]{"thumb", "view"}) {
+            String path = m.optString(key);
+            if (!path.isEmpty() && new File(path).isFile()) {
+                return true;
+            }
+        }
+        return System.currentTimeMillis() - m.optLong("at") < 120_000; // its preview is on its way
     }
 
     /**
@@ -762,8 +778,7 @@ final class Cards {
             name = ""; // its words say it
         } else { // a photo, a video, a document: its preview, kept on the phone when it was sent
             box = frame(a, Look.color(a, R.attr.oPanel));
-            String mimeOf = m.optString("mime");
-            boolean media = "photo".equals(kind) || mimeOf.startsWith("image/") || mimeOf.startsWith("video/");
+            boolean media = isMedia(m);
             name = media ? "" : m.optString("name", "File"); // a document's name says which; a picture shows itself
             String mime = m.optString("mime");
             Bitmap thumb = null;
