@@ -59,6 +59,10 @@ public class WatchService extends Service {
     private Thread speaker;
     private final LinkedBlockingQueue<String> toSpeak = new LinkedBlockingQueue<>(); // "orb id|voice"
     private final java.util.concurrent.ExecutorService fetcher = java.util.concurrent.Executors.newSingleThreadExecutor();
+    // the files an orb sends come to the phone by themselves, one at a time, so they open at once
+    private final java.util.concurrent.ExecutorService files = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final Map<String, String> filesKnown = new HashMap<>(); // orb id → its newest file already fetched
+    private static final long FETCH_UP_TO = 100L * 1024 * 1024; // bigger ones wait for a tap
     private volatile Map<String, Orb> current = new HashMap<>();
     private final Map<String, String> announced = new HashMap<>(); // orb id → the voice its notification is for
     // With the phone locked, it sleeps between two network replies: fetching an answer's voice
@@ -208,6 +212,7 @@ public class WatchService extends Service {
             awake.release();
         }
         floats.destroy();
+        files.shutdownNow(); // a file half fetched is dropped: a tap fetches it again
         super.onDestroy();
     }
 
@@ -234,6 +239,10 @@ public class WatchService extends Service {
                 for (Orb orb : orbs) {
                     now.put(orb.id, orb.state);
                     String before = last == null ? null : last.get(orb.id);
+                    String newestFile = orb.artifact == null ? "" : orb.artifact.id;
+                    if (!newestFile.isEmpty() && !newestFile.equals(filesKnown.put(orb.id, newestFile))) {
+                        fetchFiles(orb.id); // new from it (or not seen since the app started): onto the phone
+                    }
                     if (last == null && orb.hasNews()) {
                         fetchAhead(orb, false); // already new when the link started: its voice comes too, quietly
                     } else if (last == null) {
@@ -446,6 +455,27 @@ public class WatchService extends Service {
         }
         announced.put(orb.id, voiceReady ? orb.voice + "|ready" : orb.voice);
         notifyOrb(now, voiceReady && orb.voice.equals(told)); // "Voice ready" only as the quiet second word
+    }
+
+    /** An orb's latest files, downloaded now if they aren't on the phone yet (a picture's preview too). */
+    private void fetchFiles(String orbId) {
+        Context c = getApplicationContext();
+        files.execute(() -> {
+            try {
+                List<Artifact> list = Artifact.list(c, orbId); // newest first
+                for (int i = 0; i < Math.min(6, list.size()); i++) {
+                    Artifact a = list.get(i);
+                    if ("image".equals(a.kind)) {
+                        a.thumb(c);
+                    }
+                    if (a.size > 0 && a.size <= FETCH_UP_TO) {
+                        a.download(c, null); // nothing again if it is there already
+                    }
+                }
+            } catch (Exception ignored) {
+                // the laptop is away: a tap downloads it, as before
+            }
+        });
     }
 
     private void notifyOrb(Orb orb, boolean voiceReady) {

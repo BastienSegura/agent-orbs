@@ -138,7 +138,7 @@ public class SettingsActivity extends Activity {
         page.addView(app);
 
         setContentView(scroll);
-        NowBar.install(this, "");
+        MiniPlayer.install(this, "");
 
         if (Api.base(this).isEmpty()) {
             ui.post(this::editAddress); // the first thing to set

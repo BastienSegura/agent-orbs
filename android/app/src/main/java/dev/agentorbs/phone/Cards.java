@@ -36,7 +36,27 @@ final class Cards {
     static final int W = 92; // dp
     static final int H = 114;
 
+    /** Previews drawn already (a picture's, a PDF's first page), by kind and id: shown at once next time. */
+    private static final android.util.LruCache<String, Bitmap> PREVIEWS = new android.util.LruCache<>(80);
+    /** Pictures kept on the phone for cards (a sent photo's preview), by path. */
+    private static final android.util.LruCache<String, Bitmap> KEPT = new android.util.LruCache<>(80);
+
     private Cards() {
+    }
+
+    /** A preview kept on the phone, decoded once. */
+    static Bitmap kept(String path) {
+        if (path == null || path.isEmpty()) {
+            return null;
+        }
+        Bitmap hit = KEPT.get(path);
+        if (hit == null && new File(path).isFile()) {
+            hit = BitmapFactory.decodeFile(path);
+            if (hit != null) {
+                KEPT.put(path, hit);
+            }
+        }
+        return hit;
     }
 
     static int dp(Activity a, float v) {
@@ -67,6 +87,343 @@ final class Cards {
             line.setGravity(Gravity.END);
         }
         return scroll;
+    }
+
+    // one line: the queued row's chips, and the voice pills ------------------------------------------------------------
+    static final int CHIP = 44; // dp: a chip's height in the queued row
+
+    /** A colour between two (0: the first, 1: the second). */
+    private static int mix(int x, int y, float t) {
+        return Color.rgb(Math.round(Color.red(x) + (Color.red(y) - Color.red(x)) * t),
+                Math.round(Color.green(x) + (Color.green(y) - Color.green(x)) * t),
+                Math.round(Color.blue(x) + (Color.blue(y) - Color.blue(x)) * t));
+    }
+
+    private static GradientDrawable roundRect(int fill, float radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setCornerRadius(radius);
+        shape.setColor(fill);
+        return shape;
+    }
+
+    private static int[] peaksOf(JSONObject m, int bars) {
+        JSONArray p = m.optJSONArray("peaks");
+        int[] peaks = new int[p == null ? 0 : Math.min(bars, p.length())];
+        for (int i = 0; i < peaks.length; i++) {
+            peaks[i] = p.optInt(i * Math.max(1, p.length() / bars));
+        }
+        return peaks;
+    }
+
+    private static String clock(long ms) {
+        long s = Math.round(ms / 1000.0);
+        return String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60);
+    }
+
+    /**
+     * A voice message in one line: ▶, its wave (it fills with the accent as it plays, no dot), its length.
+     * stretch: the wave takes the room it is given (in the frame above a prompt); else a fixed width.
+     */
+    static LinearLayout voicePill(Activity a, JSONObject m, int heightDp, boolean stretch) {
+        LinearLayout pill = new LinearLayout(a);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(dp(a, 12), 0, dp(a, 12), 0);
+        pill.setMinimumHeight(dp(a, heightDp));
+        pill.setBackground(roundRect(Look.color(a, R.attr.oBubbleMe), dp(a, heightDp / 2f)));
+        ImageView play = new ImageView(a);
+        play.setImageResource(R.drawable.ic_play);
+        play.setColorFilter(Look.accent(a));
+        pill.addView(play, new LinearLayout.LayoutParams(dp(a, 14), dp(a, 14)));
+        WaveView wave = new WaveView(a);
+        wave.set(peaksOf(m, stretch ? 36 : 16), Look.accent(a), Look.restBars(a), 0);
+        wave.hideDot(); // as it plays, its bars take the accent colour, nothing more
+        wave.setTag("clip:" + m.optString("file")); // what plays it: the chat colours it as it goes
+        LinearLayout.LayoutParams wl = stretch ? new LinearLayout.LayoutParams(0, dp(a, 22), 1)
+                : new LinearLayout.LayoutParams(dp(a, 76), dp(a, 22));
+        wl.setMarginStart(dp(a, 10));
+        wl.setMarginEnd(dp(a, 10));
+        pill.addView(wave, wl);
+        TextView length = new TextView(a);
+        length.setText(clock(m.optLong("ms")));
+        length.setTextSize(12);
+        length.setTextColor(Look.color(a, R.attr.oSoft));
+        pill.addView(length);
+        return pill;
+    }
+
+    /** A typed message in a pill: its words (one line in the queued row, up to three above a prompt). */
+    private static TextView textPill(Activity a, JSONObject m, int heightDp, int lines) {
+        TextView words = new TextView(a);
+        words.setText(m.optString("text"));
+        words.setTextSize(13);
+        words.setTextColor(Look.color(a, R.attr.oText));
+        words.setMaxLines(lines);
+        words.setEllipsize(TextUtils.TruncateAt.END);
+        words.setGravity(Gravity.CENTER_VERTICAL);
+        words.setMinHeight(dp(a, heightDp));
+        words.setPadding(dp(a, 14), dp(a, 6), dp(a, 14), dp(a, 6));
+        words.setBackground(roundRect(Look.color(a, R.attr.oBubbleMe), dp(a, Math.min(heightDp / 2f, 18))));
+        return words;
+    }
+
+    /** A document in a pill: its kind on a small page, its name. */
+    private static LinearLayout filePill(Activity a, JSONObject m, int heightDp) {
+        LinearLayout pill = new LinearLayout(a);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(dp(a, 8), 0, dp(a, 14), 0);
+        pill.setMinimumHeight(dp(a, heightDp));
+        GradientDrawable shape = roundRect(Look.color(a, R.attr.oPanel), dp(a, heightDp / 2f));
+        shape.setStroke(Math.max(1, dp(a, 1)), Look.color(a, R.attr.oCardStroke));
+        pill.setBackground(shape);
+        String name = m.optString("name", "File");
+        TextView kind = new TextView(a);
+        String ext = name.contains(".") ? name.substring(name.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT) : "FILE";
+        kind.setText(ext.length() > 4 ? ext.substring(0, 4) : ext);
+        kind.setTextSize(9);
+        kind.setTypeface(Typeface.DEFAULT_BOLD);
+        kind.setTextColor(Look.accent(a));
+        kind.setGravity(Gravity.CENTER);
+        kind.setBackground(roundRect(Look.color(a, R.attr.oTileA), dp(a, 5)));
+        pill.addView(kind, new LinearLayout.LayoutParams(dp(a, 28), dp(a, 32)));
+        TextView label = new TextView(a);
+        label.setText(name);
+        label.setTextSize(13);
+        label.setTextColor(Look.color(a, R.attr.oText));
+        label.setSingleLine();
+        label.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        label.setMaxWidth(dp(a, 160));
+        label.setPadding(dp(a, 8), 0, 0, 0);
+        pill.addView(label);
+        return pill;
+    }
+
+    /** A photo or a video as a tile: its preview kept on the phone (a video: a play mark and its length). */
+    private static FrameLayout mediaTile(Activity a, JSONObject m, float radiusDp) {
+        FrameLayout tile = new FrameLayout(a);
+        tile.setBackground(roundRect(Look.color(a, R.attr.oTileA), dp(a, radiusDp)));
+        tile.setClipToOutline(true);
+        Bitmap thumb = kept(m.optString("thumb"));
+        if (thumb != null) {
+            ImageView view = new ImageView(a);
+            view.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            view.setImageBitmap(thumb);
+            tile.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        if (m.optString("mime").startsWith("video/")) {
+            if (radiusDp >= 14) {
+                playMark(a, tile, m.optLong("ms"));
+            } else { // a chip: a small mark, no length
+                ImageView play = new ImageView(a);
+                play.setImageResource(R.drawable.ic_play);
+                play.setColorFilter(0xFF15171C);
+                play.setPadding(dp(a, 5), dp(a, 5), dp(a, 4), dp(a, 5));
+                GradientDrawable disc = new GradientDrawable();
+                disc.setShape(GradientDrawable.OVAL);
+                disc.setColor(0xEBFFFFFF);
+                play.setBackground(disc);
+                tile.addView(play, new FrameLayout.LayoutParams(dp(a, 20), dp(a, 20), Gravity.CENTER));
+            }
+        }
+        return tile;
+    }
+
+    private static boolean isMedia(JSONObject m) {
+        String mime = m.optString("mime");
+        return "photo".equals(m.optString("kind")) || mime.startsWith("image/") || mime.startsWith("video/");
+    }
+
+    /**
+     * A chip of the queued row, one line high: a voice pill, a typed message's words, a picture's square, a
+     * document's name. remove: its ✕ (a white disc on its corner); tap: what a tap does.
+     */
+    static View chip(Activity a, JSONObject m, Runnable remove, View.OnClickListener tap) {
+        String kind = m.optString("kind");
+        View body;
+        if ("voice".equals(kind)) {
+            body = voicePill(a, m, CHIP, false);
+        } else if ("text".equals(kind)) {
+            TextView words = textPill(a, m, CHIP, 1);
+            words.setMaxWidth(dp(a, 190));
+            body = words;
+        } else if (isMedia(m)) {
+            body = mediaTile(a, m, 12);
+        } else {
+            body = filePill(a, m, CHIP);
+        }
+        FrameLayout chip = new FrameLayout(a); // room above and right for the ✕ on its corner
+        chip.setClipChildren(false);
+        chip.setClipToPadding(false);
+        chip.setPadding(0, dp(a, 7), dp(a, 7), 0);
+        boolean square = isMedia(m) && !"voice".equals(kind);
+        chip.addView(body, new FrameLayout.LayoutParams(square ? dp(a, CHIP) : ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(a, CHIP)));
+        if (tap != null) {
+            body.setOnClickListener(tap);
+        }
+        if (remove != null) {
+            ImageView x = new ImageView(a);
+            x.setImageResource(R.drawable.ic_close);
+            x.setColorFilter(0xFF15171C);
+            x.setPadding(dp(a, 3), dp(a, 3), dp(a, 3), dp(a, 3));
+            GradientDrawable disc = new GradientDrawable();
+            disc.setShape(GradientDrawable.OVAL);
+            disc.setColor(0xFFFFFFFF);
+            x.setBackground(disc);
+            x.setElevation(dp(a, 3));
+            x.setContentDescription("Remove");
+            x.setOnClickListener(v -> remove.run());
+            chip.addView(x, new FrameLayout.LayoutParams(dp(a, 19), dp(a, 19), Gravity.TOP | Gravity.END));
+        }
+        return chip;
+    }
+
+    /** The queued row: its chips in one line that scrolls sideways. */
+    static HorizontalScrollView chipRow(Activity a, List<View> chips) {
+        HorizontalScrollView scroll = new HorizontalScrollView(a);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
+        LinearLayout line = new LinearLayout(a);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setClipChildren(false);
+        line.setPadding(dp(a, 12), 0, dp(a, 12), 0);
+        for (View chip : chips) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMarginEnd(dp(a, 6));
+            line.addView(chip, lp);
+        }
+        scroll.addView(line);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        return scroll;
+    }
+
+    // the bag: what went with a prompt, in one light frame above it -----------------------------------------------------
+    private static final int GAP = 6; // dp between the things in the bag
+
+    private static View inBag(Activity a, JSONObject m, java.util.function.Function<JSONObject, View.OnClickListener> tapOf) {
+        String kind = m.optString("kind");
+        View v = "voice".equals(kind) ? voicePill(a, m, 40, true)
+                : "text".equals(kind) ? textPill(a, m, 40, 3) : filePill(a, m, 40);
+        View.OnClickListener tap = tapOf.apply(m);
+        if (tap != null) {
+            v.setOnClickListener(tap);
+        }
+        return v;
+    }
+
+    private static View tileIn(Activity a, JSONObject m, java.util.function.Function<JSONObject, View.OnClickListener> tapOf) {
+        FrameLayout tile = mediaTile(a, m, 14);
+        View.OnClickListener tap = tapOf.apply(m);
+        if (tap != null) {
+            tile.setOnClickListener(tap);
+        }
+        return tile;
+    }
+
+    /** Pictures in rows: n per row, each `heightDp` high, sharing the width. */
+    private static void tileRows(Activity a, LinearLayout into, List<JSONObject> media, int from, int perRow,
+                                 int heightDp, java.util.function.Function<JSONObject, View.OnClickListener> tapOf) {
+        for (int i = from; i < media.size(); i += perRow) {
+            LinearLayout row = new LinearLayout(a);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int k = 0; k < perRow; k++) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(a, heightDp), 1);
+                if (k > 0) {
+                    lp.setMarginStart(dp(a, GAP));
+                }
+                if (i + k < media.size()) {
+                    row.addView(tileIn(a, media.get(i + k), tapOf), lp);
+                } else {
+                    row.addView(new View(a), lp); // the row's last places stay empty, the tiles keep their size
+                }
+            }
+            LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (into.getChildCount() > 0) {
+                rl.topMargin = dp(a, GAP);
+            }
+            into.addView(row, rl);
+        }
+    }
+
+    /**
+     * What went with a prompt, in one light frame across the width, right above it: the first picture big at
+     * the left, the voice messages, typed words and documents stacked beside it, the next picture under them,
+     * any more in rows below. Without pictures, the pills stacked; without pills, the pictures in rows.
+     */
+    static View bag(Activity a, List<JSONObject> items, java.util.function.Function<JSONObject, View.OnClickListener> tapOf) {
+        List<JSONObject> media = new java.util.ArrayList<>();
+        List<JSONObject> pills = new java.util.ArrayList<>();
+        for (JSONObject m : items) {
+            (isMedia(m) && !"voice".equals(m.optString("kind")) ? media : pills).add(m);
+        }
+        LinearLayout frame = new LinearLayout(a);
+        frame.setOrientation(LinearLayout.VERTICAL);
+        frame.setPadding(dp(a, GAP), dp(a, GAP), dp(a, GAP), dp(a, GAP));
+        frame.setBackground(roundRect(mix(Look.color(a, R.attr.oBg), Look.color(a, R.attr.oBubbleMe), 0.55f), dp(a, 20)));
+        if (media.isEmpty()) {
+            for (JSONObject m : pills) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (frame.getChildCount() > 0) {
+                    lp.topMargin = dp(a, GAP);
+                }
+                frame.addView(inBag(a, m, tapOf), lp);
+            }
+        } else if (pills.isEmpty()) {
+            if (media.size() == 1) {
+                tileRows(a, frame, media, 0, 1, 190, tapOf);
+            } else {
+                tileRows(a, frame, media.subList(0, 2), 0, 2, 150, tapOf);
+                tileRows(a, frame, media, 2, 3, 104, tapOf);
+            }
+        } else {
+            int columnDp = pills.size() * (40 + GAP) - GAP + (media.size() > 1 ? 110 + GAP : 0);
+            if (columnDp < 120) { // too little beside a picture: the pictures first, across, the pills under them
+                if (media.size() == 1) {
+                    tileRows(a, frame, media, 0, 1, 170, tapOf);
+                } else {
+                    tileRows(a, frame, media.subList(0, 2), 0, 2, 140, tapOf);
+                    tileRows(a, frame, media, 2, 3, 104, tapOf);
+                }
+                for (JSONObject m : pills) {
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lp.topMargin = dp(a, GAP);
+                    frame.addView(inBag(a, m, tapOf), lp);
+                }
+                return frame;
+            }
+            LinearLayout top = new LinearLayout(a); // the first picture beside the pills, as tall as they are
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout column = new LinearLayout(a);
+            column.setOrientation(LinearLayout.VERTICAL);
+            for (JSONObject m : pills) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (column.getChildCount() > 0) {
+                    lp.topMargin = dp(a, GAP);
+                }
+                column.addView(inBag(a, m, tapOf), lp);
+            }
+            if (media.size() > 1) { // the next picture under the pills, across their width
+                tileRows(a, column, media.subList(1, 2), 0, 1, 110, tapOf);
+            }
+            View first = tileIn(a, media.get(0), tapOf);
+            LinearLayout.LayoutParams fl = new LinearLayout.LayoutParams(0, dp(a, columnDp), 42);
+            fl.setMarginEnd(dp(a, GAP));
+            top.addView(first, fl);
+            top.addView(column, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 58));
+            frame.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            tileRows(a, frame, media, 2, 3, 104, tapOf); // any more: in rows of three under all of it
+        }
+        return frame;
     }
 
     /** Runs once the row is laid out, before it is drawn: a scroll then lands where it should, unseen. */
@@ -270,8 +627,8 @@ final class Cards {
             String mime = m.optString("mime");
             Bitmap thumb = null;
             String path = m.optString("thumb");
-            if (!path.isEmpty() && new File(path).isFile()) {
-                thumb = BitmapFactory.decodeFile(path);
+            if (!path.isEmpty()) {
+                thumb = kept(path); // decoded once, not at every redraw
             }
             if (thumb != null) {
                 picture(a, box, thumb, mime.equals("application/pdf"));
@@ -300,7 +657,11 @@ final class Cards {
             box.removeAllViews();
             playMark(a, box, 0);
         }
-        if ("image".equals(art.kind) || "pdf".equals(art.kind)) {
+        Bitmap known = PREVIEWS.get(art.kind + ":" + art.id);
+        if (known != null) { // drawn before: at once, so a redraw of the chat doesn't flash its plain page
+            box.removeAllViews();
+            picture(a, box, known, "pdf".equals(art.kind));
+        } else if ("image".equals(art.kind) || "pdf".equals(art.kind)) {
             android.content.Context c = a.getApplicationContext();
             Tasks.run(io, () -> {
                 Bitmap bitmap = null;
@@ -318,6 +679,7 @@ final class Cards {
                 }
                 Bitmap shown = bitmap;
                 if (shown != null) {
+                    PREVIEWS.put(art.kind + ":" + art.id, shown);
                     ui.post(() -> {
                         box.removeAllViews();
                         picture(a, box, shown, "pdf".equals(art.kind));
@@ -326,7 +688,7 @@ final class Cards {
             });
         }
         box.setOnClickListener(tap);
-        return holder(a, box, art.name, Artifact.size(art.size));
+        return holder(a, box, art.name, null); // the name says which; its size doesn't matter
     }
 
     /** A PDF's first page, small (null if it can't be read). */

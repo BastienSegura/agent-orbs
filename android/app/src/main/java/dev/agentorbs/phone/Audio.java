@@ -76,6 +76,9 @@ final class Audio {
     private static Thread thread;
     private static volatile boolean recording;
     private static volatile int level;
+    // the whole message's levels, one every 50 ms (ten minutes at most): its wave, from the first word on
+    private static final int[] LEVELS = new int[(int) (MAX_RECORDING_MS / 50) + 40];
+    private static int levelCount;
     private static ByteArrayOutputStream pcm;
     private static long started;
     private static String recordingId;
@@ -267,6 +270,18 @@ final class Audio {
 
     String sending() {
         return sendingId;
+    }
+
+    /** The levels (0..100) of the message being recorded, from its start: its whole wave so far. */
+    static int[] levelsSoFar() {
+        synchronized (LEVELS) {
+            return java.util.Arrays.copyOf(LEVELS, levelCount);
+        }
+    }
+
+    /** How long the message being recorded is so far (0 when none). */
+    static long recordedMs() {
+        return recording ? SystemClock.elapsedRealtime() - started : 0;
     }
 
     int level() {
@@ -572,6 +587,9 @@ final class Audio {
         dropFetch(); // a voice still on its way doesn't start in the middle of what you say
         pause(); // talking pauses what plays: ▶ goes on from there afterwards
         pcm = new ByteArrayOutputStream();
+        synchronized (LEVELS) {
+            levelCount = 0;
+        }
         recordingId = id;
         recording = true;
         started = SystemClock.elapsedRealtime();
@@ -600,6 +618,11 @@ final class Audio {
                     }
                     double rms = Math.sqrt(sum / Math.max(1.0, n / 8.0)) / 32768.0;
                     level = (int) Math.min(100, rms * 400);
+                    synchronized (LEVELS) {
+                        if (levelCount < LEVELS.length) {
+                            LEVELS[levelCount++] = level;
+                        }
+                    }
                 }
             }
         }, "orb-mic");

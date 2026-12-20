@@ -123,7 +123,7 @@ public class AnswerActivity extends Activity implements Audio.Listener {
         scroll.addView(words);
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
-        NowBar.install(this, id); // its own answer has its Listen button
+        MiniPlayer.install(this, id); // its own answer has its Listen button
     }
 
     @Override

@@ -96,7 +96,7 @@ public class ArtifactsActivity extends Activity {
         body.addView(empty, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
-        NowBar.install(this, "");
+        MiniPlayer.install(this, "");
     }
 
     @Override
@@ -277,7 +277,7 @@ public class ArtifactsActivity extends Activity {
             words.addView(caption);
         }
         String when = new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(a.at));
-        words.addView(text(when + " · " + Artifact.size(a.size), 12, R.attr.oFaint));
+        words.addView(text(when, 12, R.attr.oFaint));
         row.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         row.setOnClickListener(v -> ArtifactActivity.open(this, a, shownOrder)); // a swipe goes on through the list
         return row;

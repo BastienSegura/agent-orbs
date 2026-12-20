@@ -76,7 +76,9 @@ public class MainActivity extends Activity implements Audio.Listener {
         super.onCreate(saved);
         applied = Look.apply(this); // the chosen appearance, before anything is drawn
         setContentView(R.layout.activity_main);
-        NowBar.install(this, ""); // a voice message playing shows at the top
+        // what you record, or the answer that plays: the mini player at the foot; the + rises above it
+        MiniPlayer.install(this, "").onShown(h -> findViewById(R.id.new_orb).animate().translationY(-h)
+                .setDuration(150).start());
         audio = new Audio(this, this);
         status = findViewById(R.id.status);
         grid = findViewById(R.id.grid);
@@ -278,21 +280,7 @@ public class MainActivity extends Activity implements Audio.Listener {
                 live(cell.findViewById(R.id.orb), (String) id);
             }
         }
-        String talking = audio.recording();
-        audio.holdScreen();
-        if (talking != null && cardWave.getVisibility() != View.VISIBLE) { // started in a chat
-            onRecord(talking, true);
-        } else if (talking == null && cardWave.getVisibility() == View.VISIBLE) { // sent or dropped elsewhere
-            cardWave.setVisibility(View.GONE);
-            cardWave.listen(null);
-            cardCancel.setVisibility(View.GONE);
-            cardSend.setVisibility(View.GONE);
-            hideCard.run();
-        }
-        if (talking != null) {
-            long s = audio.elapsedMs() / 1000;
-            cardStatus.setText(String.format(Locale.ROOT, "Listening · %d:%02d", s / 60, s % 60));
-        }
+        audio.holdScreen(); // what you record and what plays show in the mini player
         ui.postDelayed(() -> tick(mine), 120);
     }
 
@@ -312,7 +300,6 @@ public class MainActivity extends Activity implements Audio.Listener {
             return;
         }
         if ("working".equals(orb.state)) { // like on the computer: a working orb has nothing new to say
-            showCard(orb, "Working…", false, orb.lastPrompt, 4000);
             return;
         }
         audio.play(orb.id);
@@ -520,47 +507,28 @@ public class MainActivity extends Activity implements Audio.Listener {
 
     @Override
     public void onPlay(String id, String what) {
-        Orb orb = orb(id);
         switch (what) {
-            case "paused": // from the bar: the card goes, ▶ is on the bar
-                ui.post(hideCard);
-                break;
+            case "paused":
             case "preparing":
-                showCard(orb, "Preparing…", false, "", 0);
-                break;
             case "playing":
-                showCard(orb, "Speaking", false, orb.summary, 0);
-                break;
             case "stopped":
-                ui.postDelayed(hideCard, 1200);
-                break;
+                break; // the mini player shows it
             default:
-                showCard(orb, what, false, "", 3000);
+                android.widget.Toast.makeText(this, what, android.widget.Toast.LENGTH_LONG).show(); // what went wrong
         }
     }
 
     @Override
     public void onRecord(String id, boolean on) {
-        cardWave.setVisibility(on ? View.VISIBLE : View.GONE);
-        cardWave.listen(on ? () -> audio.level() : null);
-        if (on) {
-            Orb orb = orb(id);
-            showCard(orb, "Listening", true, "", 0);
-        } else {
-            cardCancel.setVisibility(View.GONE);
-            cardSend.setVisibility(View.GONE);
-            cardStatus.setText("Sending…");
-            cardStatus.setTextColor(getColor(R.color.grey_text));
-        }
+        // the mini player shows it
     }
 
     @Override
     public void onSent(String id, String message, String words) {
-        if ("Cancelled".equals(message)) { // your own tap: nothing to tell
-            ui.post(hideCard);
-            return;
+        String r = Sent.result(message);
+        if (!"Cancelled".equals(message) && !"sent".equals(r) && !"note".equals(r) && !"waking".equals(r)) {
+            android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show(); // what went wrong
         }
-        showCard(orb(id), message, false, "", 5000); // what was understood stays out of sight
     }
 
     // the computer's address --------------------------------------------------------

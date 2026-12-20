@@ -169,7 +169,7 @@ public class ArtifactActivity extends Activity {
         });
         root.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
-        NowBar.install(this, "");
+        MiniPlayer.install(this, "");
 
         String json = getIntent().getStringExtra(EXTRA_JSON);
         String id = getIntent().getStringExtra(EXTRA_ID);
@@ -225,7 +225,8 @@ public class ArtifactActivity extends Activity {
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
         if (pull != null && pull.onTouch(ev, // not while a picture is zoomed in, nor while a PDF or a text can scroll up
-                () -> artifact != null && (zoomView == null || !zoomView.zoomed()) && !scrollsUp(body),
+                () -> artifact != null && (zoomView == null || !zoomView.zoomed()) && !scrollsUp(body)
+                        && !MiniPlayer.isUnder(this, ev.getRawX(), ev.getRawY()),
                 cancel -> ArtifactActivity.super.dispatchTouchEvent(cancel))) {
             return true;
         }
@@ -354,7 +355,7 @@ public class ArtifactActivity extends Activity {
         artifact = a;
         name.setText(a.name);
         String when = new SimpleDateFormat("d MMM, HH:mm", Locale.ENGLISH).format(new Date(a.at));
-        sub.setText((a.title.isEmpty() ? "An orb" : a.title) + " · " + when + " · " + Artifact.size(a.size)
+        sub.setText((a.title.isEmpty() ? "An orb" : a.title) + " · " + when
                 + (a.caption.isEmpty() ? "" : " · " + a.caption));
         switch (a.kind) {
             case "image":
@@ -755,10 +756,7 @@ public class ArtifactActivity extends Activity {
         TextView name = text(artifact.name, 17, themed(R.attr.oText));
         name.setGravity(Gravity.CENTER);
         name.setPadding(0, dp(16), 0, dp(4));
-        box.addView(name);
-        TextView size = text(Artifact.size(artifact.size), 13, themed(R.attr.oFaint)); // "Open with" is in the top bar
-        size.setGravity(Gravity.CENTER);
-        box.addView(size);
+        box.addView(name); // "Open with" is in the top bar
         body.addView(box, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 

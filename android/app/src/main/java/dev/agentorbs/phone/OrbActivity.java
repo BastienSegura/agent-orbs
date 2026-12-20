@@ -131,7 +131,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         setContentView(R.layout.activity_orb);
         audio = new Audio(this, this);
         id = getIntent().getStringExtra(EXTRA_ID);
-        NowBar.install(this, id); // what plays elsewhere shows at the top
+        MiniPlayer.install(this, id); // what another orb records or plays: the mini player, above the message box
         orbView = findViewById(R.id.orb);
         title = findViewById(R.id.title);
         state = findViewById(R.id.state);
@@ -200,11 +200,12 @@ public class OrbActivity extends Activity implements Audio.Listener {
         tray = new LinearLayout(this);
         tray.setOrientation(LinearLayout.VERTICAL);
         tray.setBackgroundColor(themed(R.attr.oPanel2));
-        tray.setPadding(0, dp(8), 0, dp(10));
+        tray.setPadding(0, dp(4), 0, dp(10)); // no label: the chips, their ✕ and the place say what it is
         tray.setVisibility(View.GONE);
         android.view.ViewGroup column = (android.view.ViewGroup) hint.getParent();
         column.addView(tray, column.indexOfChild(hint) + 1, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        MiniPlayer.liftAbove(this, tray, (View) findViewById(R.id.mic).getParent()); // not over the message box
 
         marks = findViewById(R.id.marks);
         View.OnClickListener profile = v -> ProfileActivity.open(this, id); // as a contact's, in chat apps
@@ -473,16 +474,6 @@ public class OrbActivity extends Activity implements Audio.Listener {
             return;
         }
         orb = found;
-        if (found.preparing && items.length() > 0) { // its answer waits for its voice: hidden till then
-            JSONObject last = items.optJSONObject(items.length() - 1);
-            if (last != null && last.optLong("at") >= found.active - 60) {
-                JSONArray before = new JSONArray();
-                for (int i = 0; i < items.length() - 1; i++) {
-                    before.put(items.opt(i));
-                }
-                items = before;
-            }
-        }
         if (offline) {
             orbView.setOrb(found);
             title.setText(found.title);
@@ -595,7 +586,10 @@ public class OrbActivity extends Activity implements Audio.Listener {
      * the prompt the computer got shows as yours when one of them is that prompt, else as text
      * (typed on the laptop). Nothing you sent disappears: notes, photos, failed sends included.
      */
+    private boolean preparingShown; // this draw put the spinner in the place of an answer whose voice is made
+
     private void draw() {
+        preparingShown = false;
         thread.removeAllViews();
         playButtons.clear();
         answerWaves.clear();
@@ -652,6 +646,15 @@ public class OrbActivity extends Activity implements Audio.Listener {
             turns.add(new ArrayList<>()); // one per answer, the last for the turn under way or to come
         }
         List<JSONObject> waiting = new ArrayList<>();
+        // your newest message since the last answer, if it goes as a prompt (on its way, sent, waking an orb):
+        // what waits in the queue goes with it, drawn above it at once, before the laptop says so
+        JSONObject newPrompt = null;
+        for (JSONObject m : mine) {
+            if (m.optLong("at") > answeredUntil && !goesWithPrompt(m) && Sent.delivered(m)
+                    && !"note".equals(m.optString("result"))) {
+                newPrompt = m;
+            }
+        }
         for (JSONObject m : mine) {
             long at = m.optLong("at");
             if (at <= from || "removed".equals(m.optString("result"))) {
@@ -675,6 +678,10 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 }
             } else if (goesWithPrompt(m)) {
                 int carrier = carrier(turn, at, busy, nowPromptAt);
+                if (carrier == WAITING && newPrompt != null && at < newPrompt.optLong("at")) {
+                    turns.get(history.length()).add(m); // with the message you just sent
+                    continue;
+                }
                 if (carrier == WAITING) {
                     if (orb != null && (orb.staged > 0 || newerThanList(m))) {
                         waiting.add(m);
@@ -695,17 +702,25 @@ public class OrbActivity extends Activity implements Audio.Listener {
             List<JSONObject> turn = turns.get(i);
             turn.sort((a, b) -> Long.compare(a.optLong("at"), b.optLong("at")));
             fileAt = place(turnItems(turn, e.optString("prompt"), e.optLong("promptAt")), files, fileAt, end);
+            if (i == history.length() - 1 && orb != null && orb.preparing && e.optLong("at") >= orb.active - 60) {
+                thread.addView(workingRow()); // its voice is being made: the answer shows once it can be heard
+                preparingShown = true;
+                continue;
+            }
             thread.addView(answer(e.optString("id"), e.optString("spoken"), e.optString("reply"), e.optLong("at"), e));
         }
         List<JSONObject> later = turns.get(history.length()); // since the last answer
         later.sort((a, b) -> Long.compare(a.optLong("at"), b.optLong("at")));
         // the prompt the orb works on (none for a turn a task or a timer started), and what it sent since
-        place(turnItems(later, busy ? orb.lastPrompt : "", nowPromptAt), files, fileAt, Long.MAX_VALUE);
+        // (while its voice is made, the prompt is the answered one's, drawn above: not again here)
+        place(turnItems(later, busy && !orb.preparing ? orb.lastPrompt : "", nowPromptAt), files, fileAt, Long.MAX_VALUE);
         if (orb == null) {
             return;
         }
-        if (working) {
+        if (working && !preparingShown) {
             thread.addView(workingRow());
+        } else if (preparingShown) {
+            preparingShown = false; // drawn in its answer's place
         } else if ("waiting".equals(orb.state) && !orb.summary.isEmpty()) {
             thread.addView(answer(null, orb.summary, "", 0, null));
         } else if (history.length() == 0 && !orb.summary.isEmpty()) {
@@ -727,27 +742,23 @@ public class OrbActivity extends Activity implements Audio.Listener {
             return; // unchanged: the row keeps where it was scrolled
         }
         trayShown = key.toString();
-        int was = tray.getChildCount() > 1 ? tray.getChildAt(1).getScrollX() : 0;
+        int was = tray.getChildCount() > 0 ? tray.getChildAt(0).getScrollX() : 0;
         tray.removeAllViews();
         tray.setVisibility(waiting.isEmpty() ? View.GONE : View.VISIBLE);
         if (waiting.isEmpty()) {
             return;
         }
-        TextView label = small("Queued for your next prompt", Gravity.START);
-        label.setTextColor(Look.accent(this));
-        label.setPadding(dp(14), 0, dp(14), dp(6));
-        tray.addView(label);
         List<View> cards = new ArrayList<>();
         for (JSONObject m : waiting) {
             String noteId = m.optString("noteId");
-            View card = Cards.sent(this, m, noteId.isEmpty() ? null : () -> confirmRemove(m), tapOn(m));
+            View card = Cards.chip(this, m, noteId.isEmpty() ? null : () -> confirmRemove(m), tapOn(m));
             card.setTag(m.optLong("at")); // which picture it shows: ringed while it is open
             if (m.optString("result").isEmpty()) {
                 card.setAlpha(0.55f); // still on its way to the laptop
             }
             cards.add(card);
         }
-        android.widget.HorizontalScrollView row = Cards.row(this, cards, false);
+        android.widget.HorizontalScrollView row = Cards.chipRow(this, cards);
         tray.addView(row);
         trayWaves.clear();
         wavesIn(row, trayWaves);
@@ -869,10 +880,10 @@ public class OrbActivity extends Activity implements Audio.Listener {
 
     /** The card whose picture is shown: ringed in the tray, so you see which one it is. */
     private void markTray() {
-        if (tray.getChildCount() < 2 || !(tray.getChildAt(1) instanceof ViewGroup)) {
+        if (tray.getChildCount() < 1 || !(tray.getChildAt(0) instanceof ViewGroup)) {
             return;
         }
-        ViewGroup row = (ViewGroup) tray.getChildAt(1);
+        ViewGroup row = (ViewGroup) tray.getChildAt(0);
         if (row.getChildCount() == 0 || !(row.getChildAt(0) instanceof ViewGroup)) {
             return;
         }
@@ -885,8 +896,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
             GradientDrawable ring = null;
             if (on) {
                 ring = new GradientDrawable();
-                ring.setCornerRadius(dp(14));
-                ring.setStroke(dp(3), Look.accent(this));
+                ring.setCornerRadius(dp(12));
+                ring.setStroke(dp(2.5f), Look.accent(this));
             }
             box.setForeground(ring);
         }
@@ -921,7 +932,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
         if (picturePull != null && picturePull.onTouch(ev, // swipe down to close it, as in the viewer
-                () -> picture.getVisibility() == View.VISIBLE && !pictureView.zoomed(),
+                () -> picture.getVisibility() == View.VISIBLE && !pictureView.zoomed()
+                        && !MiniPlayer.isUnder(this, ev.getRawX(), ev.getRawY()),
                 cancel -> OrbActivity.super.dispatchTouchEvent(cancel))) {
             return true;
         }
@@ -1078,19 +1090,12 @@ public class OrbActivity extends Activity implements Audio.Listener {
         if (cards.isEmpty()) {
             return false;
         }
-        List<View> views = new ArrayList<>();
-        for (JSONObject m : cards) {
-            views.add(Cards.sent(this, m, null, tapOn(m)));
-        }
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
+        View box = Cards.bag(this, new ArrayList<>(cards), this::tapOn); // one light frame, across the width
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(12);
         box.setLayoutParams(lp);
-        View row = Cards.row(this, views, true);
-        wavesIn(row, answerWaves);
-        box.addView(row); // no time of their own: the message they went with has it
+        wavesIn(box, answerWaves); // no time of its own: the message it went with has it
         out.add(new Item(at >= 0 ? at : cards.get(cards.size() - 1).optLong("at"), box));
         cards.clear();
         return true;
@@ -1452,7 +1457,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
             words.addView(caption);
         }
         TextView meta = new TextView(this);
-        meta.setText(Artifact.size(a.size) + " · " + new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(a.at)));
+        meta.setText(new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(a.at)));
         meta.setTextColor(themed(R.attr.oFaint));
         meta.setTextSize(12);
         words.addView(meta);
@@ -1525,12 +1530,16 @@ public class OrbActivity extends Activity implements Audio.Listener {
             spin.setIndeterminate(true);
             spin.setIndeterminateTintList(ColorStateList.valueOf(Look.accent(this)));
             mark = spin;
-        } else {
-            TextView sign = new TextView(this);
-            sign.setText("done".equals(state) ? "✓" : "○");
-            sign.setTextColor("done".equals(state) ? Look.accent(this) : themed(R.attr.oFaint));
-            sign.setTextSize("done".equals(state) ? 15 : 12);
-            sign.setGravity(Gravity.CENTER);
+        } else { // done: a small filled dot; to come: an empty ring (the one under way turns)
+            GradientDrawable dot = new GradientDrawable();
+            dot.setShape(GradientDrawable.OVAL);
+            if ("done".equals(state)) {
+                dot.setColor(Look.accent(this));
+            } else {
+                dot.setStroke(Math.max(2, dp(1.5f)), themed(R.attr.oFaint));
+            }
+            View sign = new View(this);
+            sign.setBackground(new android.graphics.drawable.InsetDrawable(dot, dp(4.5f)));
             mark = sign;
         }
         LinearLayout.LayoutParams markAt = new LinearLayout.LayoutParams(dp(18), dp(18));
@@ -1852,7 +1861,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
             cancel.setVisibility(View.GONE);
             queue.setVisibility(View.GONE);
         }
-        wave.listen(on ? () -> audio.level() : null); // your voice as you speak: the mic hears you
+        wave.listenWhole(on); // the whole message as you speak, from its first word: the mic hears you
         composeButtons();
     }
 
