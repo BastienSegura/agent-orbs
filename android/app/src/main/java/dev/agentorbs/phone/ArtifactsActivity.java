@@ -34,9 +34,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Everything the orbs sent to the phone: by day, newest first; within a day,
- * by orb (the one that sent the latest first), its name said once; under it,
- * its files, newest first. A filter per orb; a tap opens one.
+ * Everything the orbs sent to the phone: by day, newest first, two a row as
+ * cards (its preview, its name, its orb and time). A filter per orb; a tap
+ * opens one, and a swipe there goes on through them.
  */
 public class ArtifactsActivity extends Activity {
     private int applied; // the appearance this screen was drawn with
@@ -160,74 +160,112 @@ public class ArtifactsActivity extends Activity {
                 orbs.put(a.orb, a);
             }
         }
-        chips.addView(chip("All", 0, ""));
+        chips.addView(chip("All", null, ""));
         for (Artifact a : orbs.values()) {
-            chips.addView(chip(a.title.isEmpty() ? "An orb" : a.title, a.colors[1], a.orb));
+            chips.addView(chip(a.title.isEmpty() ? "An orb" : a.title, a, a.orb));
         }
         chips.setVisibility(orbs.size() > 1 || !filter.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
-    private View chip(String label, int colour, String orb) {
-        TextView t = text((colour != 0 ? "● " : "") + label, 14, R.attr.oText);
-        if (colour != 0) {
-            android.text.SpannableString s = new android.text.SpannableString(t.getText());
-            s.setSpan(new android.text.style.ForegroundColorSpan(colour), 0, 1, 0);
-            t.setText(s);
+    /** A filter: all, or one orb's (the orb itself beside its name). */
+    private View chip(String label, Artifact of, String orb) {
+        LinearLayout chip = new LinearLayout(this);
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        if (of != null) {
+            chip.addView(Gallery.orbOf(this, of, 26), new LinearLayout.LayoutParams(dp(26), dp(26)));
         }
+        TextView t = text(label, 14, R.attr.oText);
+        chip.addView(t);
         boolean on = orb.equals(filter);
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(16));
+        bg.setCornerRadius(dp(18));
         bg.setColor(on ? themed(R.attr.oChipOn) : themed(R.attr.oPanel));
         if (on) {
             bg.setStroke(dp(1), themed(R.attr.oSoft));
         }
-        t.setBackground(bg);
-        t.setPadding(dp(14), dp(7), dp(14), dp(7));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chip.setBackground(bg);
+        chip.setPadding(of != null ? dp(4) : dp(14), 0, dp(14), 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
         lp.setMarginEnd(dp(8));
-        t.setLayoutParams(lp);
-        t.setOnClickListener(v -> {
+        chip.setLayoutParams(lp);
+        chip.setOnClickListener(v -> {
             filter = orb;
             drawChips();
             drawList();
         });
-        return t;
+        return chip;
     }
 
     private final List<Artifact> shownOrder = new ArrayList<>(); // the files as listed, top to bottom
 
     private void drawList() {
         list.removeAllViews();
-        // day -> orb -> files; the newest-first list gives every order: days, then within a
-        // day the orb that sent the latest, then each orb's files
-        Map<String, Map<String, List<Artifact>>> days = new LinkedHashMap<>();
+        // by day, newest first; each day's files two a row, as cards
+        Map<String, List<Artifact>> days = new LinkedHashMap<>();
         shownOrder.clear();
-        int shown = 0;
-        for (Artifact a : all) {
-            if (!filter.isEmpty() && !filter.equals(a.orb)) {
-                continue;
+        List<Artifact> sorted = new ArrayList<>(all);
+        sorted.sort((x, y) -> Long.compare(y.at, x.at));
+        for (Artifact a : sorted) {
+            if (filter.isEmpty() || filter.equals(a.orb)) {
+                days.computeIfAbsent(dayLabel(a.at), d -> new ArrayList<>()).add(a);
             }
-            days.computeIfAbsent(dayLabel(a.at), d -> new LinkedHashMap<>())
-                    .computeIfAbsent(a.orb, o -> new ArrayList<>()).add(a);
-            shown++;
         }
-        for (Map.Entry<String, Map<String, List<Artifact>>> day : days.entrySet()) {
+        int gap = dp(10);
+        int w = (getResources().getDisplayMetrics().widthPixels - list.getPaddingLeft() - list.getPaddingRight() - gap) / 2;
+        for (Map.Entry<String, List<Artifact>> day : days.entrySet()) {
             TextView header = text(day.getKey().toUpperCase(Locale.ROOT), 12, R.attr.oFaint);
             header.setLetterSpacing(0.06f);
-            header.setPadding(dp(6), dp(18), 0, dp(2));
+            header.setPadding(dp(6), dp(14), 0, dp(8));
             list.addView(header);
-            for (List<Artifact> files : day.getValue().values()) {
-                if (filter.isEmpty()) { // the orb's name, once (filtered on one orb, the chip says it)
-                    list.addView(orbHeader(files.get(0)));
+            List<Artifact> files = day.getValue();
+            for (int i = 0; i < files.size(); i += 2) {
+                LinearLayout row = new LinearLayout(this);
+                for (int k = i; k < Math.min(i + 2, files.size()); k++) {
+                    LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    at.setMarginEnd(k == i ? gap : 0);
+                    row.addView(card(files.get(k), w), at);
+                    shownOrder.add(files.get(k));
                 }
-                for (Artifact a : files) {
-                    list.addView(row(a));
-                    shownOrder.add(a);
-                }
+                LinearLayout.LayoutParams rowAt = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                rowAt.bottomMargin = gap;
+                list.addView(row, rowAt);
             }
         }
-        empty.setVisibility(shown == 0 ? View.VISIBLE : View.GONE);
+        empty.setVisibility(shownOrder.isEmpty() ? View.VISIBLE : View.GONE);
         empty.setText("No artifacts yet");
+    }
+
+    /** One file as a card: its preview, its name, its orb and when it came. */
+    private View card(Artifact a, int w) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        bg.setColor(themed(R.attr.oPanel));
+        bg.setStroke(Math.max(1, dp(1) / 2), themed(R.attr.oCardStroke));
+        card.setBackground(bg);
+        card.setClipToOutline(true);
+        int h = Math.round(w * 0.72f);
+        card.addView(Gallery.tile(this, a, w, h, 0, false, io, ui), new LinearLayout.LayoutParams(w, h));
+        TextView name = text(a.name, 14, R.attr.oText);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        name.setSingleLine();
+        name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        name.setPadding(dp(12), dp(8), dp(12), 0);
+        card.addView(name);
+        LinearLayout meta = new LinearLayout(this);
+        meta.setGravity(Gravity.CENTER_VERTICAL);
+        meta.setPadding(dp(4), 0, dp(12), dp(6));
+        meta.addView(Gallery.orbOf(this, a, 28), new LinearLayout.LayoutParams(dp(28), dp(28)));
+        TextView who = text(a.title.isEmpty() ? "An orb" : a.title, 12, R.attr.oSoft);
+        who.setSingleLine();
+        who.setEllipsize(TextUtils.TruncateAt.END);
+        meta.addView(who, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        meta.addView(text(new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(a.at)), 12, R.attr.oFaint));
+        card.addView(meta);
+        card.setOnClickListener(v -> ArtifactActivity.open(this, a, shownOrder)); // a swipe goes on through the grid
+        return card;
     }
 
     private String dayLabel(long at) {
@@ -242,45 +280,6 @@ public class ArtifactsActivity extends Activity {
             return "Yesterday";
         }
         return new SimpleDateFormat("EEEE d MMMM", Locale.ENGLISH).format(new Date(at));
-    }
-
-    /** An orb's name in its colour, over the files it sent that day. */
-    private View orbHeader(Artifact a) {
-        android.text.SpannableString s = new android.text.SpannableString("● " + (a.title.isEmpty() ? "An orb" : a.title));
-        s.setSpan(new android.text.style.ForegroundColorSpan(a.colors[1]), 0, 1, 0);
-        TextView t = text("", 15, R.attr.oText);
-        t.setText(s);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(dp(8), dp(10), 0, dp(2));
-        return t;
-    }
-
-    /** One artifact: its preview (or kind), name, caption, and when it came. */
-    View row(Artifact a) {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(8), dp(8), dp(8), dp(8));
-        row.setBackgroundResource(R.drawable.bg_row_flat);
-        row.addView(preview(this, a, dp(60), io, ui), new LinearLayout.LayoutParams(dp(60), dp(60)));
-        LinearLayout words = new LinearLayout(this);
-        words.setOrientation(LinearLayout.VERTICAL);
-        words.setPadding(dp(12), 0, 0, 0);
-        TextView name = text(a.name, 15, R.attr.oText);
-        name.setTypeface(Typeface.DEFAULT_BOLD);
-        name.setSingleLine();
-        name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        words.addView(name);
-        if (!a.caption.isEmpty()) {
-            TextView caption = text(a.caption, 13, R.attr.oSoft);
-            caption.setMaxLines(2);
-            caption.setEllipsize(TextUtils.TruncateAt.END);
-            words.addView(caption);
-        }
-        String when = new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(a.at));
-        words.addView(text(when, 12, R.attr.oFaint));
-        row.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        row.setOnClickListener(v -> ArtifactActivity.open(this, a, shownOrder)); // a swipe goes on through the list
-        return row;
     }
 
     /** A square: the image's preview, or the kind's mark on the app's tile colours (the same for every orb). */

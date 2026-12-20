@@ -36,8 +36,6 @@ final class Cards {
     static final int W = 92; // dp
     static final int H = 114;
 
-    /** Previews drawn already (a picture's, a PDF's first page), by kind and id: shown at once next time. */
-    private static final android.util.LruCache<String, Bitmap> PREVIEWS = new android.util.LruCache<>(80);
     /** Pictures kept on the phone for cards (a sent photo's preview), by path. */
     private static final android.util.LruCache<String, Bitmap> KEPT = new android.util.LruCache<>(80);
 
@@ -648,44 +646,14 @@ final class Cards {
         return holder(a, box, name, null);
     }
 
-    /** A file an orb sent: its preview (a picture, a PDF's first page once on the phone), else its kind. */
+    /**
+     * A file an orb sent: its preview as on the home strip and the Artifacts screen (a picture, a PDF's first
+     * page, a video's frame, a document's first lines, once on the phone), else its kind.
+     */
     static View artifact(Activity a, Artifact art, ExecutorService io, Handler ui, View.OnClickListener tap) {
-        FrameLayout box = frame(a, Look.color(a, R.attr.oPanel));
-        fileShape(a, box, art.name);
-        if ("video".equals(art.kind)) {
-            fill(box, 0xFF1E2A44);
-            box.removeAllViews();
-            playMark(a, box, 0);
-        }
-        Bitmap known = PREVIEWS.get(art.kind + ":" + art.id);
-        if (known != null) { // drawn before: at once, so a redraw of the chat doesn't flash its plain page
-            box.removeAllViews();
-            picture(a, box, known, "pdf".equals(art.kind));
-        } else if ("image".equals(art.kind) || "pdf".equals(art.kind)) {
-            android.content.Context c = a.getApplicationContext();
-            Tasks.run(io, () -> {
-                Bitmap bitmap = null;
-                try {
-                    if ("image".equals(art.kind)) {
-                        bitmap = art.thumb(c);
-                    } else {
-                        File local = art.local(c);
-                        if (local.isFile() && local.length() == art.size) {
-                            bitmap = firstPage(local, dp(a, W) * 2, dp(a, H) * 2);
-                        }
-                    }
-                } catch (Exception ignored) {
-                    // its kind stays
-                }
-                Bitmap shown = bitmap;
-                if (shown != null) {
-                    PREVIEWS.put(art.kind + ":" + art.id, shown);
-                    ui.post(() -> {
-                        box.removeAllViews();
-                        picture(a, box, shown, "pdf".equals(art.kind));
-                    });
-                }
-            });
+        FrameLayout box = Gallery.tile(a, art, dp(a, W), dp(a, H), 14, false, io, ui);
+        if (box.getBackground() instanceof GradientDrawable) {
+            ((GradientDrawable) box.getBackground()).setStroke(Math.max(1, dp(a, 1) / 2), Look.color(a, R.attr.oCardStroke));
         }
         box.setOnClickListener(tap);
         return holder(a, box, art.name, null); // the name says which; its size doesn't matter

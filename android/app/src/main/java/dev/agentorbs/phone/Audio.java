@@ -364,6 +364,11 @@ final class Audio {
         return level;
     }
 
+    /** How loud you are now (0..100) while recording, from anywhere. */
+    static int levelNow() {
+        return recording ? level : 0;
+    }
+
     long elapsedMs() {
         return recording ? SystemClock.elapsedRealtime() - started : 0;
     }

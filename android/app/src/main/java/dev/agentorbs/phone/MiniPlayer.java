@@ -65,6 +65,7 @@ final class MiniPlayer extends FrameLayout {
     private String mode = ""; // "", "recording", "playing", "undo"
     private String shownFor = ""; // the orb (and what plays) the views were made for
     private TextView timer, time, playButton;
+    private OrbView face; // the orb in the bar
     private int recordingWidth; // px: the undo card keeps the recording's width
     private int inset, lift; // px: the system bars below, a chat's message box below
     private java.util.function.IntConsumer onShown;
@@ -247,11 +248,13 @@ final class MiniPlayer extends FrameLayout {
             case "recording":
                 long s = Audio.recordedMs() / 1000;
                 timer.setText(String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60));
+                liven();
                 break;
             case "playing":
                 int[] t = Audio.times();
                 time.setText(clock(t[0]));
                 playButton.setText(Audio.nowPaused() ? "▶" : OrbActivity.PAUSE);
+                liven();
                 break;
             default:
                 break;
@@ -261,6 +264,7 @@ final class MiniPlayer extends FrameLayout {
     private void build() {
         card.removeAllViews();
         bar.removeAllViews();
+        face = null;
         piece.animate().cancel();
         piece.setTranslationX(0);
         piece.setTranslationY(0);
@@ -298,9 +302,8 @@ final class MiniPlayer extends FrameLayout {
         bar.setVisibility(VISIBLE);
         boolean recording = "recording".equals(mode);
         String orbId = recording ? Audio.recordingNow() : Audio.nowOrb();
-        Orb orb = orb(c, orbId);
+        Orb orb = orbFor(c, orbId);
         String name = recording ? orb.title : Audio.nowTitle().isEmpty() ? orb.title : Audio.nowTitle();
-        int[] colors = recording ? orb.colors : Audio.nowColors() != null ? Audio.nowColors() : orb.colors;
         if (recording) { // the card: the time, the last seconds of your voice
             View dot = new View(c);
             GradientDrawable red = new GradientDrawable();
@@ -332,9 +335,19 @@ final class MiniPlayer extends FrameLayout {
         chat.setOrientation(LinearLayout.HORIZONTAL);
         chat.setGravity(Gravity.CENTER_VERTICAL);
         chat.setOnClickListener(v -> openChat());
-        View face = new View(c);
-        face.setBackground(sphere(colors));
-        chat.addView(face, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        face = new OrbView(c); // the orb itself, alive: coral while it listens, livelier while it speaks
+        Orb shown = orb;
+        if (!recording && Audio.nowColors() != null && !java.util.Arrays.equals(Audio.nowColors(), orb.colors)) {
+            shown = new Orb(); // what plays says its own colours (an orb no longer listed)
+            shown.id = orb.id;
+            shown.theme = orb.theme;
+            System.arraycopy(Audio.nowColors(), 0, shown.colors, 0, Math.min(4, Audio.nowColors().length));
+        }
+        face.setOrb(shown);
+        LinearLayout.LayoutParams fl = new LinearLayout.LayoutParams(dp(38), dp(38)); // the orb 60 %, room for its glow
+        fl.setMarginEnd(-dp(4));
+        chat.addView(face, fl);
+        liven();
         TextView who = text(shortName(name), 14, Look.color(c, R.attr.oText), true);
         who.setSingleLine();
         who.setPadding(dp(8), 0, dp(4), 0);
@@ -401,6 +414,15 @@ final class MiniPlayer extends FrameLayout {
             lp.width = width;
             piece.setLayoutParams(lp);
         }
+    }
+
+    /** The orb as on the list: coral and moving with your voice while it listens, livelier while it speaks. */
+    private void liven() {
+        if (face == null) {
+            return;
+        }
+        boolean recording = "recording".equals(mode);
+        face.setLive("playing".equals(mode) && !Audio.nowPaused(), recording, false, recording ? Audio.levelNow() : 0);
     }
 
     // what it does ---------------------------------------------------------------------------------------------------
@@ -497,7 +519,7 @@ final class MiniPlayer extends FrameLayout {
 
     // helpers ---------------------------------------------------------------------------------------------------------
     /** An orb's name and colours, as the phone last listed them. */
-    private static Orb orb(Context c, String id) {
+    static Orb orbFor(Context c, String id) {
         Orb known = null;
         if (id != null) { // as last listed: a new name or colour shows at once
             try {
@@ -524,16 +546,6 @@ final class MiniPlayer extends FrameLayout {
     static String shortName(String name) {
         String n = name == null || name.isEmpty() ? "An orb" : name.trim();
         return n.length() <= 10 ? n : n.substring(0, 9).trim() + "…";
-    }
-
-    private GradientDrawable sphere(int[] colors) {
-        int[] c = colors != null && colors.length >= 3 ? colors : new int[]{0xFF0D7DFF, 0xFF47B8FF, 0xFFBDEDFF};
-        GradientDrawable ball = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{c[2], c[1], c[0]});
-        ball.setShape(GradientDrawable.OVAL);
-        ball.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        ball.setGradientRadius(dp(14));
-        ball.setGradientCenter(0.35f, 0.3f);
-        return ball;
     }
 
     private TextView text(String words, int sp, int color, boolean bold) {

@@ -51,6 +51,7 @@ public class MainActivity extends Activity implements Audio.Listener {
     static final String EXTRA_OPEN = "open"; // an orb whose chat opens at once (from a chat panel)
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ExecutorService previews = Executors.newFixedThreadPool(2); // the strip's pictures, beside the polling
     private final Adapter adapter = new Adapter();
     private final Runnable hideCard = () -> this.card.setVisibility(View.GONE);
     private Audio audio;
@@ -93,10 +94,12 @@ public class MainActivity extends Activity implements Audio.Listener {
             TextView heading = findViewById(R.id.heading);
             heading.setText("‹  Archived");
             heading.setOnClickListener(v -> finish());
-            findViewById(R.id.artifacts).setVisibility(View.GONE);
             findViewById(R.id.settings).setVisibility(View.GONE);
             findViewById(R.id.new_orb).setVisibility(View.GONE);
             ((TextView) findViewById(R.id.empty)).setText("No archived orbs");
+        }
+        if (!archivedMode) { // the newest artifacts, at the top of the list, scrolling with it
+            grid.addHeaderView(stripHeader(), null, false);
         }
         grid.setAdapter(adapter);
         card = findViewById(R.id.card);
@@ -116,7 +119,6 @@ public class MainActivity extends Activity implements Audio.Listener {
         cardWave = findViewById(R.id.card_wave);
         cardWave.setColor(getColor(R.color.coral_text));
         findViewById(R.id.settings).setOnClickListener(v -> settings());
-        findViewById(R.id.artifacts).setOnClickListener(v -> ArtifactsActivity.open(this, null));
         // a new session with its own orb, started on the laptop (WhatsApp's new chat button)
         findViewById(R.id.new_orb).setOnClickListener(v -> startActivity(new android.content.Intent(this, NewOrbActivity.class)));
         update = findViewById(R.id.update);
@@ -158,6 +160,7 @@ public class MainActivity extends Activity implements Audio.Listener {
         resumed = true;
         shownSig = ""; // back from an orb's screen: its auto speak may have changed
         showSent();
+        showStrip(); // a file opened meanwhile is no longer new
         Sent.watch(sentNow);
         poll(++chain);
         tick();
@@ -182,6 +185,7 @@ public class MainActivity extends Activity implements Audio.Listener {
         super.onDestroy();
         audio.release();
         io.shutdownNow();
+        previews.shutdownNow();
     }
 
     @Override
@@ -210,6 +214,99 @@ public class MainActivity extends Activity implements Audio.Listener {
         adapter.set(shown);
     }
 
+    // the newest artifacts, in a strip at the top of the list ------------------------
+    private static final int STRIP = 12;
+    private android.widget.LinearLayout strip, stripTiles;
+    private List<Artifact> files = new ArrayList<>(); // every orb's, newest first
+    private volatile String filesKey; // each orb's newest file when last listed: listed again when one changes
+
+    private View stripHeader() {
+        android.widget.FrameLayout holder = new android.widget.FrameLayout(this); // shown or not, a list header stays
+        strip = new android.widget.LinearLayout(this);
+        strip.setOrientation(android.widget.LinearLayout.VERTICAL);
+        strip.setPadding(0, 0, 0, dp(8));
+        strip.setVisibility(View.GONE);
+        android.widget.LinearLayout head = new android.widget.LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(20), dp(2), dp(12), dp(2));
+        TextView title = new TextView(this);
+        title.setText("Artifacts");
+        title.setTextSize(15);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(themed(R.attr.oText));
+        head.addView(title, new android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        android.widget.ImageView onward = new android.widget.ImageView(this);
+        onward.setImageResource(R.drawable.ic_chevron);
+        onward.setPadding(dp(8), dp(8), dp(8), dp(8));
+        head.addView(onward, new android.widget.LinearLayout.LayoutParams(dp(38), dp(38)));
+        head.setOnClickListener(v -> ArtifactsActivity.open(this, null));
+        strip.addView(head);
+        android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
+        scroll.setPadding(dp(14), 0, dp(14), 0);
+        stripTiles = new android.widget.LinearLayout(this);
+        scroll.addView(stripTiles);
+        strip.addView(scroll);
+        holder.addView(strip, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        return holder;
+    }
+
+    /** On the polling thread: the files listed again when an orb's newest one changed (or the laptop came or went). */
+    private void listFiles(List<Orb> all, boolean offline) {
+        if (archivedMode) {
+            return;
+        }
+        StringBuilder key = new StringBuilder(offline ? "offline|" : "");
+        for (Orb o : all) {
+            key.append(o.artifact == null ? "" : o.artifact.id).append(',');
+        }
+        if (key.toString().equals(filesKey)) {
+            return;
+        }
+        List<Artifact> got;
+        try {
+            got = offline ? Artifact.saved(this, null) : Artifact.list(this, null);
+            filesKey = key.toString();
+        } catch (Exception e) {
+            got = Artifact.saved(this, null); // as last listed meanwhile; asked again at the next poll
+        }
+        got.sort((x, y) -> Long.compare(y.at, x.at));
+        List<Artifact> listed = got;
+        ui.post(() -> {
+            files = listed;
+            showStrip();
+        });
+    }
+
+    /** The newest files as tiles, the ones not opened yet ringed; a tap opens one (swipe on to the next). */
+    private void showStrip() {
+        if (strip == null) {
+            return;
+        }
+        stripTiles.removeAllViews();
+        List<Artifact> newest = new ArrayList<>(files.subList(0, Math.min(STRIP, files.size())));
+        for (Artifact a : newest) {
+            android.widget.FrameLayout ring = new android.widget.FrameLayout(this);
+            ring.setPadding(dp(3), dp(3), dp(3), dp(3));
+            if (Gallery.isNew(this, a)) {
+                GradientDrawable line = new GradientDrawable();
+                line.setCornerRadius(dp(19));
+                line.setStroke(Math.round(getResources().getDisplayMetrics().density * 2.5f), Look.accent(this));
+                ring.setBackground(line);
+            }
+            ring.addView(Gallery.tile(this, a, dp(84), dp(84), 16, true, previews, ui),
+                    new android.widget.FrameLayout.LayoutParams(dp(84), dp(84)));
+            ring.setOnClickListener(v -> ArtifactActivity.open(this, a, newest));
+            android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMarginEnd(dp(4));
+            stripTiles.addView(ring, lp);
+        }
+        strip.setVisibility(newest.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
     // the orbs, every two seconds while the app is in front -----------------------
     private void poll(int mine) {
         if (!resumed || mine != chain || Api.base(this).isEmpty()) {
@@ -231,6 +328,7 @@ public class MainActivity extends Activity implements Audio.Listener {
                     throw new java.io.IOException("nothing saved");
                 }
                 List<Orb> all = Orb.parseAll(reply); // asleep ones too: chats like the others
+                listFiles(all, offline);
                 List<Orb> orbs = new ArrayList<>();
                 int archived = 0;
                 for (Orb o : all) {

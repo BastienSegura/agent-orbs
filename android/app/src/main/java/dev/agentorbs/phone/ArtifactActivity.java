@@ -353,6 +353,7 @@ public class ArtifactActivity extends Activity {
 
     private void show(TextView name, Artifact a) {
         artifact = a;
+        Gallery.opened(this, a); // no longer new
         name.setText(a.name);
         String when = new SimpleDateFormat("d MMM, HH:mm", Locale.ENGLISH).format(new Date(a.at));
         sub.setText((a.title.isEmpty() ? "An orb" : a.title) + " · " + when
