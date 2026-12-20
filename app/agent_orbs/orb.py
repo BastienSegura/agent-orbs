@@ -23,7 +23,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
-from . import look, native
+from . import look, native, space
 from .clouds import Sky, djb2_seed
 from .spiral import Vortex
 
@@ -93,7 +93,9 @@ class Orb(QWidget):
         self.broad = (h // 7) % 20 == 0  # one orb in 20 gets broad, softer clouds
         self.sky = Sky(self.seed, self.broad)
         self.vortex = Vortex(self.seed, h)
-        self.theme = "clouds"  # or spiral (the theme menu)
+        self.theme = "clouds"  # or spiral, or space:<design>/<variant> (the theme menu)
+        self.world: space.World | None = None  # the space theme's world
+        self.space_t0 = (h % 1000) * 0.1  # each world at its own point of its turn
         self.spin_t = self.seed  # the spiral's phase: it turns at the state's spin speed
         self.sky_stride = 1  # recompute the clouds every frame (more only for crowds of orbs)
         self._sky_count = 0
@@ -172,6 +174,7 @@ class Orb(QWidget):
     def set_theme(self, theme: str) -> None:
         if theme != self.theme:
             self.theme = theme
+            self.world = space.world(theme)
             self._sky_image = None
 
     def set_color(self, name: str) -> None:
@@ -359,14 +362,32 @@ class Orb(QWidget):
         painter.scale(scale, scale)
         painter.setPen(Qt.PenStyle.NoPen)
 
-        # 1. glow: mid colour, from 0.62 R to the glow radius
-        start = min(0.95, 0.62 * R / glow_r)
-        g = QRadialGradient(QPointF(0, 0), glow_r)
-        for loc, k in ((0.0, 1.0), (0.46, 1.0), (0.78, 0.26), (1.0, 0.0)):
-            g.setColorAt(start + loc * (1 - start), _with_alpha(glow_color, glow_alpha * k))
-        g.setColorAt(0.0, _with_alpha(glow_color, glow_alpha))
-        painter.setBrush(g)
-        painter.drawEllipse(QPointF(0, 0), glow_r, glow_r)
+        world = self.world
+        if world is None:
+            # 1. glow: mid colour, from 0.62 R to the glow radius
+            start = min(0.95, 0.62 * R / glow_r)
+            g = QRadialGradient(QPointF(0, 0), glow_r)
+            for loc, k in ((0.0, 1.0), (0.46, 1.0), (0.78, 0.26), (1.0, 0.0)):
+                g.setColorAt(start + loc * (1 - start), _with_alpha(glow_color, glow_alpha * k))
+            g.setColorAt(0.0, _with_alpha(glow_color, glow_alpha))
+            painter.setBrush(g)
+            painter.drawEllipse(QPointF(0, 0), glow_r, glow_r)
+        else:
+            # 1. a world: its own quiet halo, stronger with the state (as the glow), coral while listening
+            world_t = self.space_t0 + phi
+            mid = look.mix(QColor(world.glow), coral[1], mixed)  # ripples and spinner in the world's colour
+            strength = (p["ga0"] + p["ga1"] * pp) / 0.36
+            alpha = world.halo_alpha(world_t) * strength + (0.30 * s if ready else 0.0) + 0.45 * self.listen_mix
+            reach = world.halo_radius() * R
+            reach += (max(reach, 1.75 * R) - reach) * self.listen_mix  # listening reaches past coronas and discs
+            radius = reach * glow_r / (1.46 * R)
+            colour = look.mix(QColor(world.glow), look.CORAL_GLOW, self.listen_mix)
+            g = QRadialGradient(QPointF(0, 0), radius)
+            g.setColorAt(0.0, _with_alpha(colour, min(0.88, alpha)))
+            g.setColorAt(0.6, _with_alpha(colour, min(0.88, alpha)))
+            g.setColorAt(1.0, _with_alpha(colour, 0.0))
+            painter.setBrush(g)
+            painter.drawEllipse(QPointF(0, 0), radius, radius)
 
         # 2. ripples during a burst
         if self.burst_start is not None and 0 <= (now - self.burst_start) <= BURST_S:
@@ -385,33 +406,53 @@ class Orb(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
 
         # 3. base: soft drop shadow 2.5 pt down, blur 9, then the mid colour
-        shade = look.mix(shadow_base, BLACK, 0.65)
-        sh = QRadialGradient(QPointF(0, 2.5), R + 9)
-        inner = max(0.0, (R - 4.5) / (R + 9))
+        body = R * (world.body if world is not None else 1.0)
+        shade = look.mix(shadow_base, BLACK, 0.65) if world is None else BLACK
+        sh = QRadialGradient(QPointF(0, 2.5), body + 9)
+        inner = max(0.0, (body - 4.5) / (body + 9))
         sh.setColorAt(0.0, _with_alpha(shade, 0.24))
         sh.setColorAt(inner, _with_alpha(shade, 0.24))
         sh.setColorAt(1.0, _with_alpha(shade, 0.0))
         painter.setBrush(sh)
-        painter.drawEllipse(QPointF(0, 2.5), R + 9, R + 9)
-        wob = p["wobble"] * swell
-        path = self._droplet(R, wob, phi)
-        painter.setBrush(mid)
-        painter.drawPath(path)
+        painter.drawEllipse(QPointF(0, 2.5), body + 9, body + 9)
+        if world is None:
+            wob = p["wobble"] * swell
+            path = self._droplet(R, wob, phi)
+            painter.setBrush(mid)
+            painter.drawPath(path)
 
-        # 4. clouds: the 72 x 72 sky, enlarged into a square 8% larger, clipped
-        if self._sky_image is None or self._sky_count % self.sky_stride == 0:
-            stops = [deep, mid, light, cloud]
-            if self.theme == "spiral":
-                self._sky_image = self.vortex.render(self.spin_t, self.cloud_t, p["warp"], stops)
+            # 4. clouds: the 72 x 72 sky, enlarged into a square 8% larger, clipped
+            if self._sky_image is None or self._sky_count % self.sky_stride == 0:
+                stops = [deep, mid, light, cloud]
+                if self.theme == "spiral":
+                    self._sky_image = self.vortex.render(self.spin_t, self.cloud_t, p["warp"], stops)
+                else:
+                    self._sky_image = self.sky.render(self.cloud_t, p["warp"], stops)
+            self._sky_count += 1
+            image = self._sky_image
+            painter.save()
+            painter.setClipPath(path)
+            side = R * 1.08
+            painter.drawImage(QRectF(-side, -side, 2 * side, 2 * side), image)
+            painter.restore()
+        else:
+            # 3-4. a world: a rigid ball (no wobble), drawn small and enlarged, unclipped (coronas, rings)
+            path = QPainterPath()
+            path.addEllipse(QPointF(0, 0), body, body)
+            if self._sky_image is None or self._sky_count % self.sky_stride == 0:
+                made = world.image(world_t)
+                if made is not None:
+                    self._sky_image = made
+            self._sky_count += 1
+            if self._sky_image is None:  # its maps are being made (the very first start): a plain ball
+                ball = QRadialGradient(QPointF(-body * 0.35, -body * 0.4), body * 1.5)
+                ball.setColorAt(0.0, QColor(world.glow).lighter(130))
+                ball.setColorAt(1.0, QColor(world.glow).darker(320))
+                painter.setBrush(ball)
+                painter.drawPath(path)
             else:
-                self._sky_image = self.sky.render(self.cloud_t, p["warp"], stops)
-        self._sky_count += 1
-        image = self._sky_image
-        painter.save()
-        painter.setClipPath(path)
-        side = R * 1.08
-        painter.drawImage(QRectF(-side, -side, 2 * side, 2 * side), image)
-        painter.restore()
+                half = R * world.extent
+                painter.drawImage(QRectF(-half, -half, 2 * half, 2 * half), self._sky_image)
 
         # 5. spinner: a thin arc just outside, turning clockwise
         if self.spin_alpha > 0.01:

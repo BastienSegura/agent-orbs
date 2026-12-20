@@ -61,9 +61,23 @@ Twelve palettes of four stops. A new orb takes its colour from a hash of its ses
 
 While listening, each stop is mixed 78% toward a coral palette (#EB3D6B, #FF758F, #FFCCD6, #FFF7FA); the glow becomes #FF708A and the shadow is based on #E03861.
 
-## Themes: clouds or spiral
+## Themes: clouds, spiral or space
 
-The Theme menu chooses the texture inside every orb: **clouds** (below), **spiral**, or **random per orb** (fixed by the session id). The spiral is the clouds wound into a slow vortex: two or three logarithmic arms (per orb, as are their tightness and direction), roughened by the clouds' noise and carrying a finer cloud grain wound the same way, pour into a bright eye that wanders slowly a little off centre and high. On a logarithmic spiral turning and flowing inward are one motion, so a single phase drives it, at a speed set by the orb's state: 0.30 rad/s at rest, 0.45 with a new answer, 0.75 while working, 1.05 while speaking, 1.15 while listening (eased like every other state change). Same 72 × 72 texture, sunlight and four-stop colouring as the clouds.
+The Theme menu chooses the look of every orb: **clouds** (below), **spiral**, **space**, or **random per orb**. Random rolls twice, both fixed by the session id: first the pack (clouds, spiral or space, each as likely), then, for space, one of its worlds (each as likely). The spiral is the clouds wound into a slow vortex: two or three logarithmic arms (per orb, as are their tightness and direction), roughened by the clouds' noise and carrying a finer cloud grain wound the same way, pour into a bright eye that wanders slowly a little off centre and high. On a logarithmic spiral turning and flowing inward are one motion, so a single phase drives it, at a speed set by the orb's state: 0.30 rad/s at rest, 0.45 with a new answer, 0.75 while working, 1.05 while speaking, 1.15 while listening (eased like every other state change). Same 72 × 72 texture, sunlight and four-stop colouring as the clouds.
+
+**Space** makes each orb a little world, drawn with numpy (on the phone, in Java) with its body 72 pixels across and enlarged, so it keeps the same soft grain. It ignores the palette: each world has its own colours and a quiet halo in its own colour (the mocks' halo at 60 %, reaching three quarters as far), stronger with the state as the glow is, turning coral while listening. A world is a rigid ball: no wobble, no droplet; ripples, the working arc and the drop effects go round its body. Coronas and rings reach past it, unclipped. The 24 worlds kept from the mocks (December 2026):
+
+| Design | Variants |
+|---|---|
+| Sun | sunset, red giant, dusk, red sunset |
+| Moon | crescent, blood moon (partly in shadow), blood crescent, half moon |
+| Eclipse | total, diamond ring, red corona (the moon's dark disc is the orb, the corona its aura) |
+| Black hole | accretion disk (seen edge-on, its far side bent over the shadow), from above |
+| Saturn | night side, half lit, day side (the planet 0.78 R, the rings drawn nearer than they are) |
+| Jupiter | storms, crescent, stormy crescent, half-lit storms |
+| Earth | blue marble, night lights, sunrise, twilight |
+
+Each frame samples maps made once from 3D value noise on the sphere (the sun's cells, the moon's craters and maria, the gas giants' bands and the great red spot, the Earth's land, ice, city lights and clouds) or in angle × radius (the corona's streamers, the disc's streaks). The laptop makes them in a worker thread on first use and keeps them in `space-maps/` in the data folder, showing a plain ball in the world's colour meanwhile; the phone reads the same maps, halved, from its assets (`android/space_maps.py` exports them). The theme string the phone receives is `space:<design>/<variant>`, e.g. `space:moon/blood-crescent`.
 
 ## Layers, back to front
 

@@ -149,15 +149,8 @@ final class MiniPlayer extends FrameLayout {
 
             @Override
             public void draw(Canvas canvas) {
-                android.graphics.RectF r = new android.graphics.RectF(getBounds());
-                line.setStyle(Paint.Style.STROKE);
-                line.setStrokeWidth(Math.max(1, dp(1) / 2f));
-                line.setColor(0x33000000); // a hairline shade, so it holds on a white page
-                canvas.drawRoundRect(r, dp(22), dp(22), line);
-                line.setStrokeWidth(Math.max(1, dp(1)));
-                line.setColor(0x99FFFFFF);
-                r.inset(dp(1), dp(1));
-                canvas.drawRoundRect(r, dp(21), dp(21), line);
+                // nothing of its own: the piece draws the glass and one rim round the card and its bar together
+                // (the card's own rim would cut across where the bar joins it)
             }
 
             @Override
@@ -256,17 +249,22 @@ final class MiniPlayer extends FrameLayout {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         p.setColor(drawn ? 0x14FFFFFF : 0xE6FFFFFF); // clear, as glass is (its words carry a shadow); older Android: frosted
         canvas.drawPath(shape, p);
-        if (bar.getVisibility() == VISIBLE) { // the bar a touch more frosted: its words sit on it
-            Path hang = bar.outline();
-            hang.offset(bar.getLeft(), bar.getTop());
-            p.setColor(0x0FFFFFFF);
-            canvas.drawPath(hang, p);
-        }
         p.setShader(new android.graphics.LinearGradient(0, 0, 0, card.getHeight() * 0.5f, 0x2EFFFFFF, 0x00FFFFFF,
                 android.graphics.Shader.TileMode.CLAMP));
         canvas.save();
         canvas.clipPath(shape);
         canvas.drawRect(0, 0, piece.getWidth(), card.getHeight(), p);
+        canvas.restore();
+        Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG); // one rim round the card and its bar: no line where they join
+        rim.setStyle(Paint.Style.STROKE);
+        rim.setStrokeWidth(Math.max(1, dp(1) / 2f));
+        rim.setColor(0x33000000); // a hairline shade, so it holds on a white page
+        canvas.drawPath(shape, rim);
+        rim.setStrokeWidth(Math.max(1, dp(1)));
+        rim.setColor(0x99FFFFFF);
+        canvas.save();
+        canvas.clipPath(shape);
+        canvas.drawPath(shape, rim); // the light half inside the edge
         canvas.restore();
     }
 
@@ -281,12 +279,17 @@ final class MiniPlayer extends FrameLayout {
             + "  float2 c = (r.xy + r.zw) * 0.5; float2 h = (r.zw - r.xy) * 0.5 - rad;"
             + "  float2 q = abs(p - c) - h;"
             + "  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rad; }"
-            + "float sd(float2 p) { return min(box(p, cardRect, cardRadius), box(p, barRect, barRadius)); }"
+            + "float sd(float2 p) {"
+            + "  float a = box(p, cardRect, cardRadius); float b = box(p, barRect, barRadius);"
+            + "  float k = 40.0; float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);"
+            + "  return mix(b, a, h) - k * h * (1.0 - h); }"
             + "half4 main(float2 p) {"
             + "  float d = sd(p);"
-            + "  float2 g = float2(sd(p + float2(1.0, 0.0)) - sd(p - float2(1.0, 0.0)),"
-            + "                    sd(p + float2(0.0, 1.0)) - sd(p - float2(0.0, 1.0)));"
-            + "  float2 n = g / max(length(g), 1e-4);"
+            // the slope over 16 px, not normalised: where the nearest edge changes inside (where the bar
+            // meets the card: no edge there, a seam before 0.71), the bend fades through zero instead of flipping
+            + "  float2 g = float2(sd(p + float2(8.0, 0.0)) - sd(p - float2(8.0, 0.0)),"
+            + "                    sd(p + float2(0.0, 8.0)) - sd(p - float2(0.0, 8.0))) / 16.0;"
+            + "  float2 n = g;"
             + "  float t = clamp(1.0 + d / rim, 0.0, 1.0);"
             + "  float k = t * t * bend;"
             + "  float2 q = p - n * k;"
@@ -941,10 +944,7 @@ final class MiniPlayer extends FrameLayout {
                 public void draw(Canvas canvas) {
                     Path shape = edge();
                     line.setStyle(Paint.Style.STROKE);
-                    if (glass) { // on a file: only its rim; the glass is drawn by the piece, under it
-                        line.setColor(0x99FFFFFF);
-                        line.setStrokeWidth(Math.max(1, dp(1)));
-                        canvas.drawPath(shape, line);
+                    if (glass) { // on a file: the piece draws the glass and the rim, round the card and the bar together
                         return;
                     }
                     Path closed = new Path(shape);

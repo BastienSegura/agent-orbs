@@ -557,6 +557,22 @@ final class Cards {
         LinearLayout column = new LinearLayout(a);
         column.setOrientation(LinearLayout.VERTICAL);
         column.setGravity(Gravity.END);
+        if (media.isEmpty()) { // only voices, words, documents: in the light frame, hugging them, as attachments
+            column.setPadding(dp(a, GAP), dp(a, GAP), dp(a, GAP), dp(a, GAP));
+            column.setBackground(roundRect(mix(Look.color(a, R.attr.oBg), Look.color(a, R.attr.oBubbleMe), 0.55f), dp(a, 20)));
+            LinearLayout wrap = new LinearLayout(a); // at your side, only as wide as they are
+            wrap.setGravity(Gravity.END);
+            wrap.addView(column, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            fillLoose(a, column, media, pills, tapOf);
+            return wrap;
+        }
+        fillLoose(a, column, media, pills, tapOf);
+        return column;
+    }
+
+    private static void fillLoose(Activity a, LinearLayout column, List<JSONObject> media, List<JSONObject> pills,
+                                  java.util.function.Function<JSONObject, View.OnClickListener> tapOf) {
         if (media.size() == 1) {
             JSONObject m = media.get(0);
             int[] shape = shapeOf(m);
@@ -618,7 +634,6 @@ final class Cards {
             }
             column.addView(v, lp);
         }
-        return column;
     }
 
     /** A thin frame in your bubble's colour around pictures you sent. */

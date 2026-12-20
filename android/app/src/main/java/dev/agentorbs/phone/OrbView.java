@@ -15,12 +15,14 @@ import android.view.View;
 /**
  * An orb as the laptop draws it (docs/look.md): a soft droplet that wobbles
  * and breathes, with its own sky inside (drifting clouds, or a slow spiral),
- * the same for each orb on both. It glows, sends out ripples while an answer
+ * the same for each orb on both; or, for the space theme, a little world
+ * (Space). It glows, sends out ripples while an answer
  * waits, turns an arc while it works (or while your words are being read),
  * livens up while it speaks and turns coral while it listens to you.
  */
 public class OrbView extends View {
     private static final int[] CORAL = {0xFFEB3D6B, 0xFFFF758F, 0xFFFFCCD6, 0xFFFFF7FA};
+    private static final int CORAL_GLOW = 0xFFFF708A;
     private static final float LISTEN_MIX = 0.78f;
     private static final float BURST_S = 2.1f;
     private static final float EVERY_S = 5.5f;
@@ -46,6 +48,12 @@ public class OrbView extends View {
     private final float[] params = STATES[0].clone();
     private Orb orb;
     private Sky sky;
+    private Space.World world; // the space theme's world, or null
+    private String worldTheme;
+    private Bitmap worldImage;
+    private int[] worldPixels;
+    private double worldT; // the world's own clock: it turns while it is drawn
+    private long worldAt;
     private boolean playing;
     private boolean listening;
     private boolean busy;
@@ -80,6 +88,12 @@ public class OrbView extends View {
             spinT = phSwell = phBreath = phP = seed;
             spinAngle = ((h >> 18) % 360) * (float) Math.PI / 180f;
             spinSpeed = 0.48f + 0.40f * ((h >> 7) % 100) / 99f; // its own pace, 7 to 13 s a lap
+            worldT = (h % 1000) * 0.1; // each world at its own point of its turn, as on the laptop
+        }
+        if (orb.theme == null ? worldTheme != null : !orb.theme.equals(worldTheme)) {
+            worldTheme = orb.theme;
+            world = Space.of(orb.theme);
+            worldImage = null;
         }
         invalidate();
     }
@@ -135,6 +149,7 @@ public class OrbView extends View {
         phBreath += params[BRF] * dt;
         phP += (playing ? 1.5f : 1.1f) * dt;
         spinAngle += spinSpeed * dt;
+        worldT += dt;
         coral += ((listening ? 1f : 0f) - coral) * (1f - (float) Math.exp(-6f * dt));
 
         float w = getWidth();
@@ -173,21 +188,45 @@ public class OrbView extends View {
             c[i] = mix(orb.colors[i], CORAL[i], coral * LISTEN_MIX);
         }
         int mid = c[1];
+        Space.World world = this.world;
+        float Rw = R; // a world: its whole picture inside the view (an eclipse's corona is wide)
+        if (world != null) {
+            Rw = Math.min(R, half * 0.98f / (world.extent * 1.04f));
+            mid = mix(world.glow, CORAL[1], coral * LISTEN_MIX); // ripples and the arc in the world's colour
+            c[2] = mix(mid, 0xFFFFFFFF, 0.55f);
+        }
 
         canvas.save();
         canvas.translate(cx, cy);
         canvas.scale(breath, breath);
 
-        // 1. glow: the mid colour, from 0.62 R to the glow radius
-        float start = Math.min(0.95f, 0.62f * R / glowR);
-        int ga = (int) (255 * glowAlpha);
-        paint.setShader(new RadialGradient(0, 0, glowR,
-                new int[]{withAlpha(mid, ga), withAlpha(mid, ga), withAlpha(mid, ga),
-                        withAlpha(mid, (int) (ga * 0.26f)), withAlpha(mid, 0)},
-                new float[]{0f, start, start + 0.46f * (1 - start), start + 0.78f * (1 - start), 1f},
-                Shader.TileMode.CLAMP));
-        canvas.drawCircle(0, 0, glowR, paint);
-        paint.setShader(null);
+        if (world == null) {
+            // 1. glow: the mid colour, from 0.62 R to the glow radius
+            float start = Math.min(0.95f, 0.62f * R / glowR);
+            int ga = (int) (255 * glowAlpha);
+            paint.setShader(new RadialGradient(0, 0, glowR,
+                    new int[]{withAlpha(mid, ga), withAlpha(mid, ga), withAlpha(mid, ga),
+                            withAlpha(mid, (int) (ga * 0.26f)), withAlpha(mid, 0)},
+                    new float[]{0f, start, start + 0.46f * (1 - start), start + 0.78f * (1 - start), 1f},
+                    Shader.TileMode.CLAMP));
+            canvas.drawCircle(0, 0, glowR, paint);
+            paint.setShader(null);
+        } else {
+            // 1. a world: its own quiet halo, stronger with the state (as the glow), coral while listening
+            float strength = (params[GA0] + params[GA1] * pp) / 0.36f;
+            float alpha = Math.min(0.88f, world.haloAlpha(worldT) * strength + 0.30f * burst + 0.45f * coral);
+            float reach = world.haloRadius() * Rw;
+            reach += (Math.max(reach, 1.75f * Rw) - reach) * coral; // listening reaches past coronas and discs
+            float radius = Math.min(half / breath, reach * glowR / (1.46f * R));
+            int colour = mix(world.glow, CORAL_GLOW, coral);
+            int ga = (int) (255 * alpha);
+            paint.setShader(new RadialGradient(0, 0, Math.max(1f, radius),
+                    new int[]{withAlpha(colour, ga), withAlpha(colour, ga), withAlpha(colour, 0)},
+                    new float[]{0f, 0.6f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawCircle(0, 0, radius, paint);
+            paint.setShader(null);
+            R = Rw * world.body; // the ripples and the arc go round the body
+        }
 
         // 2. ripples during a burst
         if (u >= 0f && u <= 1f) {
@@ -204,20 +243,35 @@ public class OrbView extends View {
             }
         }
 
-        // 3. the droplet, filled with the mid colour
-        droplet(R, params[WOBBLE] * swell, t);
-        paint.setColor(mid);
-        canvas.drawPath(drop, paint);
+        if (world == null) {
+            // 3. the droplet, filled with the mid colour
+            droplet(R, params[WOBBLE] * swell, t);
+            paint.setColor(mid);
+            canvas.drawPath(drop, paint);
 
-        // 4. its sky, enlarged into a square 8% larger than the orb, clipped to the droplet
-        Bitmap image = sky(now, R, c, working || playing || listening || news);
-        if (image != null) {
-            canvas.save();
-            canvas.clipPath(drop);
-            float side = R * 1.08f;
-            box.set(-side, -side, side, side);
-            canvas.drawBitmap(image, null, box, paint);
-            canvas.restore();
+            // 4. its sky, enlarged into a square 8% larger than the orb, clipped to the droplet
+            Bitmap image = sky(now, R, c, working || playing || listening || news);
+            if (image != null) {
+                canvas.save();
+                canvas.clipPath(drop);
+                float side = R * 1.08f;
+                box.set(-side, -side, side, side);
+                canvas.drawBitmap(image, null, box, paint);
+                canvas.restore();
+            }
+        } else {
+            // 3-4. the world: a rigid ball (no wobble), drawn small and enlarged, unclipped (coronas, rings)
+            Bitmap image = world(now, world, Rw, working || playing || listening || news);
+            if (image != null) {
+                float side = Rw * world.extent;
+                box.set(-side, -side, side, side);
+                canvas.drawBitmap(image, null, box, paint);
+            } else { // its maps are being read (a moment, the first time): a plain ball in its colour
+                paint.setShader(new RadialGradient(-R * 0.35f, -R * 0.4f, R * 1.5f,
+                        mix(world.glow, 0xFFFFFFFF, 0.25f), mix(world.glow, 0xFF000000, 0.7f), Shader.TileMode.CLAMP));
+                canvas.drawCircle(0, 0, R, paint);
+                paint.setShader(null);
+            }
         }
 
         // 5. working: a thin arc just outside, turning clockwise
@@ -257,6 +311,29 @@ public class OrbView extends View {
             sky.render(cloudT, spinT, params[WARP], stops);
         }
         return sky.bitmap;
+    }
+
+    /** The world's picture, drawn again at most as often as a sky; null until its maps are read. */
+    private Bitmap world(long now, Space.World world, float R, boolean lively) {
+        boolean big = R > 70f * getResources().getDisplayMetrics().density / 2f;
+        int px = 72; // as on the laptop, whatever the size: finer, Saturn's rings shimmer
+        int side = world.side(px);
+        if (worldImage == null || worldImage.getWidth() != side) {
+            worldImage = null;
+            worldPixels = new int[side * side];
+            worldAt = 0;
+        }
+        long every = restFps < 60 ? Math.max(150, 1000 / restFps) : big ? 40 : lively ? 80 : 125;
+        if (now - worldAt >= every || worldImage == null) {
+            if (world.render(getContext(), worldT, px, worldPixels)) {
+                worldAt = now;
+                if (worldImage == null) {
+                    worldImage = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+                }
+                worldImage.setPixels(worldPixels, 0, side, 0, 0, side, side);
+            }
+        }
+        return worldImage;
     }
 
     /** An 80-segment droplet: r(θ) = R (1 + w · 0.5 · (three slow waves)). */

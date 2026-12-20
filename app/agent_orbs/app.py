@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QApplication, QHBoxLayout, QInputDialog, QLabel, QMenu, QSlider, QWidget, QWidgetAction,
 )
 
-from . import look, native, paths, procs, wake
+from . import look, native, paths, procs, space, wake
 from .artifacts import Artifacts
 from .audio import Player, Voice
 from .bridge.common import write_instructions
@@ -117,6 +117,7 @@ class Manager(QObject):
     def __init__(self) -> None:
         super().__init__()
         self.config = Config()
+        space.cache_dir = paths.data_root() / "space-maps"
         self.state = AppState()
         self.folder = SessionFolder()
         self.player = Player(wake=self.config.wake)
@@ -477,13 +478,18 @@ class Manager(QObject):
         return look.colors(self.palette_set)
 
     def _theme_for(self, sid: str) -> str:
-        if self.theme != "random":
-            return self.theme
-        _seed, h = djb2_seed(sid)
-        return "spiral" if (h >> 11) % 2 else "clouds"
+        """One orb's look, stable from its session id. Random rolls twice (Bastien, 20/12/2026): the pack first
+        (clouds, spiral or space, all as likely), then within space the world (every kept variant as likely)."""
+        roll = hashlib.sha256(f"look:{sid}".encode()).digest()  # even rolls (djb2's upper bits are not)
+        pack = self.theme
+        if pack == "random":
+            pack = look.PACKS[int.from_bytes(roll[:4], "big") % len(look.PACKS)]
+        if pack == "space":
+            return "space:" + space.NAMES[int.from_bytes(roll[4:8], "big") % len(space.NAMES)]
+        return pack
 
     def set_theme(self, name: str) -> None:
-        """Clouds, spiral, or random per orb (stable: from the session id)."""
+        """Clouds, spiral, space, or random per orb (stable: from the session id)."""
         self.config.set("theme", name)
         for sid, orb in self.orbs.items():
             orb.set_theme(self._theme_for(sid))
@@ -1266,7 +1272,7 @@ class Manager(QObject):
                 # for its profile on the phone
                 "name": str(self.state.get(sid).get("name") or ""),  # the name I gave it, if any
                 "palette": orb.color_name,
-                "theme": self._theme_for(sid),  # clouds or spiral, as drawn on the laptop
+                "theme": self._theme_for(sid),  # clouds, spiral or space:<design>/<variant>, as on the laptop
                 "folder": session.folder,
                 "agent": session.agent,
                 "since": int(session.pid_started or 0),  # epoch s: when its session started
@@ -1820,7 +1826,7 @@ class Manager(QObject):
             chime_acts[act] = name
         theme_menu = menu.addMenu("Theme")
         theme_acts = {}
-        for name, label in (("clouds", "Clouds"), ("spiral", "Spiral"), ("random", "Random per orb")):
+        for name, label in (("clouds", "Clouds"), ("spiral", "Spiral"), ("space", "Space"), ("random", "Random per orb")):
             act = theme_menu.addAction(label)
             act.setCheckable(True)
             act.setChecked(name == self.theme)
