@@ -72,9 +72,7 @@ public class PanelActivity extends OrbActivity {
         android.view.View expand = findViewById(R.id.expand); // from the bubble to the full app
         expand.setVisibility(android.view.View.VISIBLE);
         expand.setOnClickListener(v -> {
-            startActivity(new Intent(this, MainActivity.class)
-                    .putExtra(MainActivity.EXTRA_OPEN, id)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP));
+            startActivity(MainActivity.openChat(this, id));
             finish();
         });
     }

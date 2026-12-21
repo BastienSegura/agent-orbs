@@ -324,8 +324,7 @@ final class Floats implements Audio.Listener {
         Orb orb = orbs == null ? null : Orb.find(orbs, orbId);
         String title = orb == null || orb.title.isEmpty() ? "an orb" : orb.title;
         int flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
-        PendingIntent open = PendingIntent.getActivity(context, 7, new Intent(context, OrbActivity.class)
-                .putExtra(OrbActivity.EXTRA_ID, orbId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), flags);
+        PendingIntent open = PendingIntent.getActivity(context, 7, MainActivity.openChat(context, orbId), flags);
         PendingIntent send = PendingIntent.getService(context, 8,
                 new Intent(context, WatchService.class).setAction(WatchService.REC_SEND), flags);
         PendingIntent drop = PendingIntent.getService(context, 9,

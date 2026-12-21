@@ -642,7 +642,7 @@ final class MiniPlayer extends FrameLayout {
         }
         String orbId = "playing".equals(mode) ? Audio.nowOrb() : Audio.recordingNow();
         if (orbId != null && !orbId.isEmpty()) {
-            activity.startActivity(new Intent(activity, OrbActivity.class).putExtra(OrbActivity.EXTRA_ID, orbId));
+            activity.startActivity(MainActivity.openChat(activity, orbId)); // Back from it comes to the list
         }
     }
 

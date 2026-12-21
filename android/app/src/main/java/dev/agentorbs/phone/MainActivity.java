@@ -48,7 +48,13 @@ import java.util.concurrent.Executors;
  */
 public class MainActivity extends Activity implements Audio.Listener {
     private int applied; // the appearance this screen was drawn with
-    static final String EXTRA_OPEN = "open"; // an orb whose chat opens at once (from a chat panel)
+    static final String EXTRA_OPEN = "open"; // an orb whose chat opens at once (a notification, a chat panel, the mini player)
+
+    /** A chat opened from outside the list: whatever was open closes, the list sits behind it, so Back comes to the list. */
+    static Intent openChat(android.content.Context c, String orbId) {
+        return new Intent(c, MainActivity.class).putExtra(EXTRA_OPEN, orbId)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+    }
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final ExecutorService previews = Executors.newFixedThreadPool(2); // the strip's pictures, beside the polling
@@ -144,12 +150,15 @@ public class MainActivity extends Activity implements Audio.Listener {
         openAsked(intent);
     }
 
-    /** Opened from a chat panel's button: straight to that orb's chat, the list behind it. */
+    /** Asked for a chat (see openChat): straight to it, the list behind it. */
     private void openAsked(Intent intent) {
         String orbId = intent == null ? null : intent.getStringExtra(EXTRA_OPEN);
         if (orbId != null) {
+            boolean play = intent.getBooleanExtra(OrbActivity.EXTRA_PLAY, false); // a notification's tap
             intent.removeExtra(EXTRA_OPEN);
-            startActivity(new Intent(this, OrbActivity.class).putExtra(OrbActivity.EXTRA_ID, orbId));
+            intent.removeExtra(OrbActivity.EXTRA_PLAY);
+            startActivity(new Intent(this, OrbActivity.class).putExtra(OrbActivity.EXTRA_ID, orbId)
+                    .putExtra(OrbActivity.EXTRA_PLAY, play));
         }
     }
 
