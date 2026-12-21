@@ -157,6 +157,52 @@ final class Audio {
         }
     }
 
+    // the speed voices play at, as in WhatsApp: 1×, 1.5× or 2×, kept on the phone for every voice after
+    private static final float[] SPEEDS = {1f, 1.5f, 2f};
+    private static float speed; // 0 until read
+
+    static float speed(Context c) {
+        if (speed == 0f) {
+            speed = Api.prefs(c).getFloat("speed", 1f);
+        }
+        return speed;
+    }
+
+    static String speedLabel(Context c) {
+        float s = speed(c);
+        return (s == 1.5f ? "1.5" : s == 2f ? "2" : "1") + "×";
+    }
+
+    /** The next speed (1×, 1.5×, 2×, then 1× again): what plays takes it at once; paused, it takes it when it goes on. */
+    static void nextSpeed(Context c) {
+        float now = speed(c);
+        float next = SPEEDS[0];
+        for (int i = 0; i < SPEEDS.length; i++) {
+            if (SPEEDS[i] == now) {
+                next = SPEEDS[(i + 1) % SPEEDS.length];
+            }
+        }
+        speed = next;
+        Api.prefs(c).edit().putFloat("speed", next).apply();
+        if (!paused && !scrubbing) {
+            atSpeed(c, player);
+        }
+        for (Runnable r : new java.util.ArrayList<>(watchers)) {
+            r.run();
+        }
+    }
+
+    /** A player that plays goes at the chosen speed, the voice's pitch kept (on a stopped one it would start it). */
+    static void atSpeed(Context c, MediaPlayer p) {
+        try {
+            if (p != null && p.isPlaying() && p.getPlaybackParams().getSpeed() != speed(c)) {
+                p.setPlaybackParams(p.getPlaybackParams().setSpeed(speed(c)));
+            }
+        } catch (Exception ignored) {
+            // released meanwhile, or this phone can't: it plays at its own speed
+        }
+    }
+
     /** Pause: it stays where it is, ▶ goes on from there. */
     static void pause() {
         if (player != null && !paused) {
@@ -177,6 +223,7 @@ final class Audio {
             }
             try {
                 player.start();
+                atSpeed(app, player); // changed while it was paused
                 paused = false;
                 tell(playingId, "playing");
             } catch (Exception e) {
@@ -248,6 +295,7 @@ final class Audio {
                         pause();
                     } else {
                         player.start();
+                        atSpeed(app, player);
                     }
                 }
             }
@@ -598,6 +646,7 @@ final class Audio {
             }
             seekKey = null;
             player.start();
+            atSpeed(context, player);
             paused = false;
             playingId = id;
             readLevels(id, wav);

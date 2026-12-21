@@ -404,6 +404,7 @@ public class WatchService extends Service {
             });
             player.prepare();
             player.start();
+            Audio.atSpeed(this, player); // the speed chosen on the voices in the app
             long end = System.currentTimeMillis() + 15 * 60_000;
             while (!done.await(300, TimeUnit.MILLISECONDS) && System.currentTimeMillis() < end) {
                 if (Audio.recordingNow() != null || (Audio.now() != null && !Audio.nowPaused())) {

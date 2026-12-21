@@ -65,7 +65,7 @@ final class MiniPlayer extends FrameLayout {
     private Audio audio; // to Queue or Send what you record (made on first use)
     private String mode = ""; // "", "recording", "playing", "undo"
     private String shownFor = ""; // the orb (and what plays) the views were made for
-    private TextView timer, time, playButton;
+    private TextView timer, time, playButton, speedButton;
     private OrbView face; // the orb in the bar
     // glass (on a file): the page behind is drawn again through the piece, blurred and bent on the GPU
     // (as Haze and Kyant's Backdrop do in Compose): no pixels read back, the latest frame every time
@@ -424,6 +424,10 @@ final class MiniPlayer extends FrameLayout {
                 int[] t = Audio.times();
                 time.setText(clock(t[0]));
                 playButton.setText(Audio.nowPaused() ? "▶" : OrbActivity.PAUSE);
+                String pace = Audio.speedLabel(getContext());
+                if (speedButton != null && !pace.contentEquals(speedButton.getText())) {
+                    speedButton.setText(pace);
+                }
                 liven();
                 break;
             default:
@@ -543,6 +547,21 @@ final class MiniPlayer extends FrameLayout {
             send.setOnClickListener(v -> recorder().stopRecord(true, "mini player"));
             bar.addView(send, new LinearLayout.LayoutParams(dp(34), dp(34)));
         } else {
+            speedButton = text(Audio.speedLabel(c), 12, 0xFFFFFFFF, true); // 1×, 1.5×, 2×: a tap, the next one
+            speedButton.setGravity(Gravity.CENTER);
+            speedButton.setPadding(dp(8), 0, dp(8), 0);
+            GradientDrawable speedShape = new GradientDrawable();
+            speedShape.setCornerRadius(dp(11));
+            speedShape.setColor(Look.color(c, R.attr.oFaint));
+            speedButton.setBackground(speedShape);
+            speedButton.setOnClickListener(v -> {
+                Audio.nextSpeed(getContext());
+                speedButton.setText(Audio.speedLabel(getContext()));
+            });
+            LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(22));
+            sl.gravity = Gravity.CENTER_VERTICAL;
+            sl.setMarginStart(dp(10));
+            bar.addView(speedButton, sl);
             playButton = onGlass(text(OrbActivity.PAUSE, 14, Look.accent(c), false));
             playButton.setGravity(Gravity.CENTER);
             playButton.setOnClickListener(v -> {

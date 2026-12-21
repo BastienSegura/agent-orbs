@@ -108,6 +108,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private long orbAskedAt; // when the orb list shown was asked for (phone clock)
     private long answeredUntil; // when the latest answer shown came (epoch ms): what you sent before it went
     private final List<TextView> playButtons = new ArrayList<>();
+    private final List<View[]> speedPills = new ArrayList<>(); // {its pill, the length it stands in for}
 
     private OrbView orbView;
     private TextView title, state, hint, rec, slide, cancel, queue;
@@ -602,6 +603,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         preparingShown = false;
         thread.removeAllViews();
         playButtons.clear();
+        speedPills.clear();
         answerWaves.clear();
         workBox = null;
         workShown = "";
@@ -1338,6 +1340,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         pill.addView(play);
         pill.addView(wave);
         pill.addView(length);
+        pill.addView(speedPill(clipKey, length));
         pill.setOnClickListener(v -> playClip(file, 0f));
         box.addView(pill, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -1641,8 +1644,9 @@ public class OrbActivity extends Activity implements Audio.Listener {
         pill.addView(play);
         pill.addView(wave);
         long ms = shape == null ? 0 : shape.optLong("voiceMs");
+        TextView length = null;
         if (ms > 0) { // known once its voice is made
-            TextView length = new TextView(this);
+            length = new TextView(this);
             long sec = Math.round(ms / 1000.0);
             length.setText(String.format(Locale.ROOT, "%d:%02d", sec / 60, sec % 60));
             length.setTextColor(themed(R.attr.oSoft));
@@ -1650,6 +1654,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
             length.setPadding(dp(10), 0, 0, 0);
             pill.addView(length);
         }
+        pill.addView(speedPill(key, length));
         Runnable start = () -> {
             audio.then(id, viaOrb ? new ArrayList<>() : following(entry)); // then the answers right after it
             if (viaOrb) {
@@ -1811,6 +1816,51 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 || id.equals(key) && tag.equals(id + "#" + latest)));
     }
 
+    /** The speed (1×, 1.5×, 2×), as in WhatsApp: in the length's place while this voice plays or is paused; a tap, the next one. */
+    private TextView speedPill(String key, TextView length) {
+        TextView s = new TextView(this);
+        s.setText(Audio.speedLabel(this));
+        s.setTag(key);
+        s.setTextSize(12);
+        s.setTypeface(Typeface.DEFAULT_BOLD);
+        s.setTextColor(0xFFFFFFFF);
+        s.setGravity(Gravity.CENTER);
+        s.setPadding(dp(8), dp(2), dp(8), dp(2));
+        GradientDrawable shape = new GradientDrawable();
+        shape.setCornerRadius(dp(10));
+        shape.setColor(themed(R.attr.oFaint));
+        s.setBackground(shape);
+        s.setVisibility(View.GONE);
+        s.setOnClickListener(v -> {
+            Audio.nextSpeed(this);
+            showSpeeds();
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMarginStart(dp(10));
+        s.setLayoutParams(lp);
+        speedPills.add(new View[]{s, length});
+        return s;
+    }
+
+    private void showSpeeds() {
+        String current = audio.current();
+        String label = Audio.speedLabel(this);
+        for (View[] p : speedPills) {
+            TextView pill = (TextView) p[0];
+            boolean on = same(pill.getTag(), current);
+            if (on != (pill.getVisibility() == View.VISIBLE)) {
+                pill.setVisibility(on ? View.VISIBLE : View.GONE);
+                if (p[1] != null) {
+                    p[1].setVisibility(on ? View.GONE : View.VISIBLE);
+                }
+            }
+            if (on && !label.contentEquals(pill.getText())) {
+                pill.setText(label);
+            }
+        }
+    }
+
     private void markPlaying() {
         String playing = audio.playing();
         String fetching = audio.fetching();
@@ -1877,6 +1927,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
             }
         }
         markPlaying(); // it may have been paused or moved on from the bar, or by what follows
+        showSpeeds();
         orbView.setLive(playing != null && playing.startsWith(id), talking,
                 id.equals(audio.sending()) || (audio.fetching() != null && audio.fetching().startsWith(id)),
                 talking ? audio.level() : 0);
