@@ -379,11 +379,15 @@ def test_a_voice_is_made_once_even_when_two_are_asked_for(manager):
 
 
 def test_the_cave_keeps_the_voice_and_lets_its_echo_die_after_it():
-    from agent_orbs.speech import RATE, cave, cave_response
+    from agent_orbs.speech import RATE, apply_effect, cave, cave_response
 
     t = np.arange(RATE) / RATE
     voice = (0.3 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
     out = cave(voice)
+    faint = apply_effect('cave:40', voice)
+    def echo_share(a):  # the echo after the voice, against the voice itself
+        return np.sqrt(np.mean(a[len(voice): len(voice) + RATE // 2] ** 2)) / np.sqrt(np.mean(a[: len(voice)] ** 2))
+    assert echo_share(faint) < echo_share(out)  # the slider: a fainter echo
     assert out.dtype == np.float32 and np.isfinite(out).all()
     assert len(out) > len(voice) + RATE // 2  # the rock answers after the voice stops
     assert np.abs(out[len(voice) + RATE // 10: len(voice) + RATE // 5]).max() > 1e-3
@@ -398,11 +402,14 @@ def test_a_cave_orb_has_its_own_voice_and_the_others_keep_theirs(manager):
     plain = manager._item("t1", "Done, sir.", "s1")
     manager.set_cave("s1", True)
     deep = manager._item("t1", "Done, sir.", "s1")
-    assert deep.effect == "cave" and deep.render_key != plain.render_key  # made again, the phone fetches it again
+    assert deep.effect == "cave:70" and deep.render_key != plain.render_key  # made again, the phone fetches it again
     assert manager._item("t1", "Done, sir.", "s2") == plain._replace()  # another orb: unchanged
     rendered = []
     manager.speaker.render = lambda *a: rendered.append(a)
     manager._ensure_audio("s1", deep)
-    assert rendered and rendered[0][4] == "cave"
-    manager.set_cave("s1", False)
+    assert rendered and rendered[0][4] == "cave:70"
+    manager.set_cave("s1", 40)  # the menu's slider: a fainter echo is another voice
+    faint = manager._item("t1", "Done, sir.", "s1")
+    assert faint.effect == "cave:40" and faint.render_key not in (plain.render_key, deep.render_key)
+    manager.set_cave("s1", 0)
     assert manager._item("t1", "Done, sir.", "s1") == plain

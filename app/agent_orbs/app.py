@@ -37,7 +37,7 @@ from .pad import Pad, Taps
 from .padmenu import PadMenu, Row
 from .phone import PhoneServer, wav_bytes
 from .replybox import ReplyBox
-from .speech import CAVE, CHIMES, Speaker, alert, fallback_text, make_chime
+from .speech import CAVE, CAVE_STRENGTH, CHIMES, Speaker, alert, fallback_text, make_chime
 from .speech import RATE as SPEECH_RATE
 from .store import AppState, Config, Session, SessionFolder, read_json, write_json
 from .stt import Dictation, Transcriber
@@ -85,7 +85,7 @@ class Item(NamedTuple):
     key: str  # what "heard" is recorded against: the reply's turn id
     text: str
     render_key: str  # the audio for this exact text and voice (and the orb's sound, as the cave)
-    effect: str = ""  # the orb's sound: "" or "cave"
+    effect: str = ""  # the orb's sound: "" or "cave:<strength %>"
 
 
 @dataclass
@@ -175,6 +175,7 @@ class Manager(QObject):
         self._after_wake: dict[str, tuple[list[str], float]] = {}  # messages for sleeping orbs, sent once awake
         self._relays: dict[str, dict] = {}  # sleeping orb -> its message, being passed on by an awake orb's bridge
         self.in_flight: dict[str, set[str]] = {}  # per orb, the voices being made (an answer's, the last one's...)
+        self._cave_timers: dict[str, QTimer] = {}  # per orb: its cave voice made again once the slider rests
         self.want_play: dict[str, Item] = {}
         self.voices: dict[str, Voice] = {}
         self.playing_text: dict[str, str] = {}
@@ -593,9 +594,20 @@ class Manager(QObject):
         digest = zlib.crc32(f"{text}|{self.config.profile_name}{'|' + effect if effect else ''}".encode())
         return Item(key, text, f"{key}|{digest:x}", effect)
 
+    def cave_strength(self, sid: str) -> int:
+        """How loud the orb's cave echo is, in % (0: no cave); an orb switched on before the slider: the usual."""
+        value = self.state.get(sid).get("cave") if sid else None
+        if value is True:
+            return CAVE_STRENGTH
+        try:
+            return max(0, min(100, int(value or 0)))
+        except (TypeError, ValueError):
+            return 0
+
     def effect(self, sid: str) -> str:
-        """The orb's own sound on its voice: "cave" (its menu, Cave voice) or none."""
-        return CAVE if sid and self.state.get(sid).get("cave") else ""
+        """The orb's own sound on its voice: "cave:<strength>" (its menu's Cave slider) or none."""
+        strength = self.cave_strength(sid)
+        return f"{CAVE}:{strength}" if strength else ""
 
     def _refresh(self, sid: str) -> None:
         session = self.folder.sessions.get(sid)
@@ -1923,9 +1935,8 @@ class Manager(QObject):
         auto_act = menu.addAction("Auto speak")
         auto_act.setCheckable(True)
         auto_act.setChecked(bool(saved.get("autospeak")))
-        cave_act = menu.addAction("Cave voice")
-        cave_act.setCheckable(True)
-        cave_act.setChecked(bool(saved.get("cave")))
+        self._slider_row(menu, "Cave", 0, 100, self.cave_strength(sid), 10,
+                         lambda v: self.set_cave(sid, v), lambda v: "off" if v == 0 else f"{v}%")
         menu.addSeparator()
 
         reply_act = menu.addAction("Type reply…")
@@ -1988,8 +1999,6 @@ class Manager(QObject):
             self.state.set(sid, autospeak=auto_act.isChecked())
             self.state.save()
             log.info("auto speak for %s: %s", sid, auto_act.isChecked())
-        elif chosen is cave_act:
-            self.set_cave(sid, cave_act.isChecked())
         elif chosen is reply_act:
             self.open_reply(orb)
         elif chosen is pair_act:
@@ -2079,12 +2088,19 @@ class Manager(QObject):
         self.state.set(orb.sid, linger=int(seconds))
         self.state.save()
 
-    def set_cave(self, sid: str, on: bool) -> None:
-        """The orb's voice as in a cave, or plain: its answers are voiced again that way (the phone too)."""
-        self.state.set(sid, cave=on)
+    def set_cave(self, sid: str, strength: int | bool) -> None:
+        """The orb's voice as in a cave (the echo's strength in %, True: the usual), or plain (0): its answers
+        are voiced again that way, the phone's too, once the slider rests."""
+        value = CAVE_STRENGTH if strength is True else max(0, min(100, int(strength)))
+        self.state.set(sid, cave=value)
         self.state.save()
-        log.info("cave voice for %s: %s", sid, on)
-        self._refresh(sid)
+        log.info("cave voice for %s: %s", sid, f"{value}%" if value else "off")
+        timer = self._cave_timers.get(sid)
+        if timer is None:
+            timer = self._cave_timers[sid] = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(lambda: self._refresh(sid))
+        timer.start(700)
 
     def set_chime(self, name: str) -> None:
         """Choose the arrival chime; a preview plays at once."""

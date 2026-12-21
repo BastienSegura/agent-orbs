@@ -388,7 +388,11 @@ def cave_response() -> np.ndarray:
     return _cave_ir
 
 
-def cave(audio: np.ndarray, dry: float = 0.85, wet: float = 0.42) -> np.ndarray:
+CAVE_STRENGTH = 70  # the echo's level in %, unless the orb says otherwise: clearly heard on a phone (the
+# Space page's 42 % was too faint there, 21/12/2026)
+
+
+def cave(audio: np.ndarray, wet: float = CAVE_STRENGTH / 100, dry: float = 0.8) -> np.ndarray:
     """The voice as in a cave: itself, and the rock's echo after it (its tail kept, as it dies)."""
     ir = cave_response()
     n = len(audio) + len(ir) - 1
@@ -401,7 +405,12 @@ def cave(audio: np.ndarray, dry: float = 0.85, wet: float = 0.42) -> np.ndarray:
     return level(out.astype(np.float32))
 
 
-EFFECTS = {CAVE: cave}
+def apply_effect(spec: str, audio: np.ndarray) -> np.ndarray:
+    """spec: "cave", or "cave:70" (the echo's strength in %)."""
+    name, _, arg = spec.partition(":")
+    if name == CAVE:
+        return cave(audio, wet=(float(arg) if arg else CAVE_STRENGTH) / 100)
+    return audio
 
 
 class Speaker:
@@ -424,7 +433,7 @@ class Speaker:
         threading.Thread(target=self._run, name="orb-tts", daemon=True).start()
 
     def render(self, sid: str, key: str, text: str, profile: dict, effect: str = "") -> None:
-        """effect: "" or one of EFFECTS (the orb's own sound, as the cave)."""
+        """effect: "" or the orb's own sound, as "cave:70" (see apply_effect)."""
         self._jobs.put((sid, key, text, dict(profile), effect))
 
     def _engine(self):
@@ -442,8 +451,8 @@ class Speaker:
             sid, key, text, profile, effect = self._jobs.get()
             try:
                 audio, engine_name = self._synth(text, profile)
-                if effect in EFFECTS:
-                    audio = EFFECTS[effect](audio)
+                if effect:
+                    audio = apply_effect(effect, audio)
                     engine_name += f", {effect}"
                 self._on_done(sid, key, audio, engine_name)
             except Exception:

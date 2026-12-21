@@ -56,14 +56,14 @@ One floating orb per agent session you follow: its status at a glance, a short s
 - **Drag and drop:** drag files, images, links or text onto an orb (a white ring while it hovers, a flash on drop), or paste files and images into its reply box: they wait for your next prompt, typed or dictated, and go in front of it (files by their path; an image without a file is saved as one, so the agent can open it). The hover card lists them, the reply box shows them as chips with a cross to remove one, and the card counts them ("2 attached · 1 note for your next prompt"). A dropped file is never moved. Only for a session whose bridge carries notes.
 - **Voices kept:** every voice the app makes is also kept on disk (the data folder's `voice-cache`, ten days), so a restart doesn't make it again.
 - **From a phone:** the orb app can serve a small phone web app (off by default): every orb, its answer to hear, and answers by voice, text or photo, sent like dictation. See [phone.md](phone.md).
-- **Right-click menu:** type reply, pair a phone (when the phone app is on), size, transparency, keep card, auto speak, cave voice, rename, change colour, open session (brings the session's window forward: its terminal or app), remove orb, reset all positions, clear notes (when there are some), cancel dictation, theme (clouds, spiral, space, random per orb), palette (classic, executive, shuffle colours), chime, voice profile, hide from screen sharing, quit.
+- **Right-click menu:** type reply, pair a phone (when the phone app is on), size, transparency, keep card, auto speak, cave, rename, change colour, open session (brings the session's window forward: its terminal or app), remove orb, reset all positions, clear notes (when there are some), cancel dictation, theme (clouds, spiral, space, random per orb), palette (classic, executive, shuffle colours), chime, voice profile, hide from screen sharing, quit.
 
 ## Per-orb settings
 
 - **Transparency** 0-80%: the orb turns solid again under the mouse and while it listens.
 - **Keep card** 0-30 s: after the mouse leaves, the card stays that long. With Auto speak, the card also shows an answer while it plays by itself, and for that long after, without hovering.
 - **Auto speak:** a new answer plays by itself after its chime, one orb at a time, never while the microphone is on.
-- **Cave voice:** the orb's answers sound as in a cave: the voice, then the rock's echo dying away (2.8 s of noise falling as (1 - t/T)^3.2, near rock at 23 to 131 ms, 20 ms before it, highs above 3800 Hz swallowed; dry 0.85, wet 0.42). It is added when the voice is made, so the laptop, the phone and the history all hear it; switching it makes the answers again.
+- **Cave:** the orb's answers sound as in a cave: the voice, then the rock's echo dying away (2.8 s of noise falling as (1 - t/T)^3.2, near rock at 23 to 131 ms, 20 ms before it, highs above 3800 Hz swallowed). A slider sets the echo's strength, off to 100 % (dry 0.8; 70 % when first switched on, clearly heard on a phone). It is added when the voice is made, so the laptop, the phone and the history all hear it; a new strength makes the answers again once the slider rests.
 - **Change colour:** another free colour at random, faded in.
 
 ## Dictation
