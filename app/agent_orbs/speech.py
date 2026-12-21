@@ -410,11 +410,55 @@ def cave(audio: np.ndarray, wet: float = CAVE_STRENGTH / 100, dry: float = 0.8) 
     return level(out.astype(np.float32))
 
 
+RADIO = "radio"
+EFFECTS = (CAVE, RADIO)
+
+
+def _band(audio: np.ndarray, low: float, high: float, order: int = 4) -> np.ndarray:
+    """Only what lies between low and high (Hz), with gentle slopes; whole-clip, so no phase smear."""
+    n = len(audio)
+    size = 1 << (n + RATE // 5 - 1).bit_length()  # room after it: nothing wraps round
+    f = np.fft.rfftfreq(size, 1 / RATE)
+    gain = 1 / np.sqrt(1 + (f / high) ** (2 * order)) / np.sqrt(1 + (low / np.maximum(f, 1.0)) ** (2 * order))
+    return np.fft.irfft(np.fft.rfft(audio, size) * gain, size)[:n]
+
+
+def _rms(a: np.ndarray) -> float:
+    return float(np.sqrt(np.mean(a**2))) if len(a) else 0.0
+
+
+def radio(audio: np.ndarray, amount: float = 0.5) -> np.ndarray:
+    """The voice as through a radio, a little (21/12/2026): 300 to 3400 Hz, softly saturated, the faintest
+    hiss under it; no clicks, no squelch. amount: how much of the radio against the plain voice."""
+    if not len(audio) or not np.abs(audio).max():
+        return audio
+    band = _band(audio, 300, 3400)
+    x = band / (np.abs(band).max() or 1.0) * 0.8
+    warm = np.tanh(1.8 * x) / np.tanh(1.8)  # soft saturation
+    hiss = _band(np.random.default_rng(3400).standard_normal(len(audio)), 300, 3400)
+    edge = min(len(audio) // 2, int(0.03 * RATE))  # the hiss fades in and out: no click at either end
+    ramp = np.ones(len(audio))
+    if edge:
+        ramp[:edge] = np.linspace(0, 1, edge)
+        ramp[-edge:] = np.linspace(1, 0, edge)
+    voice = _rms(audio)
+    warm *= voice / (_rms(warm) or 1.0)  # as loud as the plain voice: the slider only changes its colour
+    hiss *= voice * 10 ** (-40 / 20) / (_rms(hiss) or 1.0) * ramp
+    out = amount * (warm + hiss) + (1 - amount) * audio
+    soft = min(len(out) // 2, int(0.005 * RATE))  # the filter rings a little at the clip's very ends: eased
+    if soft:
+        out[:soft] *= np.linspace(0, 1, soft)
+        out[-soft:] *= np.linspace(1, 0, soft)
+    return level(out.astype(np.float32))
+
+
 def apply_effect(spec: str, audio: np.ndarray) -> np.ndarray:
-    """spec: "cave", or "cave:70" (the echo's strength in %)."""
+    """spec: "cave" or "radio", with its strength in % after a colon ("cave:70", "radio:50")."""
     name, _, arg = spec.partition(":")
     if name == CAVE:
         return cave(audio, wet=(float(arg) if arg else CAVE_STRENGTH) / 100)
+    if name == RADIO:
+        return radio(audio, amount=(float(arg) if arg else 50) / 100)
     return audio
 
 

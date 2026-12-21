@@ -430,3 +430,22 @@ def test_a_light_orb_is_voiced_by_the_light_voice_with_its_cave(manager):
     manager.set_light("s1", False)
     manager.set_cave("s1", 0)
     assert manager._item("t1", "Done, sir.", "s1") == plain
+
+
+def test_the_radio_keeps_the_middle_of_the_voice_softly(manager):
+    from agent_orbs.speech import RATE, radio
+
+    t = np.arange(RATE * 2) / RATE
+    voice = (0.2 * np.sin(2 * np.pi * 1000 * t) + 0.2 * np.sin(2 * np.pi * 7000 * t)).astype(np.float32)
+    out = radio(voice, 1.0)
+    assert len(out) == len(voice) and np.isfinite(out).all() and np.abs(out).max() <= 0.9
+    spectrum, freqs = np.abs(np.fft.rfft(out)), np.fft.rfftfreq(len(out), 1 / RATE)
+    near = lambda hz: spectrum[np.abs(freqs - hz) < 20].max()  # noqa: E731
+    assert near(7000) < near(1000) / 20  # above 3400 Hz: gone, as through a small speaker
+    assert abs(out[0]) < 0.01 and abs(out[-1]) < 0.05  # no click at either end
+    manager.set_sound("s1", "radio")
+    assert manager._item("t1", "Done, sir.", "s1").effect == "radio:50"  # the strength kept from the cave's
+    manager.set_strength("s1", 30)
+    assert manager.effect("s1") == "radio:30"
+    manager.set_sound("s1", "")
+    assert manager.effect("s1") == ""
