@@ -413,3 +413,20 @@ def test_a_cave_orb_has_its_own_voice_and_the_others_keep_theirs(manager):
     assert faint.effect == "cave:40" and faint.render_key not in (plain.render_key, deep.render_key)
     manager.set_cave("s1", 0)
     assert manager._item("t1", "Done, sir.", "s1") == plain
+
+
+def test_a_light_orb_is_voiced_by_the_light_voice_with_its_cave(manager):
+    from agent_orbs.speech import LIGHT_PROFILE
+
+    plain = manager._item("t1", "Done, sir.", "s1")
+    manager.set_cave("s1", 50)
+    manager.set_light("s1", True)
+    light = manager._item("t1", "Done, sir.", "s1")
+    assert light.light and light.effect == "cave:50" and light.render_key != plain.render_key
+    rendered = []
+    manager.speaker.render = lambda *a: rendered.append(a)
+    manager._ensure_audio("s1", light)
+    assert rendered[0][3] == LIGHT_PROFILE and rendered[0][4] == "cave:50"  # Kokoro, then the cave
+    manager.set_light("s1", False)
+    manager.set_cave("s1", 0)
+    assert manager._item("t1", "Done, sir.", "s1") == plain

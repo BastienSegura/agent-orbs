@@ -292,6 +292,11 @@ def gpu_busy(max_age_s: float = 10.0) -> bool:
     return busy
 
 
+# the light voice: Kokoro on the processor, far quicker than Ming; used while a game keeps the GPU busy,
+# and always for an orb switched to it (its menu, Light voice)
+LIGHT_PROFILE = {"voice": "bm_george", "lang": "en-gb", "speed": 1.0}
+
+
 def is_kokoro_voice(name: str) -> bool:
     """Kokoro's voices are named like am_puck or bm_george (language, gender, name)."""
     return bool(re.fullmatch(r"[a-z][fm]_[a-z]+", name))
@@ -429,7 +434,7 @@ class Speaker:
         self._fallback = SystemVoice()
         self.ming = MingVoice()
         self.fallback_profile = fallback_profile or {"voice": "am_puck", "lang": "en-us", "speed": 1.1}
-        self.light_profile = {"voice": "bm_george", "lang": "en-gb", "speed": 1.0}
+        self.light_profile = dict(LIGHT_PROFILE)
         threading.Thread(target=self._run, name="orb-tts", daemon=True).start()
 
     def render(self, sid: str, key: str, text: str, profile: dict, effect: str = "") -> None:

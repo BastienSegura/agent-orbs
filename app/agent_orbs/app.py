@@ -37,7 +37,7 @@ from .pad import Pad, Taps
 from .padmenu import PadMenu, Row
 from .phone import PhoneServer, wav_bytes
 from .replybox import ReplyBox
-from .speech import CAVE, CAVE_STRENGTH, CHIMES, Speaker, alert, fallback_text, make_chime
+from .speech import CAVE, CAVE_STRENGTH, CHIMES, LIGHT_PROFILE, Speaker, alert, fallback_text, make_chime
 from .speech import RATE as SPEECH_RATE
 from .store import AppState, Config, Session, SessionFolder, read_json, write_json
 from .stt import Dictation, Transcriber
@@ -86,6 +86,7 @@ class Item(NamedTuple):
     text: str
     render_key: str  # the audio for this exact text and voice (and the orb's sound, as the cave)
     effect: str = ""  # the orb's sound: "" or "cave:<strength %>"
+    light: bool = False  # voiced by the light voice (Kokoro, quick), whatever the chosen voice
 
 
 @dataclass
@@ -590,9 +591,14 @@ class Manager(QObject):
         return known[reply_id]
 
     def _item(self, key: str, text: str, sid: str = "") -> Item:
-        effect = self.effect(sid)
-        digest = zlib.crc32(f"{text}|{self.config.profile_name}{'|' + effect if effect else ''}".encode())
-        return Item(key, text, f"{key}|{digest:x}", effect)
+        effect, light = self.effect(sid), self.light_voice(sid)
+        voice = "light" if light else self.config.profile_name
+        digest = zlib.crc32(f"{text}|{voice}{'|' + effect if effect else ''}".encode())
+        return Item(key, text, f"{key}|{digest:x}", effect, light)
+
+    def light_voice(self, sid: str) -> bool:
+        """The orb voiced by the light voice (its menu, Light voice): quicker answers, a plainer voice."""
+        return bool(sid and self.state.get(sid).get("light"))
 
     def cave_strength(self, sid: str) -> int:
         """How loud the orb's cave echo is, in % (0: no cave); an orb switched on before the slider: the usual."""
@@ -672,7 +678,8 @@ class Manager(QObject):
                 QTimer.singleShot(0, lambda: self._on_speech(sid, item.render_key, samples, "kept on disk"))
                 return
         making.add(item.render_key)
-        self.speaker.render(sid, item.render_key, item.text, self.config.profile, item.effect)
+        profile = LIGHT_PROFILE if item.light else self.config.profile
+        self.speaker.render(sid, item.render_key, item.text, profile, item.effect)
 
     def _keep_voice(self, render_key: str, samples) -> None:
         try:
@@ -1937,6 +1944,9 @@ class Manager(QObject):
         auto_act.setChecked(bool(saved.get("autospeak")))
         self._slider_row(menu, "Cave", 0, 100, self.cave_strength(sid), 10,
                          lambda v: self.set_cave(sid, v), lambda v: "off" if v == 0 else f"{v}%")
+        light_act = menu.addAction("Light voice")
+        light_act.setCheckable(True)
+        light_act.setChecked(self.light_voice(sid))
         menu.addSeparator()
 
         reply_act = menu.addAction("Type reply…")
@@ -1999,6 +2009,8 @@ class Manager(QObject):
             self.state.set(sid, autospeak=auto_act.isChecked())
             self.state.save()
             log.info("auto speak for %s: %s", sid, auto_act.isChecked())
+        elif chosen is light_act:
+            self.set_light(sid, light_act.isChecked())
         elif chosen is reply_act:
             self.open_reply(orb)
         elif chosen is pair_act:
@@ -2087,6 +2099,13 @@ class Manager(QObject):
         """How long the card stays after the mouse leaves, or after an auto-spoken answer."""
         self.state.set(orb.sid, linger=int(seconds))
         self.state.save()
+
+    def set_light(self, sid: str, on: bool) -> None:
+        """The orb's answers voiced by the light voice (Kokoro, quick) or by the chosen one; made again at once."""
+        self.state.set(sid, light=bool(on))
+        self.state.save()
+        log.info("light voice for %s: %s", sid, bool(on))
+        self._refresh(sid)
 
     def set_cave(self, sid: str, strength: int | bool) -> None:
         """The orb's voice as in a cave (the echo's strength in %, True: the usual), or plain (0): its answers
