@@ -8,10 +8,6 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
-import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
-import android.media.AudioManager;
-import android.media.MediaPlayer;
 import android.Manifest;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -70,6 +66,7 @@ public class WatchService extends Service {
     // from the new answer until its voice has been spoken (five minutes at most).
     private static final long AWAKE_MS = 5 * 60_000;
     private PowerManager.WakeLock awake;
+    private Audio autoAudio; // auto speak's hold on the app's one player (made on the main thread)
 
     static void start(Context c) {
         if (Api.base(c).isEmpty()) {
@@ -212,6 +209,9 @@ public class WatchService extends Service {
             awake.release();
         }
         floats.destroy();
+        if (autoAudio != null) {
+            autoAudio.release();
+        }
         files.shutdownNow(); // a file half fetched is dropped: a tap fetches it again
         super.onDestroy();
     }
@@ -338,7 +338,7 @@ public class WatchService extends Service {
         String voice = token.contains("|") ? token.split("\\|", 2)[1] : "";
         File kept = voice.isEmpty() ? null : Voices.file(this, id, voice);
         if (kept != null && kept.exists()) {
-            if (play(kept)) {
+            if (play(id, kept)) {
                 Voices.heard(this, id, voice);
             }
             return;
@@ -358,7 +358,7 @@ public class WatchService extends Service {
             Thread.sleep(1000);
         }
         Orb now = current.get(id);
-        if (play(wav) && now != null && !now.voice.isEmpty()) {
+        if (play(id, wav) && now != null && !now.voice.isEmpty()) {
             Voices.heard(this, id, now.voice);
         }
     }
@@ -370,8 +370,12 @@ public class WatchService extends Service {
         }
     }
 
-    /** True once it has played: not into a recording, not over what the app plays, not over a call. */
-    private boolean play(File wav) throws Exception {
+    /**
+     * True once it has played to its end: not into a recording, not over what the app plays. It plays
+     * through the app's one player, as a tap on the answer would: its wave moves in the chat, the mini
+     * player shows it, and it pauses, seeks and changes speed like any other.
+     */
+    private boolean play(String id, File wav) throws Exception {
         long waitUntil = System.currentTimeMillis() + 10 * 60_000;
         while (Audio.recordingNow() != null || (Audio.now() != null && !Audio.nowPaused())) {
             if (System.currentTimeMillis() > waitUntil) {
@@ -379,46 +383,41 @@ public class WatchService extends Service {
             }
             Thread.sleep(1000); // its turn comes once you have finished talking or listening
         }
-        // the media volume, as the play button: an "assistant" sound has a volume of its own on some phones
-        AudioAttributes attributes = new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build();
-        AudioManager am = getSystemService(AudioManager.class);
-        AudioFocusRequest focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                .setAudioAttributes(attributes)
-                .build();
-        if (am != null && am.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-            return false; // a call, or something that must not be talked over
-        }
-        CountDownLatch done = new CountDownLatch(1);
-        MediaPlayer player = new MediaPlayer();
-        try {
-            player.setAudioAttributes(attributes);
-            player.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK); // the voice to its end, screen off
-            player.setDataSource(wav.getPath());
-            player.setOnCompletionListener(p -> done.countDown());
-            player.setOnErrorListener((p, what, extra) -> {
-                done.countDown();
-                return true;
-            });
-            player.prepare();
-            player.start();
-            Audio.atSpeed(this, player); // the speed chosen on the voices in the app
-            long end = System.currentTimeMillis() + 15 * 60_000;
-            while (!done.await(300, TimeUnit.MILLISECONDS) && System.currentTimeMillis() < end) {
-                if (Audio.recordingNow() != null || (Audio.now() != null && !Audio.nowPaused())) {
-                    player.stop(); // you started talking or listening: that comes first
-                    return false;
+        Orb known = current.get(id);
+        Orb orb = known != null ? known : new Orb();
+        orb.id = id;
+        CountDownLatch begun = new CountDownLatch(1);
+        main.post(() -> {
+            try {
+                if (autoAudio == null) {
+                    autoAudio = new Audio(this, null, new Audio.Listener() {
+                        @Override
+                        public void onPlay(String key, String what) {
+                        }
+
+                        @Override
+                        public void onRecord(String orbId, boolean on) {
+                        }
+
+                        @Override
+                        public void onSent(String orbId, String message, String words) {
+                        }
+                    });
                 }
+                autoAudio.speak(orb, wav);
+            } finally {
+                begun.countDown();
             }
-            return true;
-        } finally {
-            player.release();
-            if (am != null) {
-                am.abandonAudioFocusRequest(focus);
+        });
+        begun.await(10, TimeUnit.SECONDS);
+        long end = System.currentTimeMillis() + 15 * 60_000;
+        while (id.equals(Audio.now()) && System.currentTimeMillis() < end) { // playing, or paused by you
+            if (Audio.recordingNow() != null) {
+                return false; // you started talking: that comes first
             }
+            Thread.sleep(300);
         }
+        return id.equals(Audio.lastFinished);
     }
 
     private Notification watchNotification(String text) {

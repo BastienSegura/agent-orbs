@@ -51,7 +51,7 @@ final class Audio {
     // so one thing plays at a time, it goes on while you move around the app (the bar at the top
     // of each screen shows it), and talking pauses it.
     private static MediaPlayer player;
-    private static String playingId; // what plays, or is paused: "orb", "orb#entry", "clip:/path"
+    private static volatile String playingId; // what plays, or is paused: "orb", "orb#entry", "clip:/path"
     private static boolean paused;
     private static String seekKey; // something to start where its wave was touched
     private static float seekTo;
@@ -530,6 +530,24 @@ final class Audio {
         }
     }
 
+    static volatile String lastFinished; // what last played to its end: auto speak counts it heard then
+
+    /**
+     * Auto speak: the orb's latest answer, from its file, through the one player like a tap on it,
+     * so its wave moves in the chat, the mini player shows it and it pauses like any other.
+     */
+    void speak(Orb orb, File wav) {
+        if (recording) {
+            return;
+        }
+        lastFinished = null;
+        fetchingId = null;
+        stopPlay();
+        next.clear();
+        playingFor(orb.id, orb.title, orb.colors);
+        start(orb.id, wav);
+    }
+
     /** A voice still on its way for something else no longer plays when it comes. */
     private static void dropFetch() {
         String was = fetchingId;
@@ -638,6 +656,7 @@ final class Audio {
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build());
+            player.setWakeMode(context, android.os.PowerManager.PARTIAL_WAKE_LOCK); // to its end, screen off
             player.setDataSource(wav.getPath());
             player.setOnCompletionListener(p -> finished(id));
             player.prepare();
@@ -738,6 +757,7 @@ final class Audio {
 
     /** It played to the end: the next answer that follows it, if any, else nothing. */
     private void finished(String id) {
+        lastFinished = id;
         String following = next.poll();
         stopPlay();
         if (following != null && !recording && !id.startsWith("clip:")) {
