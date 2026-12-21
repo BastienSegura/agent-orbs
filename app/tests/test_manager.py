@@ -47,7 +47,7 @@ class FakeSpeaker:
         self.on_done = on_done
         self.jobs = []
 
-    def render(self, sid, key, text, profile):
+    def render(self, sid, key, text, profile, effect=""):
         self.jobs.append((sid, key, text))
         self.on_done(sid, key, np.zeros(2400, dtype=np.float32), "fake")
 
@@ -187,7 +187,7 @@ def test_removed_join_removes_the_orb(manager):
 class SlowSpeaker(FakeSpeaker):
     """Holds the audio back until `finish` is called."""
 
-    def render(self, sid, key, text, profile):
+    def render(self, sid, key, text, profile, effect=""):
         self.jobs.append((sid, key, text))
 
     def finish(self):
@@ -362,7 +362,7 @@ def test_a_voice_is_made_once_even_when_two_are_asked_for(manager):
         def __init__(self):
             self.jobs = []
 
-        def render(self, sid, key, text, profile):
+        def render(self, sid, key, text, profile, effect=""):
             self.jobs.append(key)  # finishes only when the test says so
 
     slow = SlowSpeaker()
@@ -376,3 +376,33 @@ def test_a_voice_is_made_once_even_when_two_are_asked_for(manager):
     manager._ensure_audio("s1", a)
     manager._ensure_audio("s1", b)
     assert slow.jobs == [a.render_key, b.render_key]
+
+
+def test_the_cave_keeps_the_voice_and_lets_its_echo_die_after_it():
+    from agent_orbs.speech import RATE, cave, cave_response
+
+    t = np.arange(RATE) / RATE
+    voice = (0.3 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+    out = cave(voice)
+    assert out.dtype == np.float32 and np.isfinite(out).all()
+    assert len(out) > len(voice) + RATE // 2  # the rock answers after the voice stops
+    assert np.abs(out[len(voice) + RATE // 10: len(voice) + RATE // 5]).max() > 1e-3
+    assert np.abs(out).max() <= 0.9  # leveled as every voice
+    ir = cave_response()
+    assert np.abs(ir[: int(0.02 * RATE)]).max() == 0  # 20 ms before the first echo
+    spectrum, freqs = np.abs(np.fft.rfft(ir)), np.fft.rfftfreq(len(ir), 1 / RATE)
+    assert spectrum[freqs > 8000].mean() < spectrum[freqs < 2000].mean() / 10  # the stone swallows the highs
+
+
+def test_a_cave_orb_has_its_own_voice_and_the_others_keep_theirs(manager):
+    plain = manager._item("t1", "Done, sir.", "s1")
+    manager.set_cave("s1", True)
+    deep = manager._item("t1", "Done, sir.", "s1")
+    assert deep.effect == "cave" and deep.render_key != plain.render_key  # made again, the phone fetches it again
+    assert manager._item("t1", "Done, sir.", "s2") == plain._replace()  # another orb: unchanged
+    rendered = []
+    manager.speaker.render = lambda *a: rendered.append(a)
+    manager._ensure_audio("s1", deep)
+    assert rendered and rendered[0][4] == "cave"
+    manager.set_cave("s1", False)
+    assert manager._item("t1", "Done, sir.", "s1") == plain

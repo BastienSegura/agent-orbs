@@ -37,7 +37,7 @@ from .pad import Pad, Taps
 from .padmenu import PadMenu, Row
 from .phone import PhoneServer, wav_bytes
 from .replybox import ReplyBox
-from .speech import CHIMES, Speaker, alert, fallback_text, make_chime
+from .speech import CAVE, CHIMES, Speaker, alert, fallback_text, make_chime
 from .speech import RATE as SPEECH_RATE
 from .store import AppState, Config, Session, SessionFolder, read_json, write_json
 from .stt import Dictation, Transcriber
@@ -84,7 +84,8 @@ def voice_shape(samples, rate: int, bars: int = 36) -> dict:
 class Item(NamedTuple):
     key: str  # what "heard" is recorded against: the reply's turn id
     text: str
-    render_key: str  # the audio for this exact text and voice
+    render_key: str  # the audio for this exact text and voice (and the orb's sound, as the cave)
+    effect: str = ""  # the orb's sound: "" or "cave"
 
 
 @dataclass
@@ -576,7 +577,7 @@ class Manager(QObject):
                 text = self._known_spoken(session.id, session.reply_id) or fallback_text(session.reply_text)
         else:
             return None
-        return self._item(key, text) if text.strip() else None
+        return self._item(key, text, session.id) if text.strip() else None
 
     def _known_spoken(self, sid: str, reply_id: str) -> str:
         """The spoken version an answer had, once seen (or kept in its history)."""
@@ -587,9 +588,14 @@ class Manager(QObject):
             known[reply_id] = next((str(i.get("spoken") or "") for i in reversed(items) if i.get("id") == reply_id), "")
         return known[reply_id]
 
-    def _item(self, key: str, text: str) -> Item:
-        digest = zlib.crc32(f"{text}|{self.config.profile_name}".encode())
-        return Item(key, text, f"{key}|{digest:x}")
+    def _item(self, key: str, text: str, sid: str = "") -> Item:
+        effect = self.effect(sid)
+        digest = zlib.crc32(f"{text}|{self.config.profile_name}{'|' + effect if effect else ''}".encode())
+        return Item(key, text, f"{key}|{digest:x}", effect)
+
+    def effect(self, sid: str) -> str:
+        """The orb's own sound on its voice: "cave" (its menu, Cave voice) or none."""
+        return CAVE if sid and self.state.get(sid).get("cave") else ""
 
     def _refresh(self, sid: str) -> None:
         session = self.folder.sessions.get(sid)
@@ -597,7 +603,7 @@ class Manager(QObject):
         if session is None or orb is None:
             return
         if session.spoken_id and session.spoken_text.strip():
-            self._ensure_audio(sid, self._item(session.spoken_id, session.spoken_text.strip()))
+            self._ensure_audio(sid, self._item(session.spoken_id, session.spoken_text.strip(), sid))
         item = self.item_for(session)
         heard = self.state.get(sid).get("heard")
         if self.dictation and self.dictation.sid == sid:
@@ -654,7 +660,7 @@ class Manager(QObject):
                 QTimer.singleShot(0, lambda: self._on_speech(sid, item.render_key, samples, "kept on disk"))
                 return
         making.add(item.render_key)
-        self.speaker.render(sid, item.render_key, item.text, self.config.profile)
+        self.speaker.render(sid, item.render_key, item.text, self.config.profile, item.effect)
 
     def _keep_voice(self, render_key: str, samples) -> None:
         try:
@@ -1541,7 +1547,7 @@ class Manager(QObject):
         as a voice message. Kept in memory: a voice once made doesn't change."""
         if not text:
             return {}
-        for item in (self._item(key, text), self._item("replay", text)):
+        for item in (self._item(key, text, sid), self._item("replay", text, sid)):
             vid = self.voice_id(item.render_key)
             if vid in self._shapes:
                 return self._shapes[vid]
@@ -1570,10 +1576,10 @@ class Manager(QObject):
         item = self.item_for(session)
         if entry and (item is None or item.key != entry):
             old = next((e for e in self.phone_history(sid) if e.get("id") == entry), None)
-            item = self._item("replay", str(old.get("spoken", ""))) if old and old.get("spoken") else None
+            item = self._item("replay", str(old.get("spoken", "")), sid) if old and old.get("spoken") else None
         if item is None:
             last = self.state.get(sid).get("lastSpoken")
-            item = self._item("replay", last) if last else None
+            item = self._item("replay", last, sid) if last else None
         if item is None:
             return "none", None
         samples = self.audio.get(sid, {}).get(item.render_key)
@@ -1597,8 +1603,8 @@ class Manager(QObject):
         spoken = str((old or {}).get("spoken") or "")
         if not spoken:
             return "none", None
-        replay = self._item("replay", spoken)
-        for item in (self._item(str(old.get("id") or ""), spoken), replay):
+        replay = self._item("replay", spoken, sid)
+        for item in (self._item(str(old.get("id") or ""), spoken, sid), replay):
             samples = self.audio.get(sid, {}).get(item.render_key)
             kept = self._voice_file(item.render_key)
             if samples is None and kept.exists():
@@ -1868,7 +1874,7 @@ class Manager(QObject):
         item = self.item_for(session)
         if item is None:
             last = self.state.get(sid).get("lastSpoken")
-            item = self._item("replay", last) if last else None
+            item = self._item("replay", last, sid) if last else None
         if item is None:
             return
         orb.pending_play = True
@@ -1917,6 +1923,9 @@ class Manager(QObject):
         auto_act = menu.addAction("Auto speak")
         auto_act.setCheckable(True)
         auto_act.setChecked(bool(saved.get("autospeak")))
+        cave_act = menu.addAction("Cave voice")
+        cave_act.setCheckable(True)
+        cave_act.setChecked(bool(saved.get("cave")))
         menu.addSeparator()
 
         reply_act = menu.addAction("Type reply…")
@@ -1979,6 +1988,8 @@ class Manager(QObject):
             self.state.set(sid, autospeak=auto_act.isChecked())
             self.state.save()
             log.info("auto speak for %s: %s", sid, auto_act.isChecked())
+        elif chosen is cave_act:
+            self.set_cave(sid, cave_act.isChecked())
         elif chosen is reply_act:
             self.open_reply(orb)
         elif chosen is pair_act:
@@ -2067,6 +2078,13 @@ class Manager(QObject):
         """How long the card stays after the mouse leaves, or after an auto-spoken answer."""
         self.state.set(orb.sid, linger=int(seconds))
         self.state.save()
+
+    def set_cave(self, sid: str, on: bool) -> None:
+        """The orb's voice as in a cave, or plain: its answers are voiced again that way (the phone too)."""
+        self.state.set(sid, cave=on)
+        self.state.save()
+        log.info("cave voice for %s: %s", sid, on)
+        self._refresh(sid)
 
     def set_chime(self, name: str) -> None:
         """Choose the arrival chime; a preview plays at once."""

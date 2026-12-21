@@ -345,6 +345,65 @@ def level(audio: np.ndarray, target_db: float = -18.0, peak: float = 0.89) -> np
     return (audio * gain).astype(np.float32)
 
 
+# ---------------------------------------------------------------- effects
+
+CAVE = "cave"
+
+
+def _lowpass(x: np.ndarray, cutoff: float, rate: int = RATE, q: float = 10 ** (1 / 20)) -> np.ndarray:
+    """A two-pole low-pass, as a browser's (its default Q of 1 dB)."""
+    w = 2 * np.pi * cutoff / rate
+    alpha = np.sin(w) / (2 * q)
+    cos = np.cos(w)
+    a0 = 1 + alpha
+    b0, b1, b2 = (1 - cos) / 2 / a0, (1 - cos) / a0, (1 - cos) / 2 / a0
+    a1, a2 = -2 * cos / a0, (1 - alpha) / a0
+    y = np.zeros_like(x)
+    x1 = x2 = y1 = y2 = 0.0
+    for i, v in enumerate(x.tolist()):  # the response only: a few seconds, once
+        out = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+        x2, x1, y2, y1 = x1, v, y1, out
+        y[i] = out
+    return y
+
+
+_cave_ir: np.ndarray | None = None
+
+
+def cave_response() -> np.ndarray:
+    """The cave's answer to a clap, as on the Space page (21/12/2026): 2.8 s of noise dying away as
+    (1 - t/T)^3.2, near rock at 23, 41, 67, 97 and 131 ms, after 20 ms; the highs swallowed above
+    3800 Hz; loud as the page's normalised convolver."""
+    global _cave_ir
+    if _cave_ir is None:
+        n = int(2.8 * RATE)
+        rng = np.random.default_rng(2812)
+        ir = rng.uniform(-1, 1, n) * (1 - np.arange(n) / n) ** 3.2
+        for ms, gain in ((23, 0.6), (41, 0.42), (67, 0.32), (97, 0.22), (131, 0.15)):
+            ir[int(ms * RATE / 1000)] += gain
+        # the browser scales the response to a set loudness: at its usual 48 kHz, an RMS gain of about 0.42
+        ir *= 0.42 / np.sqrt(np.sum(ir**2))
+        ir = _lowpass(np.concatenate([np.zeros(int(0.02 * RATE)), ir]), 3800)
+        _cave_ir = ir.astype(np.float32)
+    return _cave_ir
+
+
+def cave(audio: np.ndarray, dry: float = 0.85, wet: float = 0.42) -> np.ndarray:
+    """The voice as in a cave: itself, and the rock's echo after it (its tail kept, as it dies)."""
+    ir = cave_response()
+    n = len(audio) + len(ir) - 1
+    size = 1 << (n - 1).bit_length()
+    echo = np.fft.irfft(np.fft.rfft(audio, size) * np.fft.rfft(ir, size), size)[:n]
+    out = wet * echo
+    out[: len(audio)] += dry * audio
+    loud = np.nonzero(np.abs(out) > 1e-4)[0]
+    out = out[: loud[-1] + 1] if len(loud) else out[: len(audio)]
+    return level(out.astype(np.float32))
+
+
+EFFECTS = {CAVE: cave}
+
+
 class Speaker:
     """Renders text to audio on one background thread, one sentence at a time."""
 
@@ -364,8 +423,9 @@ class Speaker:
         self.light_profile = {"voice": "bm_george", "lang": "en-gb", "speed": 1.0}
         threading.Thread(target=self._run, name="orb-tts", daemon=True).start()
 
-    def render(self, sid: str, key: str, text: str, profile: dict) -> None:
-        self._jobs.put((sid, key, text, dict(profile)))
+    def render(self, sid: str, key: str, text: str, profile: dict, effect: str = "") -> None:
+        """effect: "" or one of EFFECTS (the orb's own sound, as the cave)."""
+        self._jobs.put((sid, key, text, dict(profile), effect))
 
     def _engine(self):
         if self._voice is None:
@@ -379,9 +439,12 @@ class Speaker:
 
     def _run(self) -> None:
         while True:
-            sid, key, text, profile = self._jobs.get()
+            sid, key, text, profile, effect = self._jobs.get()
             try:
                 audio, engine_name = self._synth(text, profile)
+                if effect in EFFECTS:
+                    audio = EFFECTS[effect](audio)
+                    engine_name += f", {effect}"
                 self._on_done(sid, key, audio, engine_name)
             except Exception:
                 log.exception("speech failed for %s", sid)
