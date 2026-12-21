@@ -15,6 +15,8 @@ Each module offers the same names:
     foreground_window() -> int         the app in front now (0: unknown)
     activate(widget)                   give one of ours the keyboard (the reply box)
     restore_foreground(handle)         hand it back to what foreground_window gave
+    app_in_front(app) -> bool          a window of that app (e.g. "Claude") is the one in front
+    minimize_app(app) -> bool          its windows minimized (False: none, or not here)
 """
 
 from __future__ import annotations

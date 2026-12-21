@@ -656,6 +656,79 @@ def test_a_sleeping_orb_is_woken_by_a_message_and_gets_it_once_back(manager, mon
     assert sent["text"] == "Are you there?\n\nOne more thing."
 
 
+def _thread_record(tmp_path, monkeypatch, local, sid):
+    records = tmp_path / "claude-code-sessions"
+    (records / "acct" / "org").mkdir(parents=True, exist_ok=True)
+    (records / "acct" / "org" / f"{local}.json").write_text(json.dumps(
+        {"sessionId": local, "cliSessionId": sid, "title": "Sleeper", "isArchived": False, "lastActivityAt": 5}),
+        encoding="utf-8")
+    monkeypatch.setattr(wake, "claude_data_roots", lambda: [records])
+
+
+def test_a_message_for_a_sleeping_orb_is_passed_on_through_an_awake_orb(manager, tmp_path, monkeypatch):
+    """Reopening a thread only starts it while the Claude app's window stays on it: with nobody at the
+    computer it never does. An awake orb's bridge passes the message on instead (the app's session tools
+    start the thread to answer it); what comes meanwhile goes once the orb is back."""
+    _thread_record(tmp_path, monkeypatch, "local_x9", "z9")
+    opened = []
+    manager.waker.opener = opened.append
+    write_session("h1", working=False, notes=True, relays=True, app="Claude")  # awake, can pass messages on
+    (paths.JOINED / "z9.json").write_text('{"id": "z9"}', encoding="utf-8")  # asleep
+    (paths.SESSIONS / "z9.json").unlink(missing_ok=True)
+    manager._poll()
+    assert manager.phone_deliver("z9", "Who should I answer next?", 0.0) == "waking"
+    asked = json.loads((paths.RELAY / "h1.json").read_text(encoding="utf-8"))
+    assert asked["to"] == "local_x9" and asked["text"] == "Who should I answer next?" and not opened
+    assert manager.phone_deliver("z9", "One more thing.", 0.0) == "waking"  # while it wakes: once it is back
+    (paths.RELAY / "h1.json").unlink()  # the bridge takes it and passes it on
+    (paths.RELAY / "h1.done.json").write_text(json.dumps({"id": asked["id"], "ok": True, "said": "delivered"}),
+                                              encoding="utf-8")
+    manager._poll()
+    assert not manager._relays and not (paths.RELAY / "h1.done.json").exists() and not opened
+    write_session("z9", working=True, notes=True)  # its thread started on it
+    manager._poll()
+    sent = json.loads((paths.INBOX / "z9.json").read_text(encoding="utf-8"))
+    assert sent["text"] == "One more thing."  # the first one went through the other orb, not again
+    for sid in ("h1", "z9"):
+        (paths.SESSIONS / f"{sid}.json").unlink(missing_ok=True)
+        (paths.JOINED / f"{sid}.json").unlink(missing_ok=True)
+    (paths.INBOX / "z9.json").unlink(missing_ok=True)
+
+
+def test_a_message_nobody_passes_on_reopens_the_thread_and_is_never_lost(manager, tmp_path, monkeypatch):
+    _thread_record(tmp_path, monkeypatch, "local_x8", "z8")
+    opened = []
+    manager.waker.opener = opened.append
+    write_session("h2", working=False, notes=True, relays=True, app="Claude")
+    (paths.JOINED / "z8.json").write_text('{"id": "z8"}', encoding="utf-8")
+    manager._poll()
+    assert manager.phone_deliver("z8", "Still there?", 0.0) == "waking"
+    manager._relays["z8"]["since"] -= 20  # that orb's bridge never took it
+    manager._poll()
+    assert not (paths.RELAY / "h2.json").exists() and opened == ["local_x8"]  # its thread reopened instead
+    texts, since = manager._after_wake["z8"]
+    manager._after_wake["z8"] = (texts, since - 200)  # and it never came back
+    manager._poll()
+    assert [i["text"] for _p, i in manager.staged("z8")] == ["Still there?"]  # kept for its next prompt
+    manager.clear_notes("z8")
+    for sid in ("h2", "z8"):
+        (paths.SESSIONS / f"{sid}.json").unlink(missing_ok=True)
+        (paths.JOINED / f"{sid}.json").unlink(missing_ok=True)
+
+
+def test_the_claude_app_goes_back_down_once_the_woken_orbs_are_back():
+    minimized = []
+    waker = wake.Waker(opener=lambda local: None, in_front=lambda: False, minimize=lambda: minimized.append(1) or True)
+    waker.wake("a", "local_a")
+    waker.wake("b", "local_b")
+    assert not waker.settle({"a"}) and not minimized  # b is still waking: the window stays on it
+    assert waker.settle({"a", "b"}) and minimized == [1]
+    assert not waker.settle({"a", "b"})  # once
+    front = wake.Waker(opener=lambda local: None, in_front=lambda: True, minimize=lambda: minimized.append(2) or True)
+    front.wake("c", "local_c")
+    assert not front.settle({"c"}) and minimized == [1]  # it was in front already: left as it is
+
+
 def test_a_sleeping_orb_s_answers_play_from_the_kept_voices(manager):
     (paths.JOINED / "z2.json").write_text('{"id": "z2"}', encoding="utf-8")
     paths.HISTORY.mkdir(parents=True, exist_ok=True)

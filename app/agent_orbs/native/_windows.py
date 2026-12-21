@@ -33,6 +33,7 @@ WDA_NONE = 0x0
 WDA_EXCLUDEFROMCAPTURE = 0x11
 
 SW_RESTORE = 9
+SW_MINIMIZE = 6  # minimized, and the window behind it takes the front
 GW_OWNER = 4
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 VK_LBUTTON = 0x01
@@ -169,6 +170,26 @@ def bring_forward(pids: list[int], app: str) -> bool:
 
 def foreground_window() -> int:
     return int(user32.GetForegroundWindow() or 0)
+
+
+def _app_windows(app: str) -> list[int]:
+    exe = app.lower() if app.lower().endswith(".exe") else f"{app.lower()}.exe"
+    return [h for h, p in _top_windows() if _image_name(p) == exe]
+
+
+def app_in_front(app: str) -> bool:
+    front = foreground_window()
+    return bool(front) and front in _app_windows(app)
+
+
+def minimize_app(app: str) -> bool:
+    """The app's windows minimized (the one behind takes the front); False if none was open."""
+    done = False
+    for hwnd in _app_windows(app):
+        if not user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, SW_MINIMIZE)
+            done = True
+    return done
 
 
 def activate(widget) -> None:

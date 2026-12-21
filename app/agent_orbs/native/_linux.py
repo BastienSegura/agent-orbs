@@ -118,3 +118,11 @@ def activate(widget) -> None:
 
 def restore_foreground(handle: int) -> None:
     pass  # the window manager decides
+
+
+def app_in_front(app: str) -> bool:
+    return False  # unknown here: the app is left as it is
+
+
+def minimize_app(app: str) -> bool:
+    return False

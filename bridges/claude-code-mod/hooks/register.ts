@@ -86,6 +86,7 @@ const S = {
   spokenFresh: false, // orb_say ran since the last turn started
   delivering: false, // a dictated prompt is being picked up
   starting: false, // a new session asked for from the phone is being started
+  relaying: false, // a message for a sleeping orb is being passed on to its thread
   ready: undefined as Promise<void> | undefined,
 }
 
@@ -313,6 +314,7 @@ async function save($: Engine): Promise<void> {
     dictation: 'inbox',
     notes: true, // what the user says while a turn runs waits for their next prompt
     starts: S.app === 'Claude', // can start a new session asked from the phone (requests/<id>.json)
+    relays: S.app === 'Claude', // can pass a message on to a sleeping orb's thread (relay/<id>.json)
     working: S.working,
     waiting: S.waiting ?? null,
     lastPrompt: S.lastPrompt.slice(0, 6000),
@@ -736,6 +738,61 @@ async function pollRequests($: Engine): Promise<void> {
   }
 }
 
+// A message for a sleeping orb (relay/<id>.json, written by the orb app to one awake orb):
+// passed on to that orb's thread with the Claude app's own session tools, which start a
+// closed thread to answer it, even with nobody at the computer (reopening the thread only
+// starts it while its window stays in view). The outcome goes to relay/<id>.done.json.
+const RELAY_OPEN = '<orb-message>'
+const RELAY_CLOSE = '</orb-message>'
+
+function relayed(text: string): string {
+  return (
+    "[Relayed by the user's orb app] The user sent this to your orb from their phone while this thread was asleep; " +
+    'their orb app passed it on through another session. Treat it as their own prompt and answer as usual, your orb ' +
+    `included; don't reply to the session it came through.\n\n${RELAY_OPEN}\n${text}\n${RELAY_CLOSE}`
+  )
+}
+
+// The user's words inside a relayed message, if it is one.
+function unrelayed(text: string): string | undefined {
+  const start = text.indexOf(`${RELAY_OPEN}\n`)
+  const end = text.lastIndexOf(`\n${RELAY_CLOSE}`)
+  if (start < 0 || end <= start || !text.includes("[Relayed by the user's orb app]")) return undefined
+  return text.slice(start + RELAY_OPEN.length + 1, end).trim() || undefined
+}
+
+async function pollRelay($: Engine): Promise<void> {
+  if (!S.joined || S.relaying || S.app !== 'Claude') return
+  const path = file('relay', `${S.sid}.json`)
+  if (!(await $.fs.exists(path))) return
+  S.relaying = true
+  try {
+    const data = await readJson($, path)
+    if (typeof data?.id !== 'string' || !data.id) return // not readable yet: looked at again in a second
+    await $.fs.remove(path)
+    const to = typeof data.to === 'string' ? data.to.trim() : ''
+    const text = typeof data.text === 'string' ? data.text.trim() : ''
+    const at = typeof data.at === 'number' ? data.at : 0
+    let outcome: Record<string, unknown>
+    if (!/^local_[0-9A-Za-z-]+$/.test(to) || !text) outcome = { ok: false, error: 'nothing to pass on' }
+    else if (at && (await $.clock.now()) - at > 2 * 60_000) outcome = { ok: false, error: 'asked too long ago' }
+    else {
+      try {
+        const sent = await $.mcp.call('ccd_session_mgmt', 'send_message', { session_id: to, message: relayed(text) })
+        const said = sent.content.map(block => (block.type === 'text' ? (block.text ?? '') : '')).join('\n').trim()
+        outcome = sent.isError ? { ok: false, error: said.slice(0, 600) } : { ok: true, said: said.slice(0, 600) }
+      } catch (err) {
+        outcome = { ok: false, error: String(err).slice(0, 600) }
+      }
+    }
+    await $.fs.write(file('relay', `${S.sid}.done.json`), JSON.stringify({ ...outcome, id: data.id, at: await $.clock.now() }))
+  } catch (err) {
+    $.ui.log(`agent-orbs: a message for a sleeping orb could not be passed on (${String(err)})`)
+  } finally {
+    S.relaying = false
+  }
+}
+
 async function removeSessionFile($: Engine): Promise<void> {
   try {
     await $.fs.remove(file('sessions', `${S.sid}.json`))
@@ -752,6 +809,7 @@ export const register: Register = on => {
     $.clock.every(HEARTBEAT_MS, () => void heartbeat($))
     $.clock.every(1000, () => void pollInbox($))
     $.clock.every(1000, () => void pollRequests($))
+    $.clock.every(1000, () => void pollRelay($))
     return next(e)
   })
 
@@ -800,6 +858,12 @@ export const register: Register = on => {
       S.waiting = undefined
       S.turnId = started.turnId
       S.turnPrompt = takeAsked(typeof e.text === 'string' ? e.text : '', await $.clock.now())
+      const passed = S.turnPrompt ? undefined : unrelayed(typeof e.text === 'string' ? e.text : '')
+      if (passed) { // the user's message, passed on while this thread slept: their prompt
+        S.lastPrompt = passed
+        S.promptAt = await $.clock.now()
+        S.turnPrompt = { text: passed, at: S.promptAt }
+      }
       S.quiet = S.turnPrompt === undefined && onlyLoadNotice(typeof e.text === 'string' ? e.text : '')
       S.spokenFresh = false
       S.plan = undefined

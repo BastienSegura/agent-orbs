@@ -172,6 +172,7 @@ class Manager(QObject):
         self.dying: list[Orb] = []
         self.audio: dict[str, dict[str, np.ndarray]] = {}
         self._after_wake: dict[str, tuple[list[str], float]] = {}  # messages for sleeping orbs, sent once awake
+        self._relays: dict[str, dict] = {}  # sleeping orb -> its message, being passed on by an awake orb's bridge
         self.in_flight: dict[str, set[str]] = {}  # per orb, the voices being made (an answer's, the last one's...)
         self.want_play: dict[str, Item] = {}
         self.voices: dict[str, Voice] = {}
@@ -290,7 +291,10 @@ class Manager(QObject):
             if not orb.dragging and QGuiApplication.screenAt(orb.center_global().toPoint()) is None:
                 self._place(orb, self._free_slot(exclude=orb))
         self._check_deliveries()
+        self._check_relays()
         self._deliver_after_wake()
+        if self.waker.settle(self.orbs):
+            log.info("the Claude app put back down after a wake")
         self.first_poll = False
 
     def _upsert(self, session: Session) -> None:
@@ -1647,19 +1651,98 @@ class Manager(QObject):
         wakes the orb (its thread reopens in the Claude app) and goes once the orb is back."""
         if not self._asleep(sid):
             return "gone"
-        if seconds:
-            self._log_transcript(sid, text, seconds)
+        self._log_transcript(sid, text, seconds)  # typed too: kept somewhere until it reaches the orb
         if keep:
             self._write_note(sid, {"kind": "said", "text": text, "queued": True})
             log.info("phone: queued for %s (asleep)", sid)
             return "note"
+        if sid in self._relays or sid in self._after_wake:  # already being woken: it goes once the orb is back
+            texts, since = self._after_wake.get(sid, ([], time.time()))
+            self._after_wake[sid] = ([*texts, text], since)
+            return "waking"
+        if self._relay(sid, text):
+            return "waking"
+        return self._wake_for(sid, text)
+
+    def _wake_for(self, sid: str, text: str) -> str:
+        """Its thread reopened in the Claude app; the message goes once the orb is back."""
         woke = self.phone_wake(sid)
         if woke not in ("waking", "awake"):
+            self._keep_for_later(sid, [text], "it cannot wake")
             return "cannot wake"
         texts, since = self._after_wake.get(sid, ([], time.time()))
         self._after_wake[sid] = ([*texts, text], since)
         log.info("phone: waking %s for a message", sid)
         return "waking"
+
+    def _relay_host(self) -> str | None:
+        """An awake orb whose bridge can pass a message on to another thread (its relay slot free)."""
+        best: tuple[int, float, str] | None = None
+        for sid in self.orbs:
+            session = self.folder.sessions.get(sid)
+            if session is None or not session.raw.get("relays") or (paths.RELAY / f"{sid}.json").exists():
+                continue
+            rank = (0 if session.working else 1, float(self.state.get(sid).get("active") or 0), sid)
+            if best is None or rank > best:
+                best = rank
+        return best[2] if best else None
+
+    def _relay(self, sid: str, text: str) -> bool:
+        """The message handed to an awake orb's bridge, which passes it on to the sleeping orb's
+        thread with the Claude app's session tools: that starts the thread even with nobody at the
+        computer (reopening it only starts it while its window stays in view). False: no one can."""
+        local = (wake.threads().get(sid) or {}).get("local")
+        host = self._relay_host() if local else None
+        if host is None:
+            return False
+        rid = uuid.uuid4().hex
+        paths.RELAY.mkdir(parents=True, exist_ok=True)
+        (paths.RELAY / f"{host}.done.json").unlink(missing_ok=True)
+        write_json(paths.RELAY / f"{host}.json", {"id": rid, "to": local, "text": text[:20000],
+                                                  "at": int(time.time() * 1000)})
+        self._relays[sid] = {"host": host, "id": rid, "text": text, "since": time.time()}
+        self.waker.mark(sid)
+        log.info("waking %s: its message passed on through %s", sid, host)
+        return True
+
+    def _check_relays(self) -> None:
+        """Each message being passed on: done (the orb wakes by itself), or, if that bridge never
+        took it or couldn't, its thread reopened instead and the message sent once it is back."""
+        for sid, relay in list(self._relays.items()):
+            host, asked = relay["host"], paths.RELAY / f"{relay['host']}.json"
+            done = read_json(paths.RELAY / f"{host}.done.json")
+            if isinstance(done, dict) and done.get("id") == relay["id"]:
+                (paths.RELAY / f"{host}.done.json").unlink(missing_ok=True)
+                del self._relays[sid]
+                if done.get("ok"):
+                    log.info("passed on to %s through %s: %s", sid, host, str(done.get("said") or "")[:200])
+                    continue
+                log.warning("could not pass on to %s through %s: %s", sid, host, str(done.get("error") or "")[:300])
+            elif time.time() - relay["since"] > 15 and asked.exists():
+                try:
+                    asked.unlink()  # never taken (that orb went to sleep): nobody will now
+                except FileNotFoundError:
+                    continue  # taken just now: its outcome comes
+                del self._relays[sid]
+                log.warning("%s did not pass the message on to %s", host, sid)
+            elif time.time() - relay["since"] > 120:
+                del self._relays[sid]  # taken, no outcome: it may have gone; not sent twice
+                log.warning("no word from %s on the message for %s", host, sid)
+                continue
+            else:
+                continue
+            if sid in self.orbs:  # back meanwhile, some other way
+                self._deliver(sid, relay["text"], as_prompt=True)
+            elif self._asleep(sid):
+                self._wake_for(sid, relay["text"])
+
+    def _keep_for_later(self, sid: str, texts: list[str], why: str) -> None:
+        """Never lose a word, even with nobody at the computer: what couldn't reach a sleeping orb
+        waits as a note and goes with the next prompt it gets."""
+        for text in texts:
+            if text.strip():
+                self._write_note(sid, {"kind": "said", "text": text, "queued": True})
+        log.warning("message for %s kept for its next prompt: %s", sid, why)
 
     def _deliver_after_wake(self) -> None:
         """Messages sent from the phone to a sleeping orb: delivered once its thread is back
@@ -1672,7 +1755,7 @@ class Manager(QObject):
                 self._deliver(sid, "\n\n".join(texts), as_prompt=True)
             elif time.time() - since > 180:
                 del self._after_wake[sid]
-                self._delivery_failed(sid, "\n\n".join(texts), "the orb didn't wake")
+                self._keep_for_later(sid, texts, "the orb didn't wake")
 
     def phone_deliver(self, sid: str, text: str, seconds: float, keep: bool = False) -> str:
         """Like dictation: sent at once, or a note while the session works. keep: queued on

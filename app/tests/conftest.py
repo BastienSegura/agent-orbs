@@ -25,6 +25,16 @@ def no_real_controller(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_windows(monkeypatch):
+    """A wake must not open, look at or minimize the real Claude app's window."""
+    from agent_orbs import wake
+
+    monkeypatch.setattr(wake, "open_thread", lambda local: None)
+    monkeypatch.setattr(wake, "_claude_in_front", lambda: False)
+    monkeypatch.setattr(wake, "_minimize_claude", lambda: False)
+
+
+@pytest.fixture(autouse=True)
 def no_real_speech_model(monkeypatch):
     """Some tests pretend the speech model is installed; loading it for real
     would download it from the internet into the throwaway home."""

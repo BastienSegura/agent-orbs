@@ -131,3 +131,11 @@ def restore_foreground(handle: int) -> None:
     running = NSRunningApplication.runningApplicationWithProcessIdentifier_(handle)
     if running is not None:
         running.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
+
+
+def app_in_front(app: str) -> bool:
+    return False  # unknown here: the app is left as it is
+
+
+def minimize_app(app: str) -> bool:
+    return False
