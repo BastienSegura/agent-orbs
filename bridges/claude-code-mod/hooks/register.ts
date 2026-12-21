@@ -273,9 +273,9 @@ async function readJson($: Engine, path: string): Promise<Record<string, unknown
   }
 }
 
-const SENT_AGAIN_MS = 30 * 60_000
+const SENT_AGAIN_MS = 5 * 60_000
 
-// The same file, unchanged, sent by this orb in the last half hour: a second orb_send of it is
+// The same file, unchanged, sent by this orb in the last five minutes: a second orb_send of it is
 // a slip (the first one's "Sent" was missed), and the phone would show it twice (Bastien, 21/12/2026).
 async function alreadySent($: Engine, path: string, size: number, modified: number, now: number):
     Promise<{ name: string; at: number } | undefined> {
