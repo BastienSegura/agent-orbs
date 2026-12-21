@@ -37,6 +37,7 @@ final class Artifact {
     String mime = "application/octet-stream";
     long size;
     long at; // epoch ms
+    String kept = ""; // where the laptop keeps it: what "Copy name" adds, for an agent to open it
     final int[] colors = {0xFF0D7DFF, 0xFF47B8FF, 0xFFBDEDFF, 0xFFFAFCFA};
 
     static Artifact from(JSONObject o) {
@@ -53,6 +54,7 @@ final class Artifact {
         a.mime = o.optString("mime", "application/octet-stream");
         a.size = o.optLong("size");
         a.at = o.optLong("at");
+        a.kept = o.optString("kept");
         JSONArray colors = o.optJSONArray("colors");
         if (colors != null) {
             for (int k = 0; k < Math.min(4, colors.length()); k++) {

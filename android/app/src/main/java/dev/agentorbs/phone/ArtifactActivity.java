@@ -47,7 +47,7 @@ import java.util.concurrent.Executors;
 /**
  * One artifact, shown as what it is: an image to zoom, a recording or a
  * video playing as it comes, a PDF page by page, text (Markdown formatted);
- * any other file opens in another app. "Open with" and "Share" for all.
+ * any other file opens in another app. One menu for all: Open with, Share, Copy name.
  */
 public class ArtifactActivity extends Activity {
     private int applied; // the appearance this screen was drawn with
@@ -96,7 +96,7 @@ public class ArtifactActivity extends Activity {
         JSONObject json = new JSONObject();
         try {
             json.put("id", a.id).put("sid", a.orb).put("title", a.title).put("name", a.name).put("caption", a.caption)
-                    .put("kind", a.kind).put("mime", a.mime).put("size", a.size).put("at", a.at);
+                    .put("kind", a.kind).put("mime", a.mime).put("size", a.size).put("at", a.at).put("kept", a.kept);
             org.json.JSONArray colors = new org.json.JSONArray();
             for (int col : a.colors) {
                 colors.put(String.format("#%06X", col & 0xFFFFFF));
@@ -159,8 +159,17 @@ public class ArtifactActivity extends Activity {
                 return true;
             }
         });
-        bar.addView(pill("Open with", v -> handOver(false)));
-        bar.addView(pill("Share", v -> handOver(true)));
+        ImageView more = new ImageView(this); // one button, its menu: the name gets the room
+        more.setImageResource(R.drawable.ic_more);
+        more.setScaleType(ImageView.ScaleType.CENTER);
+        more.setContentDescription("More");
+        android.util.TypedValue ripple = new android.util.TypedValue(); // plain, as the back arrow
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true);
+        more.setBackgroundResource(ripple.resourceId);
+        more.setOnClickListener(this::more);
+        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(dp(40), dp(40));
+        at.setMarginStart(dp(6));
+        bar.addView(more, at);
         root.addView(bar);
 
         body = new FrameLayout(this);
@@ -342,16 +351,50 @@ public class ArtifactActivity extends Activity {
         return t;
     }
 
-    private View pill(String label, View.OnClickListener click) {
-        TextView t = text(label, 13, themed(R.attr.oText));
-        t.setBackgroundResource(R.drawable.bg_pill);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(12), 0, dp(12), 0);
-        t.setOnClickListener(click);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
-        lp.setMarginStart(dp(6));
-        t.setLayoutParams(lp);
-        return t;
+    /** The file's menu: open it in another app, share it, or copy its name for an agent. */
+    private void more(View button) {
+        if (artifact == null) {
+            return;
+        }
+        android.content.Context look = new android.view.ContextThemeWrapper(this, Look.light(this) // the app's appearance
+                ? android.R.style.Theme_Material_Light : android.R.style.Theme_Material);
+        android.widget.PopupMenu menu = new android.widget.PopupMenu(look, button, Gravity.END);
+        menu.getMenu().add(0, 1, 0, "Open with");
+        menu.getMenu().add(0, 2, 1, "Share");
+        menu.getMenu().add(0, 3, 2, "Copy name");
+        menu.setOnMenuItemClickListener(item -> {
+            switch (item.getItemId()) {
+                case 1:
+                    handOver(false);
+                    break;
+                case 2:
+                    handOver(true);
+                    break;
+                default:
+                    copyName();
+            }
+            return true;
+        });
+        menu.show();
+    }
+
+    /**
+     * Its name, with who sent it and where the laptop keeps it: pasted to any agent, that agent
+     * opens the file straight away (the original is often gone, made in a scratch folder).
+     */
+    private void copyName() {
+        String day = new SimpleDateFormat("d MMM", Locale.ENGLISH).format(new Date(artifact.at));
+        String words = artifact.kept.isEmpty() ? artifact.name
+                : artifact.name + ", sent by " + (artifact.title.isEmpty() ? "an orb" : artifact.title)
+                + " on " + day + ": " + artifact.kept;
+        android.content.ClipboardManager clips = getSystemService(android.content.ClipboardManager.class);
+        if (clips == null) {
+            return;
+        }
+        clips.setPrimaryClip(android.content.ClipData.newPlainText(artifact.name, words));
+        if (android.os.Build.VERSION.SDK_INT < 33) { // from Android 13 the system shows what was copied
+            android.widget.Toast.makeText(this, "Copied", android.widget.Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void message(String words) {
@@ -790,7 +833,7 @@ public class ArtifactActivity extends Activity {
         TextView name = text(artifact.name, 17, themed(R.attr.oText));
         name.setGravity(Gravity.CENTER);
         name.setPadding(0, dp(16), 0, dp(4));
-        box.addView(name); // "Open with" is in the top bar
+        box.addView(name); // "Open with" is in the top bar's menu
         body.addView(box, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 

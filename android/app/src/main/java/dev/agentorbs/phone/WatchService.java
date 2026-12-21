@@ -482,7 +482,8 @@ public class WatchService extends Service {
         if (Api.muted(this, orb.id)) {
             return; // muted on its profile: the list, the bubble and auto speak still show it
         }
-        Intent open = new Intent(this, OrbActivity.class).putExtra(OrbActivity.EXTRA_ID, orb.id);
+        Intent open = new Intent(this, OrbActivity.class).putExtra(OrbActivity.EXTRA_ID, orb.id)
+                .putExtra(OrbActivity.EXTRA_PLAY, true); // a tap: the chat opens and the answer plays
         PendingIntent tap = PendingIntent.getActivity(this, notificationId(orb.id), open,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         String what = "waiting".equals(orb.state) ? "Waiting for you" : "New answer";

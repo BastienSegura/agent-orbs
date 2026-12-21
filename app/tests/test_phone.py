@@ -553,6 +553,7 @@ def test_artifacts_reach_the_phone_with_ranges_and_previews(server, manager):
     listed = json.loads(ask(server, "GET", "/api/artifacts?orb=a1", token=token)[1])["artifacts"]
     assert [a["id"] for a in listed] == ["2000-bbbbbb", "1000-aaaaaa"]
     assert listed[1]["kind"] == "audio" and listed[1]["caption"] == "The theme" and "path" not in listed[1]
+    assert listed[1]["kept"] == str(paths.ARTIFACTS / Path(listed[1]["kept"]).name)  # where the laptop keeps it
     everyone = json.loads(ask(server, "GET", "/api/artifacts", token=token)[1])["artifacts"]
     gone = next(a for a in everyone if a["id"] == "3000-cccccc")
     assert gone["title"] == "Old title" and gone["kind"] == "text"

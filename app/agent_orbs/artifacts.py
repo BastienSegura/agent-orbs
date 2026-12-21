@@ -114,7 +114,11 @@ class Artifacts:
 
     @staticmethod
     def public(meta: dict) -> dict:
-        return {key: value for key, value in meta.items() if key != "path"}
+        """For the phone: everything but the path object, and where the laptop
+        keeps the file ("kept"), so a copied name can lead an agent to it."""
+        out = {key: value for key, value in meta.items() if key != "path"}
+        out["kept"] = str(meta["path"])
+        return out
 
     def thumb(self, aid: str) -> bytes | None:
         """A small JPEG of an image, made once."""

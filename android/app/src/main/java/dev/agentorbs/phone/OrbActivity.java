@@ -56,6 +56,7 @@ import java.util.concurrent.Executors;
 public class OrbActivity extends Activity implements Audio.Listener {
     private int applied; // the appearance this screen was drawn with
     static final String EXTRA_ID = "orb";
+    static final String EXTRA_PLAY = "play"; // from its notification: the new answer plays on arrival
     private static final int PICK_PHOTO = 3;
     private static final long WORDS_SHOWN_MS = 5000;
     private final Set<Long> unfolded = new HashSet<>(); // voice messages whose words were opened
@@ -87,6 +88,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private TextView marks;
     private boolean resumed;
     private String readVoice = ""; // the answer this chat told the computer it read
+    private boolean playOnArrival; // opened from its notification: the new answer plays once it shows
     private int chain;
     private String shown = ""; // what the chat was drawn from
     private JSONArray history = new JSONArray();
@@ -131,6 +133,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
         setContentView(R.layout.activity_orb);
         audio = new Audio(this, this);
         id = getIntent().getStringExtra(EXTRA_ID);
+        playOnArrival = saved == null && getIntent().getBooleanExtra(EXTRA_PLAY, false)
+                && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0; // not again from recents
         MiniPlayer.install(this, id); // what another orb records or plays: the mini player, above the message box
         orbView = findViewById(R.id.orb);
         title = findViewById(R.id.title);
@@ -474,6 +478,12 @@ public class OrbActivity extends Activity implements Audio.Listener {
             return;
         }
         orb = found;
+        if (playOnArrival) { // its notification tapped: what it announced plays, once, if still not heard
+            playOnArrival = false;
+            if (found.hasNews() && !found.voice.isEmpty() && !Api.autospeak(this, id)) { // auto speak says it itself
+                ui.post(() -> hearOnArrival(found)); // once the chat is drawn
+            }
+        }
         if (offline) {
             orbView.setOrb(found);
             title.setText(found.title);
@@ -1643,15 +1653,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         Runnable start = () -> {
             audio.then(id, viaOrb ? new ArrayList<>() : following(entry)); // then the answers right after it
             if (viaOrb) {
-                String last = latestEntry();
-                if (last != null) {
-                    Audio.markPlayed(this, id + "#" + last); // heard: it won't play again after an older one
-                }
-                if (last != null && Voices.ready(this, orb) == null && Voices.entryFile(this, id, last).exists()) {
-                    audio.play(id, last, orb.title, orb.colors); // fetched ahead as an entry: at once, offline too
-                    return;
-                }
-                audio.play(orb); // its voice may be on the phone already: at once
+                hearLatest(orb);
             } else {
                 audio.play(id, entry, orb != null ? orb.title : "", orb != null ? orb.colors : null);
             }
@@ -1749,6 +1751,32 @@ public class OrbActivity extends Activity implements Audio.Listener {
             out[i] = 25 + Math.min(60, word.length() * 9) - (i % 3) * 6;
         }
         return out;
+    }
+
+    /** The orb's newest answer, as its play button plays it. */
+    private void hearLatest(Orb o) {
+        String last = latestEntry();
+        if (last != null) {
+            Audio.markPlayed(this, id + "#" + last); // heard: it won't play again after an older one
+        }
+        if (last != null && Voices.ready(this, o) == null && Voices.entryFile(this, id, last).exists()) {
+            audio.play(id, last, o.title, o.colors); // fetched ahead as an entry: at once, offline too
+            return;
+        }
+        audio.play(o); // its voice may be on the phone already: at once
+    }
+
+    /** Opened from its notification: the answer it announced (or its question) plays, as a tap on it would. */
+    private void hearOnArrival(Orb o) {
+        if (isFinishing() || audio.recording() != null || audio.playing() != null) {
+            return; // already talking or listening: nothing over it
+        }
+        audio.then(id, new ArrayList<>());
+        if ("new".equals(o.state)) {
+            hearLatest(o);
+        } else {
+            audio.play(o); // a question: its voice
+        }
     }
 
     private String latestEntry() {
