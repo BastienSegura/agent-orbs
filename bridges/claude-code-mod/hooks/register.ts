@@ -273,6 +273,26 @@ async function readJson($: Engine, path: string): Promise<Record<string, unknown
   }
 }
 
+const SENT_AGAIN_MS = 30 * 60_000
+
+// The same file, unchanged, sent by this orb in the last half hour: a second orb_send of it is
+// a slip (the first one's "Sent" was missed), and the phone would show it twice (Bastien, 21/12/2026).
+async function alreadySent($: Engine, path: string, size: number, modified: number, now: number):
+    Promise<{ name: string; at: number } | undefined> {
+  const dir = file('artifacts')
+  const entries = await $.fs.list(dir).catch(() => [])
+  for (const entry of entries) {
+    if (entry.kind !== 'file' || !/^\d{13}-[0-9a-f]{6}\.json$/.test(entry.name)) continue
+    if (now - Number(entry.name.slice(0, 13)) > SENT_AGAIN_MS) continue
+    const meta = await readJson($, `${dir}${S.sep}${entry.name}`)
+    if (!meta || meta.sid !== S.sid || meta.size !== size) continue
+    if (String(meta.source).toLowerCase() !== path.toLowerCase()) continue
+    if (typeof meta.modified === 'number' && meta.modified !== modified) continue // changed since: send it
+    return { name: String(meta.name ?? ''), at: Number(meta.at) || now }
+  }
+  return undefined
+}
+
 async function loadProfile($: Engine): Promise<void> {
   const config = await readJson($, file('config.json'))
   S.profile = typeof config?.profile === 'string' ? config.profile : 'butler'
@@ -887,10 +907,12 @@ export const register: Register = on => {
     if (!S.joined) await resume($)
     if (!S.joined) return { result: 'This session has no orb right now; nothing was sent.' }
     let size = 0
+    let modified = 0
     try {
       const info = await $.fs.stat(path)
       if (info.kind !== 'file') return { result: 'Nothing was sent: that is not a file. Send one file, or zip a folder first.' }
       size = info.size
+      modified = info.mtimeMs
     } catch {
       return { result: `Nothing was sent: ${path} was not found.` }
     }
@@ -898,6 +920,12 @@ export const register: Register = on => {
       return { result: `Nothing was sent: the file is ${Math.round(size / 1048576)} MB, and the phone takes up to ${SEND_MAX_MB} MB.` }
     }
     const now = await $.clock.now()
+    const sent = await alreadySent($, path, size, modified, now)
+    if (sent) {
+      const at = new Date(sent.at)
+      const hhmm = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
+      return { result: `Already on the phone: ${sent.name}, sent at ${hhmm} and unchanged since. Nothing was sent again.` }
+    }
     const id = `${now}-${Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0')}`
     const name = (field('name') || folderName(path)).slice(0, 120)
     const ext = (name.match(/\.[A-Za-z0-9]{1,8}$/)?.[0] ?? folderName(path).match(/\.[A-Za-z0-9]{1,8}$/)?.[0] ?? '').toLowerCase()
@@ -909,7 +937,7 @@ export const register: Register = on => {
     }
     const caption = field('caption').slice(0, 300)
     const title = S.name || S.modelTitle
-    const meta = { id, sid: S.sid, title, name, file: stored, caption, size, at: now, source: path }
+    const meta = { id, sid: S.sid, title, name, file: stored, caption, size, at: now, source: path, modified }
     await $.fs.write(file('artifacts', `${id}.json`), JSON.stringify(meta, null, 1)) // last: the app now takes it
     return { result: `Sent to the phone: ${name}. It shows in this orb's chat and the Artifacts list.` }
   })
