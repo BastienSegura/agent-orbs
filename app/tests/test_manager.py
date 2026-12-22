@@ -400,7 +400,7 @@ def test_the_cave_keeps_the_voice_and_lets_its_echo_die_after_it():
 
 def test_a_cave_orb_has_its_own_voice_and_the_others_keep_theirs(manager):
     plain = manager._item("t1", "Done, sir.", "s1")
-    manager.set_cave("s1", True)
+    manager.set_effect("s1", "cave", True)
     deep = manager._item("t1", "Done, sir.", "s1")
     assert deep.effect == "cave:70" and deep.render_key != plain.render_key  # made again, the phone fetches it again
     assert manager._item("t1", "Done, sir.", "s2") == plain._replace()  # another orb: unchanged
@@ -408,10 +408,10 @@ def test_a_cave_orb_has_its_own_voice_and_the_others_keep_theirs(manager):
     manager.speaker.render = lambda *a: rendered.append(a)
     manager._ensure_audio("s1", deep)
     assert rendered and rendered[0][4] == "cave:70"
-    manager.set_cave("s1", 40)  # the menu's slider: a fainter echo is another voice
+    manager.set_effect("s1", "cave", 40)  # the menu's slider: a fainter echo is another voice
     faint = manager._item("t1", "Done, sir.", "s1")
     assert faint.effect == "cave:40" and faint.render_key not in (plain.render_key, deep.render_key)
-    manager.set_cave("s1", 0)
+    manager.set_effect("s1", "cave", 0)
     assert manager._item("t1", "Done, sir.", "s1") == plain
 
 
@@ -419,7 +419,7 @@ def test_a_light_orb_is_voiced_by_the_light_voice_with_its_cave(manager):
     from agent_orbs.speech import LIGHT_PROFILE
 
     plain = manager._item("t1", "Done, sir.", "s1")
-    manager.set_cave("s1", 50)
+    manager.set_effect("s1", "cave", 50)
     manager.set_light("s1", True)
     light = manager._item("t1", "Done, sir.", "s1")
     assert light.light and light.effect == "cave:50" and light.render_key != plain.render_key
@@ -428,7 +428,7 @@ def test_a_light_orb_is_voiced_by_the_light_voice_with_its_cave(manager):
     manager._ensure_audio("s1", light)
     assert rendered[0][3] == LIGHT_PROFILE and rendered[0][4] == "cave:50"  # Kokoro, then the cave
     manager.set_light("s1", False)
-    manager.set_cave("s1", 0)
+    manager.set_effect("s1", "cave", 0)
     assert manager._item("t1", "Done, sir.", "s1") == plain
 
 
@@ -443,9 +443,21 @@ def test_the_radio_keeps_the_middle_of_the_voice_softly(manager):
     near = lambda hz: spectrum[np.abs(freqs - hz) < 20].max()  # noqa: E731
     assert near(7000) < near(1000) / 20  # above 3400 Hz: gone, as through a small speaker
     assert abs(out[0]) < 0.01 and abs(out[-1]) < 0.05  # no click at either end
-    manager.set_sound("s1", "radio")
-    assert manager._item("t1", "Done, sir.", "s1").effect == "radio:50"  # the strength kept from the cave's
-    manager.set_strength("s1", 30)
-    assert manager.effect("s1") == "radio:30"
-    manager.set_sound("s1", "")
+    manager.set_effect("s1", "radio", 50)
+    assert manager._item("t1", "Done, sir.", "s1").effect == "radio:50"
+    manager.set_effect("s1", "cave", 60)  # stacked: through the radio, then into the cave
+    manager.set_effect("s1", "radio", 80)
+    assert manager.effect("s1") == "radio:80+cave:60"
+    manager.set_effect("s1", "radio", 0)
+    assert manager.effect("s1") == "cave:60"
+    manager.set_effect("s1", "cave", 0)
     assert manager.effect("s1") == ""
+    manager.state.set("s2", sound="radio", strength=50, cave=50)  # as kept before the stack
+    assert manager.effect("s2") == "radio:50"
+
+
+def test_stacked_effects_play_in_turn():
+    from agent_orbs.speech import RATE, apply_effect, cave, radio
+
+    voice = (0.2 * np.sin(2 * np.pi * 440 * np.arange(RATE) / RATE)).astype(np.float32)
+    assert np.allclose(apply_effect("radio:80+cave:60", voice), cave(radio(voice, 0.8), wet=0.6))

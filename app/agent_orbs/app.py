@@ -85,7 +85,7 @@ class Item(NamedTuple):
     key: str  # what "heard" is recorded against: the reply's turn id
     text: str
     render_key: str  # the audio for this exact text and voice (and the orb's sound, as the cave)
-    effect: str = ""  # the orb's sound: "", "cave:<strength %>" or "radio:<strength %>"
+    effect: str = ""  # the orb's sound: "" or effects with their strength %, stacked: "radio:80+cave:60"
     light: bool = False  # voiced by the light voice (Kokoro, quick), whatever the chosen voice
 
 
@@ -601,32 +601,28 @@ class Manager(QObject):
         """The orb voiced by the light voice (its menu, Light voice): quicker answers, a plainer voice."""
         return bool(sid and self.state.get(sid).get("light"))
 
-    EFFECT_STRENGTH = 50  # % when an effect is first chosen
-
-    def sound(self, sid: str) -> str:
-        """The orb's effect on its voice: "cave", "radio" or "" (its menu, Effect)."""
+    def effects(self, sid: str) -> dict[str, int]:
+        """The orb's effects on its voice and their strength in % (its menu's Radio and Cave sliders; 0: off)."""
         saved = self.state.get(sid) if sid else {}
-        chosen = saved.get("sound")
-        if chosen is None:  # before the choice there was only the cave and its slider
-            return CAVE if saved.get("cave") else ""
-        return chosen if chosen in EFFECTS else ""
-
-    def effect_strength(self, sid: str) -> int:
-        """How strong the orb's effect is, in % (its menu, Strength)."""
-        saved = self.state.get(sid) if sid else {}
-        value = saved.get("strength")
-        if value is None:
-            value = saved.get("cave")  # the cave's slider, before the choice
-            value = CAVE_STRENGTH if value is True else value or self.EFFECT_STRENGTH
-        try:
-            return max(10, min(100, int(value)))
-        except (TypeError, ValueError):
-            return self.EFFECT_STRENGTH
+        fx = saved.get("fx")
+        if not isinstance(fx, dict):  # kept as before the stack: one effect and its strength, or the cave alone
+            chosen, strength = saved.get("sound"), saved.get("strength")
+            if chosen is None:
+                chosen, strength = (CAVE, saved.get("cave")) if saved.get("cave") else ("", 0)
+            fx = {chosen: CAVE_STRENGTH if strength is True else strength or 50} if chosen else {}
+        out = {}
+        for name in EFFECTS:
+            try:
+                value = max(0, min(100, int(fx.get(name) or 0)))
+            except (TypeError, ValueError):
+                value = 0
+            if value:
+                out[name] = value
+        return out
 
     def effect(self, sid: str) -> str:
-        """The orb's own sound on its voice, as the voice is made: "cave:50", "radio:50" or none."""
-        chosen = self.sound(sid)
-        return f"{chosen}:{self.effect_strength(sid)}" if chosen else ""
+        """The orb's own sound on its voice, as the voice is made: "radio:80+cave:60", "cave:50" or none."""
+        return "+".join(f"{name}:{value}" for name, value in self.effects(sid).items())
 
     def _refresh(self, sid: str) -> None:
         session = self.folder.sessions.get(sid)
@@ -1985,15 +1981,10 @@ class Manager(QObject):
         auto_act = menu.addAction("Auto speak")
         auto_act.setCheckable(True)
         auto_act.setChecked(bool(saved.get("autospeak")))
-        effect_menu = menu.addMenu("Effect")
-        effect_acts = {}
-        for name, label in (("", "None"), (CAVE, "Cave"), ("radio", "Radio")):
-            act = effect_menu.addAction(label)
-            act.setCheckable(True)
-            act.setChecked(name == self.sound(sid))
-            effect_acts[act] = name
-        self._slider_row(menu, "Strength", 10, 100, self.effect_strength(sid), 10,
-                         lambda v: self.set_strength(sid, v), lambda v: f"{v}%")
+        fx = self.effects(sid)
+        for name, label in (("radio", "Radio"), (CAVE, "Cave")):  # stacked: through the radio, then the cave
+            self._slider_row(menu, label, 0, 100, fx.get(name, 0), 10,
+                             lambda v, n=name: self.set_effect(sid, n, v), lambda v: "off" if v == 0 else f"{v}%")
         light_act = menu.addAction("Light voice")
         light_act.setCheckable(True)
         light_act.setChecked(self.light_voice(sid))
@@ -2061,8 +2052,6 @@ class Manager(QObject):
             log.info("auto speak for %s: %s", sid, auto_act.isChecked())
         elif chosen is light_act:
             self.set_light(sid, light_act.isChecked())
-        elif chosen in effect_acts:
-            self.set_sound(sid, effect_acts[chosen])
         elif chosen is reply_act:
             self.open_reply(orb)
         elif chosen is pair_act:
@@ -2159,24 +2148,14 @@ class Manager(QObject):
         log.info("light voice for %s: %s", sid, bool(on))
         self._refresh(sid)
 
-    def set_sound(self, sid: str, name: str) -> None:
-        """The orb's effect: "cave", "radio" or "" (none); its answers are voiced again that way, the phone's too."""
-        self.state.set(sid, sound=name if name in EFFECTS else "", strength=self.effect_strength(sid))
-        self.state.save()
-        log.info("effect for %s: %s", sid, self.effect(sid) or "none")
-        self._remake_soon(sid)
-
-    def set_strength(self, sid: str, strength: int) -> None:
-        """How strong the orb's effect is, in %; voiced again once the slider rests."""
-        self.state.set(sid, sound=self.sound(sid), strength=max(10, min(100, int(strength))))
-        self.state.save()
-        log.info("effect for %s: %s", sid, self.effect(sid) or "none")
-        self._remake_soon(sid)
-
-    def set_cave(self, sid: str, strength: int | bool) -> None:
-        """The cave at this strength (True: the usual), or no effect (0)."""
-        value = CAVE_STRENGTH if strength is True else max(0, min(100, int(strength)))
-        self.state.set(sid, sound=CAVE if value else "", strength=max(10, value) if value else self.effect_strength(sid))
+    def set_effect(self, sid: str, name: str, strength: int | bool) -> None:
+        """One of the orb's effects ("radio" or "cave") at this strength in % (0: off; True: the cave's usual),
+        the others kept: its answers are voiced again that way, the phone's too, once the slider rests."""
+        if name not in EFFECTS:
+            return
+        fx = dict(self.effects(sid))
+        fx[name] = CAVE_STRENGTH if strength is True else max(0, min(100, int(strength)))
+        self.state.set(sid, fx={n: v for n, v in fx.items() if v})
         self.state.save()
         log.info("effect for %s: %s", sid, self.effect(sid) or "none")
         self._remake_soon(sid)

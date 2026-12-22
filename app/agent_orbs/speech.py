@@ -411,7 +411,7 @@ def cave(audio: np.ndarray, wet: float = CAVE_STRENGTH / 100, dry: float = 0.8) 
 
 
 RADIO = "radio"
-EFFECTS = (CAVE, RADIO)
+EFFECTS = (RADIO, CAVE)  # stacked in this order: through the radio, then into the cave
 
 
 def _band(audio: np.ndarray, low: float, high: float, order: int = 4) -> np.ndarray:
@@ -453,12 +453,14 @@ def radio(audio: np.ndarray, amount: float = 0.5) -> np.ndarray:
 
 
 def apply_effect(spec: str, audio: np.ndarray) -> np.ndarray:
-    """spec: "cave" or "radio", with its strength in % after a colon ("cave:70", "radio:50")."""
-    name, _, arg = spec.partition(":")
-    if name == CAVE:
-        return cave(audio, wet=(float(arg) if arg else CAVE_STRENGTH) / 100)
-    if name == RADIO:
-        return radio(audio, amount=(float(arg) if arg else 50) / 100)
+    """spec: effects joined by "+", applied in turn, each "cave" or "radio" with its strength in % after a
+    colon: "cave:70", "radio:80+cave:60" (radio first, the cave on top)."""
+    for part in filter(None, spec.split("+")):
+        name, _, arg = part.partition(":")
+        if name == CAVE:
+            audio = cave(audio, wet=(float(arg) if arg else CAVE_STRENGTH) / 100)
+        elif name == RADIO:
+            audio = radio(audio, amount=(float(arg) if arg else 50) / 100)
     return audio
 
 
