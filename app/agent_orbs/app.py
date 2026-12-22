@@ -1396,6 +1396,79 @@ class Manager(QObject):
         log.info("look of %s: %s (from the phone)", sid, name)
         return "set"
 
+    def orb_settings(self, sid: str) -> dict:
+        """An orb's own settings, as an agent reads them (GET /api/orbs/<id>/settings)."""
+        saved = self.state.get(sid)
+        orb = self.orbs.get(sid)
+        opacity = orb.opacity if orb is not None else float(saved.get("opacity", 1.0) or 1.0)
+        return {
+            "fx": {name: self.effects(sid).get(name, 0) for name in EFFECTS},
+            "light": self.light_voice(sid),
+            "autospeak": bool(saved.get("autospeak")),
+            "size": int(orb.diameter) if orb is not None else int(saved.get("size") or look.DEFAULT_SIZE),
+            "transparency": round((1 - opacity) * 100),
+            "keepCard": int(saved.get("linger", 0) or 0),
+            "colour": orb.color_name if orb is not None else str(saved.get("color") or ""),
+            "look": str(saved.get("look") or ""),
+            "name": str(saved.get("name") or ""),
+        }
+
+    def phone_settings(self, sid: str, changes: dict) -> dict:
+        """Changes an orb's settings without its menu, for an agent (Bastien works by voice: "cave at 40" is
+        enough; POST /api/orbs/<id>/settings): any of fx {radio, cave: 0 to 100, 0 off}, light, autospeak,
+        size (pt: the nearest of the menu's), transparency (0 to 80 %), keepCard (0 to 30 s), colour, look, name.
+        A sleeping orb takes the voice settings; the rest wait for it to be awake. Returns what was applied,
+        what was refused, and the settings now."""
+        orb = self.orbs.get(sid)
+        if orb is None and sid not in self.state.sessions:
+            return {"result": "gone"}
+
+        def on(value) -> bool:
+            return value.strip().lower() in ("on", "true", "yes", "1") if isinstance(value, str) else bool(value)
+
+        applied: list[str] = []
+        refused: list[str] = []
+        for key, value in (changes or {}).items():
+            try:
+                if key == "fx" and isinstance(value, dict):
+                    for name, strength in value.items():
+                        if name in EFFECTS:
+                            self.set_effect(sid, name, int(strength))
+                            applied.append(f"fx.{name}")
+                        else:
+                            refused.append(f"fx.{name}")
+                elif key == "light":
+                    self.set_light(sid, on(value))
+                    applied.append(key)
+                elif key == "autospeak":
+                    self.state.set(sid, autospeak=on(value))
+                    self.state.save()
+                    applied.append(key)
+                elif key == "size" and orb is not None:
+                    self._resize(orb, min(look.SIZES, key=lambda s: abs(s - int(value))))
+                    applied.append(key)
+                elif key == "transparency" and orb is not None:
+                    self.set_opacity(orb, 1 - max(0, min(80, int(value))) / 100)
+                    applied.append(key)
+                elif key == "keepCard" and orb is not None:
+                    self.set_linger(orb, max(0, min(30, int(value))))
+                    applied.append(key)
+                elif key == "colour":
+                    (applied if self.phone_colour(sid, str(value)) == "set" else refused).append(key)
+                elif key == "look":
+                    (applied if self.phone_look(sid, str(value)) == "set" else refused).append(key)
+                elif key == "name" and orb is not None:
+                    self.rename(sid, str(value))
+                    applied.append(key)
+                else:
+                    refused.append(key)
+            except (TypeError, ValueError):
+                refused.append(key)
+        if applied:
+            log.info("settings of %s: %s", sid, ", ".join(applied))
+        return {"result": "set" if applied else "unchanged", "applied": applied, "refused": refused,
+                "settings": self.orb_settings(sid)}
+
     def phone_rename(self, sid: str, name: str) -> str:
         if sid not in self.orbs:
             return "gone"

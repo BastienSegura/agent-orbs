@@ -105,7 +105,7 @@ def on_prompt(agent: str, sid: str, cwd: str, data: dict) -> dict | None:
         if bridge.get("instructed") and not orb:
             note = f"{common.REMINDER} {_session_line(sid)}"
         else:
-            note = f"{common.instructions()}\n\n{_session_line(sid)}"
+            note = f"{common.instructions().replace('{orb}', sid)}\n\n{_session_line(sid)}"
             if orb:
                 note += "\n\nThe user has just given this session an orb ($orb). Acknowledge it in one short line."
         bridge["instructed"] = True

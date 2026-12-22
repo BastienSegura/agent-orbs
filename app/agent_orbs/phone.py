@@ -409,8 +409,18 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
             login = (self.headers.get("Tailscale-User-Login") or "").strip()
             return self._host().endswith(".ts.net") and bool(login) and login in server.owners
 
+        def _from_this_computer(self) -> bool:
+            """A program on this computer, such as an agent changing an orb for me by voice: straight to
+            127.0.0.1, not through tailscale serve (which always adds X-Forwarded-For and Tailscale-Headers-Info,
+            even under a forged Host), with the orb page's own header (no other site can send it)."""
+            if self.client_address[0] not in ("127.0.0.1", "::1") or self._host() not in ("localhost", "127.0.0.1", "::1"):
+                return False
+            if any(self.headers.get(h) for h in ("X-Forwarded-For", "X-Forwarded-Host", "Forwarded", "Tailscale-Headers-Info")):
+                return False
+            return self._from_page()
+
         def _authorized(self) -> bool:
-            if self._via_tailscale():
+            if self._via_tailscale() or self._from_this_computer():
                 return True
             auth = self.headers.get("Authorization") or ""
             token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
@@ -509,6 +519,9 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 shown = items[-limit:] if 0 < limit < len(items) else items
                 before = items[-limit - 1].get("at", 0) if 0 < limit < len(items) else 0
                 return self._json(200, {"items": shown, "total": len(items), "before": before})
+            match = re.fullmatch(r"/api/orbs/([^/]+)/settings", path)
+            if match:  # what an agent changes for me by voice: see POST below
+                return self._json(200, server.call(manager.orb_settings, unquote(match.group(1))))
             match = re.fullmatch(r"/api/orbs/([^/]+)/(?:history/([^/]+)/)?audio", path)
             if match:
                 ahead = "prefetch=1" in (self.path.split("?", 1)[1] if "?" in self.path else "")
@@ -612,6 +625,16 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
             if match:  # a sleeping orb: reopen its thread in the Claude app, or remove it
                 act = manager.phone_wake if match.group(2) == "wake" else manager.phone_forget
                 return self._json(200, {"result": server.call(act, unquote(match.group(1)))})
+            match = re.fullmatch(r"/api/orbs/([^/]+)/settings", path)
+            if match:  # an agent changing the orb for me, without its menu (I work by voice)
+                try:
+                    changes = json.loads(body or b"{}")
+                except ValueError:
+                    return self._json(400, {"error": "json"})
+                if not isinstance(changes, dict):
+                    return self._json(400, {"error": "json"})
+                result = server.call(manager.phone_settings, unquote(match.group(1)), changes)
+                return self._json(404 if result.get("result") == "gone" else 200, result)
             match = re.fullmatch(r"/api/orbs/([^/]+)/hold", path)
             if match:  # I'm talking to it: its answer waits for me before playing by itself (see Manager.hold)
                 try:

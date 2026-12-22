@@ -84,6 +84,31 @@ Claude Code builds that load mods can use [`bridges/claude-code-mod/`](bridges/c
 - **Sleeping orbs and the wake page.** When a thread closes (the Claude app quit or restarted, or left a thread idle), its orb sleeps. The orb page (right-click → **Wake page…**, or the phone) lists them under **Asleep**: **Wake** reopens that thread in the Claude desktop app and its orb comes back in about ten seconds (then the Claude app goes back down, unless it was in front); a message sent to a sleeping orb from the phone is passed on to its thread by an awake orb, which wakes it even with nobody at the computer; **Wake all** wakes them one after the other; **×** forgets one.
 - **Start at login** (Windows): `python -m agent_orbs.login --install` (in the app's virtual environment; `--uninstall` undoes it). At login the orbs app starts and, if orbs sleep, opens the wake page. If your agent runs inside the Claude desktop app, run this from a terminal outside it: that app is an MSIX package with its own copy of `%LOCALAPPDATA%` and `%APPDATA%`, which `agent_orbs.login` finds for the orb data; the virtual environment's Python must also exist outside it (with uv, a junction from `%APPDATA%\uv\python\<version>` to the package's `LocalCache\Roaming\uv\python\<version>` does it).
 
+### Changing an orb by voice
+
+Everything in an orb's right-click menu can also be changed by its agent, so a spoken sentence such as "cave at 40" is enough: every orb session is told how, with its own orb id, in the instructions the orb adds. On the computer:
+
+```sh
+curl -s -X POST -H "X-Orbs: 1" -H "Content-Type: application/json" \
+  http://127.0.0.1:8787/api/orbs/<orb id>/settings -d '{"fx":{"cave":40}}'
+```
+
+`GET` the same address reads the settings. The orb id is the agent session's id. Keys (any of them, in one call):
+
+| Key | Value |
+| --- | --- |
+| `fx` | `{"radio": 0-100, "cave": 0-100}`, 0 is off; both on, they stack (radio first) |
+| `light` | `true`: answers in the light voice (quicker, plainer) |
+| `autospeak` | `true`: a new answer plays by itself |
+| `size` | points: the nearest of 56, 72, 92, 116 |
+| `transparency` | 0-80 % |
+| `keepCard` | 0-30 s |
+| `colour` | a palette colour's name, as in the menu |
+| `look` | `clouds`, `spiral`, `space` or `space:<design>/<variant>` |
+| `name` | the orb's name |
+
+The answer says what was `applied`, what was `refused` and the `settings` now. A sleeping orb takes `fx`, `light` and `autospeak`; the rest needs it awake.
+
 Just for fun: `uv run python -m agent_orbs.maxing` fills your screen with fake orbs (click one to end).
 
 ## Limits

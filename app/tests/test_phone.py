@@ -30,8 +30,10 @@ def server(manager, monkeypatch, tmp_path):
     manager.phone = None
 
 
-def ask(srv, method, path, body=None, token=None, kind="application/json", host=None, headers=None, page=True):
-    """A request from another thread, while this one runs the Qt side's jobs."""
+def ask(srv, method, path, body=None, token=None, kind="application/json", host=None, headers=None, page=True,
+        local=False):
+    """A request from another thread, while this one runs the Qt side's jobs. As the phone's come, through
+    tailscale serve (which adds X-Forwarded-For); local: straight from a program on this computer."""
     box = {}
 
     def go():
@@ -39,6 +41,8 @@ def ask(srv, method, path, body=None, token=None, kind="application/json", host=
         req.add_header("Content-Type", kind)
         if page:
             req.add_header("X-Orbs", "1")
+        if not local:
+            req.add_header("X-Forwarded-For", "100.64.0.2")
         for key, value in (headers or {}).items():
             req.add_header(key, value)
         if token:
@@ -897,3 +901,32 @@ def test_the_hold_route_takes_seconds(server, manager):
     status, body, _ = ask(server, "POST", "/api/orbs/h2/hold", json.dumps({"seconds": 3}).encode(), token)
     assert status == 200 and json.loads(body)["result"] == "held" and 0 < manager.held_for("h2") <= 3.0
     assert ask(server, "POST", "/api/orbs/h2/hold", b'{"seconds": "soon"}', token)[0] == 400
+
+
+def test_an_agent_changes_an_orb_by_voice_without_its_menu(server, manager):
+    write_session("v9", working=False)
+    token = None  # an agent on this computer: straight to 127.0.0.1, no pairing
+    assert ask(server, "GET", "/api/orbs/v9/settings")[0] in (401, 403)  # through tailscale serve: not without it
+    manager._poll()
+    status, body, _ = ask(server, "POST", "/api/orbs/v9/settings",
+                          json.dumps({"fx": {"radio": 80, "cave": 40}, "light": True, "size": 90, "keepCard": 99,
+                                      "echo": 3}).encode(), token, local=True)
+    result = json.loads(body)
+    assert status == 200 and result["result"] == "set" and result["refused"] == ["echo"]
+    assert manager.effect("v9") == "radio:80+cave:40" and manager.light_voice("v9")
+    assert result["settings"]["size"] == 92 and result["settings"]["keepCard"] == 30  # the nearest, the most
+    status, body, _ = ask(server, "GET", "/api/orbs/v9/settings", None, token, local=True)
+    assert json.loads(body)["fx"] == {"radio": 80, "cave": 40}
+    assert ask(server, "POST", "/api/orbs/v9/settings", b'{"fx": {"cave": 0}, "light": "off"}', token, local=True)[0] == 200
+    assert manager.effect("v9") == "radio:80" and not manager.light_voice("v9")
+    assert ask(server, "POST", "/api/orbs/nobody/settings", b'{"light": true}', token, local=True)[0] == 404
+    assert ask(server, "POST", "/api/orbs/v9/settings", b'[1, 2]', token, local=True)[0] == 400
+    assert ask(server, "POST", "/api/orbs/v9/settings", b'{"light": true}', local=True, page=False,
+               kind="text/plain")[0] in (401, 403)  # another site in a browser can't send the page's header
+
+
+def test_every_orb_session_is_told_how_to_change_its_orb():
+    from agent_orbs.bridge import common
+
+    text = common.instructions().replace("{orb}", "abc-123")
+    assert "/api/orbs/abc-123/settings" in text and '{"fx":{"cave":40}}' in text

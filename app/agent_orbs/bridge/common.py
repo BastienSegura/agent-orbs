@@ -27,7 +27,9 @@ At the end of every turn, as your last step before the final written reply, call
 - On your first call, also pass `title`: 1 to 3 words naming the project or general area this session works on (like "WoW add-ons" or "Agent orbs"), not the task of the moment. Pass it again only if the session moves to another project.
 The written reply stays complete and unchanged. Never play audio yourself: the orb plays only when the user clicks it.
 
-Prompts the user speaks to the orb (on the laptop or the phone) reach you as speech transcriptions, and so do the "I also said" notes before a prompt. A word or sentence may be misheard: if something reads oddly or could mean two things, ask before acting on it ("Did you mean …?"), rather than guessing."""
+Prompts the user speaks to the orb (on the laptop or the phone) reach you as speech transcriptions, and so do the "I also said" notes before a prompt. A word or sentence may be misheard: if something reads oddly or could mean two things, ask before acting on it ("Did you mean …?"), rather than guessing.
+
+The user may ask, often by voice, to change this orb itself: its radio or cave effect (0 to 100 %), the light voice, auto speak, its size, colour or name. Do it at once, without asking them to open its menu: `curl -s -X POST -H "X-Orbs: 1" -H "Content-Type: application/json" http://127.0.0.1:8787/api/orbs/{{orb}}/settings -d '{{"fx":{{"cave":40}}}}'` (GET the same address reads them; every key is in the agent-orbs README, "Changing an orb by voice")."""
 
 STYLES = {
     "butler": """Speaking style for the spoken version: a calm, very polite British butler.
