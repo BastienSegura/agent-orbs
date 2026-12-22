@@ -177,6 +177,7 @@ class Manager(QObject):
         self._relays: dict[str, dict] = {}  # sleeping orb -> its message, being passed on by an awake orb's bridge
         self.in_flight: dict[str, set[str]] = {}  # per orb, the voices being made (an answer's, the last one's...)
         self._cave_timers: dict[str, QTimer] = {}  # per orb: its cave voice made again once the slider rests
+        self.holds: dict[str, float] = {}  # per orb: no answer plays by itself before then (monotonic), I'm talking
         self.want_play: dict[str, Item] = {}
         self.voices: dict[str, Voice] = {}
         self.playing_text: dict[str, str] = {}
@@ -774,8 +775,33 @@ class Manager(QObject):
             next_sid, next_key = self.auto_queue.pop(0)
             QTimer.singleShot(400, lambda: self._auto_start(next_sid, next_key))
 
+    HOLD_MAX_S = 15.0
+
+    def hold(self, sid: str, seconds: float) -> float:
+        """While I'm talking to this orb (Space tells it every 2 s), its new answer doesn't play by itself, here
+        or on the phone, until the hold has passed; a tap still plays at once. Extends the hold, never past
+        15 s from now. Returns the seconds left."""
+        now = time.monotonic()
+        try:
+            wanted = max(0.0, min(float(seconds), self.HOLD_MAX_S))
+        except (TypeError, ValueError):
+            wanted = 0.0
+        self.holds[sid] = min(max(self.holds.get(sid, 0.0), now + wanted), now + self.HOLD_MAX_S)
+        return self.held_for(sid)
+
+    def held_for(self, sid: str) -> float:
+        """Seconds before the orb's answer may play by itself (0: now)."""
+        return max(0.0, self.holds.get(sid, 0.0) - time.monotonic())
+
+    def phone_hold(self, sid: str, seconds: float) -> dict:
+        return {"result": "held", "seconds": round(self.hold(sid, seconds), 1)}
+
     def _auto_play(self, sid: str, key: str) -> None:
         """Auto speak: play a new answer on its own, after the chime, one at a time."""
+        wait = self.held_for(sid)
+        if wait > 0:  # I'm still talking to it: after me
+            QTimer.singleShot(int(wait * 1000) + 200, lambda: self._auto_play(sid, key))
+            return
         if self.voices or self.dictation is not None:
             if (sid, key) not in self.auto_queue:
                 self.auto_queue.append((sid, key))
@@ -786,6 +812,9 @@ class Manager(QObject):
         session = self.folder.sessions.get(sid)
         orb = self.orbs.get(sid)
         if session is None or orb is None or self.dictation is not None:
+            return
+        if self.held_for(sid) > 0:  # I started talking to it meanwhile
+            self._auto_play(sid, key)
             return
         item = self.item_for(session)
         if item is None or item.key != key or self.state.get(sid).get("heard") == key:
@@ -1601,6 +1630,8 @@ class Manager(QObject):
         """The answer's voice: ready (WAV), pending (being made), or none.
         With an entry id, an older answer from the history. mark=False: the
         phone fetches it ahead, it isn't heard yet."""
+        if not mark and self.held_for(sid) > 0:  # fetched ahead for auto speak while I'm talking: after me
+            return "pending", None
         session = self.folder.sessions.get(sid)
         if session is None or sid not in self.orbs:
             return self._asleep_audio(sid, entry)

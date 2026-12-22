@@ -870,3 +870,30 @@ def test_a_queued_note_can_be_removed_from_the_phone(server, manager):
     bad = "/api/orbs/r1/queued/..%2F..%2Fconfig/remove"
     assert ask(server, "POST", bad, b"{}", token=token)[0] in (200, 404)
     assert json.loads(ask(server, "POST", "/api/orbs/r1/queued/nope/remove", b"{}", token=token)[1])["result"] == "gone"
+
+
+def test_while_i_talk_to_an_orb_its_answer_waits_for_me_but_a_tap_plays_at_once(manager):
+    write_session("h1", working=False, replyId="t1", replyText="Done.", spoken={"turnId": "t1", "text": "Done."})
+    manager._poll()
+    item = manager.item_for(manager.folder.sessions["h1"])
+    manager._on_speech("h1", item.render_key, (np.sin(np.linspace(0, 100, 4800)) * 0.5).astype(np.float32), "Ming")
+    assert manager.phone_audio("h1", "", False)[0] == "ready"
+    assert manager.phone_hold("h1", 4) == {"result": "held", "seconds": 4.0}
+    assert manager.phone_audio("h1", "", False) == ("pending", None)  # auto speak fetching ahead: after me
+    assert manager.phone_audio("h1", "", True)[0] == "ready"  # a tap: at once
+    assert manager.hold("h1", 60) <= 15.0  # never more than 15 s ahead
+    manager._auto_play("h1", "t1")  # the laptop's auto speak waits too
+    time.sleep(1.0)
+    flush()
+    assert "h1" not in manager.auto_playing
+    manager.holds["h1"] = 0.0  # the hold has passed
+    assert manager.phone_audio("h1", "", False)[0] == "ready"
+
+
+def test_the_hold_route_takes_seconds(server, manager):
+    token = paired(server)
+    write_session("h2", working=False)
+    manager._poll()
+    status, body, _ = ask(server, "POST", "/api/orbs/h2/hold", json.dumps({"seconds": 3}).encode(), token)
+    assert status == 200 and json.loads(body)["result"] == "held" and 0 < manager.held_for("h2") <= 3.0
+    assert ask(server, "POST", "/api/orbs/h2/hold", b'{"seconds": "soon"}', token)[0] == 400

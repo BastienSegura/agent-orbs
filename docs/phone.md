@@ -49,6 +49,7 @@ A small native app does the same, plus a **notification when an orb has a new an
 | `POST /api/orbs/<id>/forget` | A sleeping orb removed (its `joined` file): its thread, when reopened, has no orb. |
 | `GET /orbs.apk` | The Android app, if one was built (`orbs.apk` in the data folder; the orb list's `app` gives its version from `orbs-version.json`, for the app's update banner). |
 | `GET /api/orbs/<id>/audio` | The answer as WAV (200), still being made (202), or nothing (404). With `?prefetch=1` it isn't counted as heard: the Android app fetches a new answer's voice ahead. |
+| `POST /api/orbs/<id>/hold` | `{"seconds"}`: I'm talking to this orb (a page that hears me, such as Space, calls it every 2 s): its new answer doesn't play by itself until the hold has passed, neither the laptop's auto speak nor the phone's (`?prefetch=1` answers 202 meanwhile); a tap still plays at once. Extends the hold, never past 15 s from now. Answers `{"result": "held", "seconds"}` (left). |
 | `POST /api/orbs/<id>/heard` | `{"voice"}`: the voice fetched ahead was played; that answer is heard (if it's still the current one). |
 | `POST /api/orbs/<id>/rename` | `{"name"}`: the orb's name, as the laptop's Rename (empty: its session's title again). |
 | `POST /api/orbs/<id>/colour` | `{"colour"}`: one of `GET /api/palettes` (the colours of the palette set chosen on the laptop, each with its four stops). |

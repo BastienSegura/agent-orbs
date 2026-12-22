@@ -612,6 +612,13 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
             if match:  # a sleeping orb: reopen its thread in the Claude app, or remove it
                 act = manager.phone_wake if match.group(2) == "wake" else manager.phone_forget
                 return self._json(200, {"result": server.call(act, unquote(match.group(1)))})
+            match = re.fullmatch(r"/api/orbs/([^/]+)/hold", path)
+            if match:  # I'm talking to it: its answer waits for me before playing by itself (see Manager.hold)
+                try:
+                    seconds = float(json.loads(body or b"{}").get("seconds", 0))
+                except (ValueError, TypeError, AttributeError):
+                    return self._json(400, {"error": "seconds"})
+                return self._json(200, server.call(manager.phone_hold, unquote(match.group(1)), seconds))
             match = re.fullmatch(r"/api/orbs/([^/]+)/(heard|read)", path)
             if match:
                 voice = str(json.loads(body or b"{}").get("voice", ""))
