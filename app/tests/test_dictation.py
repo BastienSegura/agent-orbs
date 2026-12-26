@@ -309,3 +309,63 @@ def test_an_idle_session_or_an_old_bridge_gets_the_prompt_at_once(manager):
     manager._poll()
     manager._deliver("d1", "Stop there.")
     assert (paths.INBOX / "d1.json").exists() and manager.note_count("d1") == 0
+
+
+class FakeInput:
+    """A microphone stream: feed() is the device sending samples."""
+
+    opened: list = []
+
+    def __init__(self, samplerate, channels, dtype, blocksize, callback):
+        self.callback = callback
+        self.closed = False
+        FakeInput.opened.append(self)
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+    def feed(self, value, n=800):
+        self.callback(np.full((n, 1), value, dtype=np.float32), n, None, None)
+
+
+def test_a_microphone_sending_only_zeros_is_opened_again(monkeypatch):
+    from types import SimpleNamespace
+
+    from agent_orbs import stt
+
+    FakeInput.opened = []
+    monkeypatch.setattr(stt, "sounddevice", lambda: SimpleNamespace(InputStream=FakeInput))
+    recorder = stt.Recorder()
+    recorder.start()
+    dead = FakeInput.opened[-1]
+    dead.feed(0.0)
+    assert not recorder.revive(recorder.opened_at + 1.0)  # the headset may still be waking
+    assert recorder.revive(recorder.opened_at + 1.3)
+    assert dead.closed and len(FakeInput.opened) == 2 and recorder.reopens == 1
+    assert not recorder.revive(recorder.opened_at + 1.5)  # a second chance waits longer
+    alive = FakeInput.opened[-1]
+    alive.feed(0.0)
+    alive.feed(0.2)
+    assert not recorder.revive(recorder.opened_at + 30)  # sound came: never reopened again
+    assert not recorder.only_zeros()
+    assert len(recorder.audio()) == 1600  # the dead stream's zeros dropped
+
+
+def test_a_dead_microphone_is_reopened_a_few_times_at_most(monkeypatch):
+    from types import SimpleNamespace
+
+    from agent_orbs import stt
+
+    FakeInput.opened = []
+    monkeypatch.setattr(stt, "sounddevice", lambda: SimpleNamespace(InputStream=FakeInput))
+    recorder = stt.Recorder()
+    recorder.start()
+    while recorder.revive(recorder.opened_at + 5):
+        pass
+    assert recorder.reopens == stt.DEAD_MIC_REOPENS and recorder.only_zeros()

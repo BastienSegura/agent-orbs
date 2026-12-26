@@ -857,6 +857,7 @@ class Manager(QObject):
             self._note(orb.sid, "The speech model is missing", GRAY_TEXT, 4)
             self.player.play(self.alert, 0.8, tag="alert")
             return
+        sound = self.player.describe() if hasattr(self.player, "describe") else "?"
         for voice in list(self.voices.values()):  # starting stops playback
             self.player.fade_out(voice, 0.3)
         self.reply_box.close_box()
@@ -874,7 +875,7 @@ class Manager(QObject):
         )
         self.notes.pop(orb.sid, None)
         self._refresh(orb.sid)
-        log.info("dictation started for %s", orb.sid)
+        log.info("dictation started for %s (%s)", orb.sid, sound)
 
     def dictation_dragged(self, orb: Orb, distance: float) -> None:
         if self.dictation and self.dictation.sid == orb.sid:

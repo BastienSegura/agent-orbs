@@ -30,6 +30,13 @@ SEGMENT_AFTER_S = 14.0  # past this, look for a pause to settle what was said
 CLEAN_PASS_MAX_S = 90.0
 HEARD_WITHIN_S = 1.0  # voice this far from every word read was not read
 SKIPPED_S = 0.8  # this much voice not read: Parakeet skipped some, read it again
+# A microphone stream that sends only exact zeros is dead (26/12/2026: the Atlas Air headset, on
+# some opens, gave a whole dictation of zeros; opening it again worked). Every good recording
+# starts with about 0.5-0.8 s of zeros while the headset wakes, and its noise gate gives zeros in
+# pauses too, so only a stream with nothing but zeros this long after opening is opened again.
+DEAD_MIC_S = 1.2
+DEAD_MIC_AGAIN_S = 2.0  # after a reopen: a little longer, for someone who waits before speaking
+DEAD_MIC_REOPENS = 8
 STRETCH_VOICE_S = 0.5  # a stretch with less unread voice than this is not read on its own
 
 
@@ -291,17 +298,44 @@ class Recorder:
         self._lock = threading.Lock()
         self._stream = None  # a sounddevice InputStream while listening
         self.started = threading.Event()
+        self.heard = False  # a sample other than zero since the stream opened
+        self.opened_at = 0.0
+        self.reopens = 0
 
     def start(self) -> None:
         self._stream = sounddevice().InputStream(
             samplerate=RATE, channels=1, dtype="float32", blocksize=int(RATE * 0.05), callback=self._callback
         )
+        self.opened_at = time.monotonic()
         self._stream.start()
 
     def _callback(self, indata, _frames, _time, _status) -> None:
+        samples = indata[:, 0].copy()
         with self._lock:
-            self._chunks.append(indata[:, 0].copy())
+            self._chunks.append(samples)
+            if not self.heard and np.any(samples):
+                self.heard = True
         self.started.set()
+
+    def revive(self, now: float | None = None) -> bool:
+        """A stream that has sent nothing but zeros for too long is closed and opened
+        again (its zeros dropped). True when it was reopened."""
+        now = time.monotonic() if now is None else now
+        wait = DEAD_MIC_S if self.reopens == 0 else DEAD_MIC_AGAIN_S
+        with self._lock:
+            if self.heard or self.reopens >= DEAD_MIC_REOPENS or now - self.opened_at < wait:
+                return False
+        self.stop()
+        with self._lock:
+            self._chunks = []
+        self.reopens += 1
+        self.start()
+        return True
+
+    def only_zeros(self) -> bool:
+        """Nothing but exact zeros came: a dead microphone, not someone quiet."""
+        with self._lock:
+            return not self.heard
 
     def audio(self) -> np.ndarray:
         with self._lock:
@@ -366,12 +400,20 @@ class Dictation:
                 self._wake.wait(PARTIAL_EVERY_S)
                 if self._state != "listening":
                     break
+                if self.recorder.revive():
+                    log.info("microphone sent only zeros: opened again (%d)", self.recorder.reopens)
+                    continue
                 self.on_partial(self._live_text(self.recorder.audio()))
             self.recorder.stop()
             if self._state == "cancelled":
                 return
             audio = self.recorder.audio()
             seconds = len(audio) / RATE
+            if self.recorder.only_zeros() and self.recorder.reopens > 0:
+                keep_recording(audio, "laptop")
+                log.info("microphone sent only zeros after %d reopen(s)", self.recorder.reopens)
+                self.on_error("The microphone sent only silence: say it again")
+                return
             if seconds <= CLEAN_PASS_MAX_S:
                 text = self.transcriber.text(audio)
             else:

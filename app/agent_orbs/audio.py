@@ -75,6 +75,12 @@ class Player:
             self._voices.append(voice)
         return voice
 
+    def describe(self) -> str:
+        """For the log: is a sound playing, is the output open."""
+        with self._lock:
+            playing = bool(self._voices)
+        return f"sound {'playing' if playing else 'quiet'}, output {'open' if self._stream is not None else 'closed'}"
+
     def warm(self) -> None:
         """Open the output ahead of a likely sound, so the device can wake."""
         self._ensure_stream()
