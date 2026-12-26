@@ -2136,6 +2136,16 @@ class Manager(QObject):
         wake_act = menu.addAction("Wake page…")  # sleeping orbs, and waking them
         quit_act = menu.addAction("Quit orbs")
 
+        # born on the orb's own screen: made without a parent, the menu took the main screen's scale and, on
+        # a laptop screen scaled to 150 %, often opened far too small (Bastien, 26/12/2026)
+        screen = QGuiApplication.screenAt(pos) or orb.screen()
+        if screen is not None:
+            menu.winId()  # its native window now, so it can be placed on that screen before it is laid out
+            handle = menu.windowHandle()
+            if handle is not None and handle.screen() is not screen:
+                handle.setScreen(screen)
+            menu.adjustSize()
+
         self.menu_open = sid
         try:
             chosen = menu.exec(pos)
