@@ -37,6 +37,10 @@ SKIPPED_S = 0.8  # this much voice not read: Parakeet skipped some, read it agai
 DEAD_MIC_S = 1.2
 DEAD_MIC_AGAIN_S = 2.0  # after a reopen: a little longer, for someone who waits before speaking
 DEAD_MIC_REOPENS = 8
+# "Zero" means below one step of 16-bit sound: a dead stream on Windows still carries specks
+# around 1e-7 from the audio engine (26/12/2026: no reopen happened while the kept 16-bit
+# recording was all zeros).
+SILENT_BELOW = 1 / 32767
 STRETCH_VOICE_S = 0.5  # a stretch with less unread voice than this is not read on its own
 
 
@@ -313,7 +317,7 @@ class Recorder:
         samples = indata[:, 0].copy()
         with self._lock:
             self._chunks.append(samples)
-            if not self.heard and np.any(samples):
+            if not self.heard and np.any(np.abs(samples) >= SILENT_BELOW):
                 self.heard = True
         self.started.set()
 

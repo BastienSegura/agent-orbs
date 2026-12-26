@@ -369,3 +369,19 @@ def test_a_dead_microphone_is_reopened_a_few_times_at_most(monkeypatch):
     while recorder.revive(recorder.opened_at + 5):
         pass
     assert recorder.reopens == stt.DEAD_MIC_REOPENS and recorder.only_zeros()
+
+
+def test_specks_of_a_dead_stream_count_as_silence(monkeypatch):
+    from types import SimpleNamespace
+
+    from agent_orbs import stt
+
+    FakeInput.opened = []
+    monkeypatch.setattr(stt, "sounddevice", lambda: SimpleNamespace(InputStream=FakeInput))
+    recorder = stt.Recorder()
+    recorder.start()
+    FakeInput.opened[-1].feed(1e-7)  # what Windows sends from a dead headset microphone
+    assert recorder.only_zeros()
+    assert recorder.revive(recorder.opened_at + 1.3)
+    FakeInput.opened[-1].feed(2 / 32767)  # the faintest real sound
+    assert not recorder.only_zeros()
