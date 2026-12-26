@@ -437,8 +437,22 @@ class Manager(QObject):
         orb.move_center(self._clamp(center, orb.diameter))
         orb.show()
         self.state.set(sid, color=color_name, size=size, seen=time.time())
-        log.info("orb for %s (%s, %s)", self._title(sid), color_name, size)
+        if not saved.get("voice"):  # a voice of its own, at random among the favourites, kept (26/12/2026)
+            picked = self._random_voice(sid)
+            if picked:
+                self.state.set(sid, voice=picked)
+        log.info("orb for %s (%s, %s, voice %s)", self._title(sid), color_name, size, self.orb_voice(sid) or "usual")
         return orb
+
+    def _random_voice(self, sid: str) -> str:
+        """One of the favourite voices (config "voices"), preferring one no other orb speaks with."""
+        pool = [v for v in self.config.voice_pool if known_voice(v)]
+        if not pool:
+            return ""
+        used = {self.orb_voice(other) for other in self.orbs if other != sid}
+        mine = self.orb_voice(sid)
+        free = [v for v in pool if v not in used and v != mine] or [v for v in pool if v != mine] or pool
+        return random.choice(free)
 
     def _remove(self, sid: str) -> None:
         orb = self.orbs.pop(sid, None)
@@ -604,7 +618,8 @@ class Manager(QObject):
         return bool(sid and self.state.get(sid).get("light"))
 
     def orb_voice(self, sid: str) -> str:
-        """The orb's own voice, when its agent gave it one ("voice": "bf_emma"); "" for the usual voices."""
+        """The orb's own voice ("bf_emma"), given at random when it appeared or by its agent; "" for the
+        usual voices (saved as "usual" when chosen, so that no random voice replaces them)."""
         name = str(self.state.get(sid).get("voice") or "") if sid else ""
         return name if english_kokoro_voice(name) else ""
 
@@ -1454,9 +1469,14 @@ class Manager(QObject):
                     applied.append(key)
                 elif key == "voice":
                     name = str(value or "").strip().lower()
-                    if name in ("", "default", "off", "none"):
-                        self.set_voice(sid, "")
+                    if name in ("", "default", "off", "none", "usual"):
+                        self.set_voice(sid, "usual")
                         applied.append(key)
+                    elif name == "random":  # another of the favourites
+                        picked = self._random_voice(sid)
+                        (applied if picked else refused).append(key)
+                        if picked:
+                            self.set_voice(sid, picked)
                     elif known_voice(name):
                         self.set_voice(sid, name)
                         applied.append(key)
@@ -2258,7 +2278,7 @@ class Manager(QObject):
         without a restart: its agent changes it by voice, to try voices while a game runs (26/12/2026)."""
         self.state.set(sid, voice=name or None)
         self.state.save()
-        log.info("own voice for %s: %s", sid, name or "none")
+        log.info("own voice for %s: %s", sid, name if english_kokoro_voice(name or "") else "usual")
         self._refresh(sid)
 
     def set_effect(self, sid: str, name: str, strength: int | bool) -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +23,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "butler": {"voice": "george", "lang": "en-gb", "speed": 1.0},  # cloned from voices/george-ref.wav
         "standard": {"voice": "am_puck", "lang": "en-us", "speed": 1.1},
     },
+    # Each orb gets one of these voices at random, kept (English Kokoro voices, on the processor, so they
+    # stay themselves while a game holds the GPU); its agent can change it ("voice" setting). The owner's
+    # favourites from a trial of all 28 (26/12/2026).
+    "voices": ["af_heart", "af_nova", "af_sarah", "am_liam", "am_echo", "bm_daniel", "bm_lewis", "bm_george"],
     "chime": "breath",  # breath, bell, drop or off
     "private": False,
     "wake": 0.65,  # seconds a sleeping sound device gets before the first sound
@@ -228,6 +233,14 @@ class Config:
             return min(2.0, max(0.0, float(self.data.get("wake", 0.65))))
         except (TypeError, ValueError):
             return 0.65
+
+    @property
+    def voice_pool(self) -> list[str]:
+        """The voices an orb may be given at random (config "voices"); empty: none, the usual voices."""
+        pool = self.data.get("voices")
+        if not isinstance(pool, list):
+            return []
+        return [v for v in pool if isinstance(v, str) and re.fullmatch(r"[ab][fm]_[a-z]+", v)]
 
     def set(self, key: str, value: Any) -> None:
         self.data[key] = value

@@ -627,7 +627,7 @@ def test_a_new_answer_tells_the_phone_when_its_voice_is_ready(manager):
 def test_answers_carry_their_voice_length_and_wave(manager):
     write_session("s1", working=False, replyId="t1", replyText="Done, sir.", spoken={"turnId": "t1", "text": "Done, sir."})
     manager._poll()
-    item = manager._item("t1", "Done, sir.")
+    item = manager._item("t1", "Done, sir.", "s1")  # in the orb's own voice (one at random since 26/12/2026)
     voice = (np.sin(np.linspace(0, 900, 24000 * 2)) * np.linspace(0, 1, 24000 * 2)).astype(np.float32)
     manager._keep_voice(item.render_key, voice)
     entry = next(e for e in manager.phone_history("s1") if e["id"] == "t1")
@@ -928,6 +928,8 @@ def test_an_agent_changes_an_orb_by_voice_without_its_menu(server, manager):
 def test_an_agent_gives_its_orb_another_voice_on_the_spot(server, manager):
     write_session("v8", working=False)
     manager._poll()
+    pool = manager.config.voice_pool
+    assert manager.orb_voice("v8") in pool  # a favourite at random when the orb appeared, kept
     before = manager._item("t1", "Good evening.", "v8")
     status, body, _ = ask(server, "POST", "/api/orbs/v8/settings", b'{"voice": "bf_emma"}', None, local=True)
     result = json.loads(body)
@@ -937,7 +939,14 @@ def test_an_agent_gives_its_orb_another_voice_on_the_spot(server, manager):
     status, body, _ = ask(server, "POST", "/api/orbs/v8/settings", b'{"voice": "george; rm"}', None, local=True)
     assert json.loads(body)["refused"] == ["voice"] and manager.orb_voice("v8") == "bf_emma"
     ask(server, "POST", "/api/orbs/v8/settings", b'{"voice": ""}', None, local=True)
-    assert manager.orb_voice("v8") == "" and manager._item("t1", "Good evening.", "v8").render_key == before.render_key
+    assert manager.orb_voice("v8") == "" and manager.state.get("v8").get("voice") == "usual"
+    usual = manager._item("t1", "Good evening.", "v8")
+    assert usual.voice == "" and usual.render_key != item.render_key
+    manager._remove("v8")
+    manager._poll()  # the orb back after the app's restart: the usual voices stay, no random one
+    assert manager.orb_voice("v8") == ""
+    ask(server, "POST", "/api/orbs/v8/settings", b'{"voice": "random"}', None, local=True)
+    assert manager.orb_voice("v8") in pool
 
 
 def test_every_orb_session_is_told_how_to_change_its_orb():

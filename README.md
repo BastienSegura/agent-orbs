@@ -99,7 +99,7 @@ curl -s -X POST -H "X-Orbs: 1" -H "Content-Type: application/json" \
 | --- | --- |
 | `fx` | `{"radio": 0-100, "cave": 0-100}`, 0 is off; both on, they stack (radio first) |
 | `light` | `true`: answers in the light voice (quicker, plainer) |
-| `voice` | the orb's own voice, any English Kokoro voice (`af_heart`, `bf_emma`, `am_onyx`, `bm_lewis`…: American `a` or British `b`, female `f` or male `m`), from its next answer on; `""` goes back to the usual voices. It runs on the processor, so it stays itself while a game holds the GPU |
+| `voice` | the orb's own voice, any English Kokoro voice (`af_heart`, `bf_emma`, `am_onyx`, `bm_lewis`…: American `a` or British `b`, female `f` or male `m`), from its next answer on. A new orb gets one **at random** among the favourites in `config.json` (`"voices"`), and keeps it. `"random"` picks another favourite; `""` or `"usual"` goes back to the usual voices, for good. These voices run on the processor, so they stay themselves while a game holds the GPU |
 | `autospeak` | `true`: a new answer plays by itself |
 | `size` | points: the nearest of 56, 72, 92, 116 |
 | `transparency` | 0-80 % |
