@@ -46,7 +46,7 @@ import java.util.concurrent.Executors;
 
 /**
  * One artifact, shown as what it is: an image to zoom, a recording or a
- * video playing as it comes, a PDF page by page, text (Markdown formatted);
+ * video playing as it comes, a PDF page by page (pinch to zoom), text (Markdown formatted);
  * any other file opens in another app. One menu for all: Open with, Share, Copy name.
  */
 public class ArtifactActivity extends Activity {
@@ -67,6 +67,7 @@ public class ArtifactActivity extends Activity {
     private List<Artifact> around = new java.util.ArrayList<>(); // what a sideways swipe goes through
     private TextView nameView;
     private ZoomImageView zoomView; // the picture shown, if any
+    private ZoomPages pagesView; // the PDF shown, if any (pinch to zoom, 0.80)
     private android.view.GestureDetector swipes;
     private PullDown pull; // swipe down to close, as in a photo viewer
     private FrameLayout body;
@@ -144,7 +145,7 @@ public class ArtifactActivity extends Activity {
         swipes = new android.view.GestureDetector(this, new android.view.GestureDetector.SimpleOnGestureListener() {
             @Override
             public boolean onFling(android.view.MotionEvent e1, android.view.MotionEvent e2, float vx, float vy) {
-                if (e1 == null || artifact == null || around.size() < 2 || (zoomView != null && zoomView.zoomed())) {
+                if (e1 == null || artifact == null || around.size() < 2 || zoomedIn()) {
                     return false;
                 }
                 float dx = e2.getX() - e1.getX();
@@ -240,7 +241,7 @@ public class ArtifactActivity extends Activity {
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
         if (pull != null && pull.onTouch(ev, // not while a picture is zoomed in, nor while a PDF or a text can scroll up
-                () -> artifact != null && (zoomView == null || !zoomView.zoomed()) && !scrollsUp(body)
+                () -> artifact != null && !zoomedIn() && !scrollsUp(body)
                         && !MiniPlayer.isUnder(this, ev.getRawX(), ev.getRawY()),
                 cancel -> ArtifactActivity.super.dispatchTouchEvent(cancel))) {
             return true;
@@ -249,6 +250,11 @@ public class ArtifactActivity extends Activity {
             ev.setAction(android.view.MotionEvent.ACTION_CANCEL); // the swipe was ours: the views below let go
         }
         return super.dispatchTouchEvent(ev);
+    }
+
+    /** A picture or a PDF zoomed in: a drag moves it, rather than going to another file or closing. */
+    private boolean zoomedIn() {
+        return (zoomView != null && zoomView.zoomed()) || (pagesView != null && pagesView.zoomed());
     }
 
     /** Something in it can still scroll up (a PDF's pages, a text): a finger moving down scrolls it. */
@@ -299,6 +305,7 @@ public class ArtifactActivity extends Activity {
             pageCache.evictAll();
         }
         zoomView = null;
+        pagesView = null;
         body.setBackgroundColor(Color.TRANSPARENT);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         show(nameView, around.get(i));
@@ -685,7 +692,8 @@ public class ArtifactActivity extends Activity {
         }
     }
 
-    /** Every page in a list, each drawn when it scrolls into view (one at a time: PdfRenderer is not shared). */
+    /** Every page in a list, each drawn when it scrolls into view (one at a time: PdfRenderer is not shared).
+     *  Pinch to zoom (0.80): zoomed in, the part on screen is drawn again sharp, on the same thread. */
     private void showPages(PdfRenderer pdf, int[] heights, int width) {
         body.removeAllViews();
         android.widget.ListView list = new android.widget.ListView(this);
@@ -741,7 +749,16 @@ public class ArtifactActivity extends Activity {
                 return view;
             }
         });
-        body.addView(list, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        pagesView = new ZoomPages(this, list, io, ui, (page, inList, toScreen, clip, into) -> {
+            try (PdfRenderer.Page drawn = pdf.openPage(page)) {
+                android.graphics.Matrix m = new android.graphics.Matrix();
+                m.setScale(inList.width() / drawn.getWidth(), inList.height() / drawn.getHeight());
+                m.postTranslate(inList.left, inList.top);
+                m.postConcat(toScreen);
+                drawn.render(into, clip, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+            }
+        });
+        body.addView(pagesView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
     // text: Markdown formatted, code in a fixed font -------------------------------------------
