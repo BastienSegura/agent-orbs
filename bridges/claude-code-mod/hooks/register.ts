@@ -27,6 +27,10 @@ const TOOL = 'orb_say'
 const TOOL_LISTED = 'mcp__agent-orbs__orb_say'
 const SEND = 'orb_send'
 const SEND_LISTED = 'mcp__agent-orbs__orb_send'
+// orb_compact: the app's own /compact, asked for in plain words ("compact"), run once the answer
+// is finished (the owner works by voice and doesn't type commands; 26/12/2026)
+const COMPACT = 'orb_compact'
+const COMPACT_LISTED = 'mcp__agent-orbs__orb_compact'
 const SEND_MAX_MB = 200 // the phone plays audio and video as they come, so big files are fine
 const HEARTBEAT_MS = 15_000
 const ASKED_KEEP_MS = 10 * 60_000 // a prompt no turn began with by then went into a running turn
@@ -134,7 +138,7 @@ function toolDoing(tool: string, args: Record<string, unknown>): string {
   const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
   const first = (what: string) => what.charAt(0).toUpperCase() + what.slice(1)
   const named = (path: unknown) => folderName(text(path))
-  if (tool === TOOL_LISTED || tool === SEND_LISTED || /update_plan$/.test(tool)) return ''
+  if (tool === TOOL_LISTED || tool === SEND_LISTED || tool === COMPACT_LISTED || /update_plan$/.test(tool)) return ''
   if (tool === 'TodoWrite' || tool === 'ToolSearch' || tool === 'AskUserQuestion' || tool === 'ExitPlanMode') return ''
   if (tool === 'Bash' || tool === 'PowerShell') return first(text(args.description)) || 'Running a command'
   if (tool === 'Read') return named(args.file_path) ? `Reading ${named(args.file_path)}` : 'Reading a file'
@@ -429,9 +433,36 @@ async function registerTool($: Engine): Promise<void> {
     isConcurrencySafe: true,
     title: 'Send to phone',
   })
+  const compact = await $.tool.register({
+    name: COMPACT,
+    description:
+      "Compacts this conversation with the app's own /compact, as if the user typed it. It runs once your answer is finished, as soon as the session is idle. Use it only when the user asks to compact (in plain words, often by voice), and say in your reply that it follows.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        focus: { type: 'string', description: "Optional: what the summary should keep, given to /compact as its instructions." },
+      },
+      additionalProperties: false,
+    },
+    isDeferred: false,
+    isReadOnly: true, // nothing changes until the user's own command runs, after the answer
+    isConcurrencySafe: true,
+    title: 'Compact',
+  })
   S.disposeTool = async () => {
     await reg.dispose()
     await send.dispose()
+    await compact.dispose()
+  }
+}
+
+// /compact, run by the app as if typed: from a timer, outside the tool's hook (the app refuses a
+// command run inside a hook the turn waits on); it is queued and runs once the session is idle.
+async function runCompact($: Engine, focus: string): Promise<void> {
+  try {
+    await $.command.run(focus ? { command: 'compact', args: focus } : { command: 'compact' })
+  } catch (err) {
+    $.ui.log(`agent-orbs: /compact could not run (${String(err)})`)
   }
 }
 
@@ -962,6 +993,15 @@ export const register: Register = on => {
     S.spokenFresh = true
     await save($)
     return { result: 'Handed to the orb. It plays only when the user clicks it; nothing has been heard yet.' }
+  })
+
+  // typed as orb_say, as orb_send below
+  on('tool.run', { tool: COMPACT_LISTED as typeof TOOL_LISTED }, async ($, e) => {
+    const args = e as unknown as Record<string, unknown>
+    if (args.agentId !== undefined) return { result: 'Only the main conversation can compact; nothing was queued.' }
+    const focus = typeof args.focus === 'string' ? args.focus.trim().slice(0, 500) : ''
+    $.clock.after(50, () => void runCompact($, focus))
+    return { result: 'Queued: /compact runs as soon as this answer is finished.' }
   })
 
   // typed as orb_say: the engine's list of tools knows orb_send only once it has loaded it
