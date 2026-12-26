@@ -925,6 +925,21 @@ def test_an_agent_changes_an_orb_by_voice_without_its_menu(server, manager):
                kind="text/plain")[0] in (401, 403)  # another site in a browser can't send the page's header
 
 
+def test_an_agent_gives_its_orb_another_voice_on_the_spot(server, manager):
+    write_session("v8", working=False)
+    manager._poll()
+    before = manager._item("t1", "Good evening.", "v8")
+    status, body, _ = ask(server, "POST", "/api/orbs/v8/settings", b'{"voice": "bf_emma"}', None, local=True)
+    result = json.loads(body)
+    assert status == 200 and result["applied"] == ["voice"] and result["settings"]["voice"] == "bf_emma"
+    item = manager._item("t1", "Good evening.", "v8")
+    assert item.voice == "bf_emma" and item.render_key != before.render_key  # made again in the new voice
+    status, body, _ = ask(server, "POST", "/api/orbs/v8/settings", b'{"voice": "george; rm"}', None, local=True)
+    assert json.loads(body)["refused"] == ["voice"] and manager.orb_voice("v8") == "bf_emma"
+    ask(server, "POST", "/api/orbs/v8/settings", b'{"voice": ""}', None, local=True)
+    assert manager.orb_voice("v8") == "" and manager._item("t1", "Good evening.", "v8").render_key == before.render_key
+
+
 def test_every_orb_session_is_told_how_to_change_its_orb():
     from agent_orbs.bridge import common
 

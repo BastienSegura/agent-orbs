@@ -37,7 +37,8 @@ from .pad import Pad, Taps
 from .padmenu import PadMenu, Row
 from .phone import PhoneServer, wav_bytes
 from .replybox import ReplyBox
-from .speech import CAVE, CAVE_STRENGTH, CHIMES, EFFECTS, LIGHT_PROFILE, Speaker, alert, fallback_text, make_chime
+from .speech import (CAVE, CAVE_STRENGTH, CHIMES, EFFECTS, LIGHT_PROFILE, Speaker, alert, english_kokoro_voice,
+                     fallback_text, known_voice, kokoro_profile, make_chime)
 from .speech import RATE as SPEECH_RATE
 from .store import AppState, Config, Session, SessionFolder, read_json, write_json
 from .stt import Dictation, Transcriber
@@ -87,6 +88,7 @@ class Item(NamedTuple):
     render_key: str  # the audio for this exact text and voice (and the orb's sound, as the cave)
     effect: str = ""  # the orb's sound: "" or effects with their strength %, stacked: "radio:80+cave:60"
     light: bool = False  # voiced by the light voice (Kokoro, quick), whatever the chosen voice
+    voice: str = ""  # the orb's own voice (an English Kokoro voice, set by its agent), over both of those
 
 
 @dataclass
@@ -592,14 +594,19 @@ class Manager(QObject):
         return known[reply_id]
 
     def _item(self, key: str, text: str, sid: str = "") -> Item:
-        effect, light = self.effect(sid), self.light_voice(sid)
-        voice = "light" if light else self.config.profile_name
+        effect, light, own = self.effect(sid), self.light_voice(sid), self.orb_voice(sid)
+        voice = own or ("light" if light else self.config.profile_name)
         digest = zlib.crc32(f"{text}|{voice}{'|' + effect if effect else ''}".encode())
-        return Item(key, text, f"{key}|{digest:x}", effect, light)
+        return Item(key, text, f"{key}|{digest:x}", effect, light, own)
 
     def light_voice(self, sid: str) -> bool:
         """The orb voiced by the light voice (its menu, Light voice): quicker answers, a plainer voice."""
         return bool(sid and self.state.get(sid).get("light"))
+
+    def orb_voice(self, sid: str) -> str:
+        """The orb's own voice, when its agent gave it one ("voice": "bf_emma"); "" for the usual voices."""
+        name = str(self.state.get(sid).get("voice") or "") if sid else ""
+        return name if english_kokoro_voice(name) else ""
 
     def effects(self, sid: str) -> dict[str, int]:
         """The orb's effects on its voice and their strength in % (its menu's Radio and Cave sliders; 0: off)."""
@@ -687,7 +694,10 @@ class Manager(QObject):
                 QTimer.singleShot(0, lambda: self._on_speech(sid, item.render_key, samples, "kept on disk"))
                 return
         making.add(item.render_key)
-        profile = LIGHT_PROFILE if item.light else self.config.profile
+        if item.voice:  # the orb's own voice, on the processor: it stays itself while a game holds the GPU
+            profile = kokoro_profile(item.voice)
+        else:
+            profile = LIGHT_PROFILE if item.light else self.config.profile
         self.speaker.render(sid, item.render_key, item.text, profile, item.effect)
 
     def _keep_voice(self, render_key: str, samples) -> None:
@@ -1404,6 +1414,7 @@ class Manager(QObject):
         return {
             "fx": {name: self.effects(sid).get(name, 0) for name in EFFECTS},
             "light": self.light_voice(sid),
+            "voice": self.orb_voice(sid),
             "autospeak": bool(saved.get("autospeak")),
             "size": int(orb.diameter) if orb is not None else int(saved.get("size") or look.DEFAULT_SIZE),
             "transparency": round((1 - opacity) * 100),
@@ -1415,7 +1426,8 @@ class Manager(QObject):
 
     def phone_settings(self, sid: str, changes: dict) -> dict:
         """Changes an orb's settings without its menu, for an agent (Bastien works by voice: "cave at 40" is
-        enough; POST /api/orbs/<id>/settings): any of fx {radio, cave: 0 to 100, 0 off}, light, autospeak,
+        enough; POST /api/orbs/<id>/settings): any of fx {radio, cave: 0 to 100, 0 off}, light, voice (an English
+        Kokoro voice such as bf_emma, "" back to the usual ones), autospeak,
         size (pt: the nearest of the menu's), transparency (0 to 80 %), keepCard (0 to 30 s), colour, look, name.
         A sleeping orb takes the voice settings; the rest wait for it to be awake. Returns what was applied,
         what was refused, and the settings now."""
@@ -1440,6 +1452,16 @@ class Manager(QObject):
                 elif key == "light":
                     self.set_light(sid, on(value))
                     applied.append(key)
+                elif key == "voice":
+                    name = str(value or "").strip().lower()
+                    if name in ("", "default", "off", "none"):
+                        self.set_voice(sid, "")
+                        applied.append(key)
+                    elif known_voice(name):
+                        self.set_voice(sid, name)
+                        applied.append(key)
+                    else:
+                        refused.append(key)
                 elif key == "autospeak":
                     self.state.set(sid, autospeak=on(value))
                     self.state.save()
@@ -2219,6 +2241,14 @@ class Manager(QObject):
         self.state.set(sid, light=bool(on))
         self.state.save()
         log.info("light voice for %s: %s", sid, bool(on))
+        self._refresh(sid)
+
+    def set_voice(self, sid: str, name: str) -> None:
+        """The orb's own voice (an English Kokoro voice; "" for the usual ones), from its next answer on,
+        without a restart: its agent changes it by voice, to try voices while a game runs (26/12/2026)."""
+        self.state.set(sid, voice=name or None)
+        self.state.save()
+        log.info("own voice for %s: %s", sid, name or "none")
         self._refresh(sid)
 
     def set_effect(self, sid: str, name: str, strength: int | bool) -> None:

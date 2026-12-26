@@ -297,6 +297,37 @@ def gpu_busy(max_age_s: float = 10.0) -> bool:
 LIGHT_PROFILE = {"voice": "bm_george", "lang": "en-gb", "speed": 1.0}
 
 
+def english_kokoro_voice(name: str) -> bool:
+    """An English Kokoro voice, as an orb's own voice: American (a) or British (b), female (f) or male (m)."""
+    return bool(re.fullmatch(r"[ab][fm]_[a-z]+", name))
+
+
+def kokoro_voice_names() -> frozenset[str]:
+    """The voices Kokoro's voice file holds (empty when it can't be read: then only the names are checked)."""
+    global _KOKORO_NAMES
+    if _KOKORO_NAMES is None:
+        try:
+            with np.load(paths.MODELS / "voices-v1.0.bin") as data:
+                _KOKORO_NAMES = frozenset(data.files)
+        except (OSError, ValueError):
+            return frozenset()
+    return _KOKORO_NAMES
+
+
+_KOKORO_NAMES: frozenset[str] | None = None
+
+
+def known_voice(name: str) -> bool:
+    """A voice an orb can be given on the spot: an English Kokoro voice that the voice file holds."""
+    names = kokoro_voice_names()
+    return english_kokoro_voice(name) and (not names or name in names)
+
+
+def kokoro_profile(name: str) -> dict:
+    """How an orb's own Kokoro voice is spoken: British English for the b voices, American for the a ones."""
+    return {"voice": name, "lang": "en-gb" if name.startswith("b") else "en-us", "speed": 1.0}
+
+
 def is_kokoro_voice(name: str) -> bool:
     """Kokoro's voices are named like am_puck or bm_george (language, gender, name)."""
     return bool(re.fullmatch(r"[a-z][fm]_[a-z]+", name))
