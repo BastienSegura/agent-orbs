@@ -649,6 +649,7 @@ class Card(QWidget):
     PAD_X, PAD_Y = 12.0, 10.0
     CORAL = QColor("#E03861")
     GREY = QColor("#737885")
+    MIC_ROOM = 14.0  # the live words leave room for a light microphone at their bottom right
 
     def __init__(self, manager: "Manager") -> None:
         super().__init__(None, WINDOW_FLAGS | Qt.WindowType.WindowTransparentForInput)
@@ -735,7 +736,7 @@ class Card(QWidget):
         if live and wanted:
             lm = QFontMetricsF(self.f_live)
             line_h = lm.height() + 2.8
-            lines = _wrap(live, self.f_live, inner - 16)
+            lines = _wrap(live, self.f_live, inner - 16 - self.MIC_ROOM)
             visible = max(1, min(wanted, int((320 - 16) // line_h)))
             cut = len(lines) > visible
             lines = lines[-visible:]  # always the newest words; the oldest shown fades when there were more
@@ -856,6 +857,9 @@ class Card(QWidget):
             for i, line in enumerate(lines):
                 p.setOpacity(self.level * alpha * (0.45 if cut and i == 0 and len(lines) > 1 else 1.0))
                 p.drawText(QPointF(x0 + 8, y + 7 + i * line_h + lm.ascent()), line)
+            # a light microphone at the bottom right: my voice, being heard (27/12/2026)
+            p.setOpacity(self.level * alpha)
+            _icon(p, "mic", QPointF(x0 + inner - 11, y + box_h - 11), 11.0, _with_alpha(self.CORAL, 0.45))
             p.restore()
         if "body" in lay:
             p.save()
@@ -927,8 +931,7 @@ class OrbBar(QWidget):
     PAD = 5.0  # a bar's edge to its buttons
     BTN_R = 12.0
     MAX_NAME = 150.0
-    WAVE_W = 128.0
-    REC_WAVE_W = 100.0
+    BAR_FIXED_W = 220.0  # every state of the bar the same size: no jump when play starts (27/12/2026)
     BAR_W, BAR_GAP = 2.4, 1.7
     INK = QColor("#1d1d1f")
     SOFT = QColor("#EEEFF2")
@@ -983,15 +986,7 @@ class OrbBar(QWidget):
             fm = QFontMetricsF(self.f_name)
             shown = fm.elidedText(text, Qt.TextElideMode.ElideRight, self.MAX_NAME + 30 - 2 * self.PAD_X)
             return math.ceil(fm.horizontalAdvance(shown) + 2 * self.PAD_X), self.NAME_H
-        bar = self.PAD + 2 * self.BTN_R
-        if mode == "hover":
-            fm = QFontMetricsF(self.f_bar)
-            name = min(self.MAX_NAME, fm.horizontalAdvance(text))
-            return math.ceil(2 * bar + 20 + name), self.BAR_H
-        if mode == "playing":
-            return math.ceil(2 * bar + 10 + self.WAVE_W + 8), self.BAR_H
-        queue = QFontMetricsF(self.f_bar).horizontalAdvance("Queue")
-        return math.ceil(2 * bar + 8 + self.REC_WAVE_W + 8 + queue + 8), self.BAR_H
+        return self.BAR_FIXED_W, self.BAR_H  # hover, playing, recording, transcribing: one size
 
     def tick(self, dt: float, mode: str | None, state: dict) -> None:
         text = str(state.get("title", self.text))

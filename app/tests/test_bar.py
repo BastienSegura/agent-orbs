@@ -248,3 +248,12 @@ def test_card_settings_by_voice(manager):
     assert result["settings"]["liveLines"] == manager.LIVE_ALL
     manager.phone_settings("d1", {"liveLines": 3, "listenStatus": False, "cardFolder": False})
     assert manager.live_lines == 3 and not manager.listen_status and not manager.card_folder
+
+
+def test_the_bar_keeps_one_size_in_every_state(manager):
+    orb = manager.orbs["d1"]
+    bar = OrbBar(manager, orb)
+    sizes = {mode: bar._target(mode, "A rather long orb name, for the test") for mode in OrbBar.MODES if mode != "name"}
+    assert len(set(sizes.values())) == 1  # no jump when play starts, nor when I talk
+    assert bar._target("name", "Steve")[0] < OrbBar.BAR_FIXED_W  # the name alone stays small
+    bar.close()
