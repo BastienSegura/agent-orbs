@@ -32,7 +32,7 @@ from .artifacts import Artifacts
 from .audio import Player, Voice
 from .bridge.common import write_instructions
 from .clouds import djb2_seed
-from .orb import Card, NameTag, Orb
+from .orb import Card, Orb, OrbBar
 from .pad import Pad, Taps
 from .padmenu import PadMenu, Row
 from .phone import PhoneServer, wav_bytes
@@ -103,6 +103,7 @@ class Listening:
     cancel_armed: bool = False
     by_pad: bool = False  # started from the controller: a mouse click in a game doesn't cancel it
     as_note: bool = False  # begun while the session worked: a note, even if the turn ends before I send
+    queued: bool = False  # ended with the bar's Queue: kept for my next prompt, worded as the phone's queue
 
 
 @dataclass
@@ -175,7 +176,9 @@ class Manager(QObject):
         self.pad_frozen: list[str] = []  # the open menu's order: it doesn't shuffle under me
         self.orbs: dict[str, Orb] = {}
         self.dying: list[Orb] = []
-        self.tags: dict[str, NameTag] = {}  # per orb, its name under it, while names are shown
+        self.tags: dict[str, OrbBar] = {}  # per orb, what sits under it: its name, or the bar
+        self._bar_until: dict[str, float] = {}  # per orb: its hover bar stays until then (crossing to it)
+        self._bar_peaks: dict[int, list[float]] = {}  # a playing voice's waves, by voice id
         self.audio: dict[str, dict[str, np.ndarray]] = {}
         self._after_wake: dict[str, tuple[list[str], float]] = {}  # messages for sleeping orbs, sent once awake
         self._relays: dict[str, dict] = {}  # sleeping orb -> its message, being passed on by an awake orb's bridge
@@ -299,24 +302,132 @@ class Manager(QObject):
         self._tick_tags(dt)
         self.pad_menu.tick(dt)
 
+    BAR_GRACE_S = 0.35  # the mouse may cross from the orb to its bar
+
     def _tick_tags(self, dt: float) -> None:
-        """Name tags follow their orbs, step aside while the orb's card shows, and fade out with it."""
+        """What sits under each orb: the bar while I talk to it or its answer plays, on hover; else its name
+        while names are shown. Each fades out with its orb."""
+        now = time.monotonic()
         names = self.show_names
         for sid, orb in self.orbs.items():
             tag = self.tags.get(sid)
+            mode = self._bar_mode(sid, orb, tag, now, names)
             if tag is None:
-                if not names:
+                if mode is None:
                     continue
-                tag = self.tags[sid] = NameTag(self, orb)
-            on_card = self.card.isVisible() and self.card.orb is orb and self.card.level > 0.05
-            tag.tick(dt, self._title(sid), names and orb.isVisible() and not orb.closing and not on_card)
+                tag = self.tags[sid] = OrbBar(self, orb)
+            tag.tick(dt, mode, self._bar_state(sid, orb, mode) if mode else {"title": tag.text})
         for sid in [s for s in self.tags if s not in self.orbs]:
             tag = self.tags[sid]
-            tag.tick(dt, tag.text, False)
+            tag.tick(dt, None, {"title": tag.text})
             if not tag.isVisible():
                 del self.tags[sid]
                 tag.close()
                 tag.deleteLater()
+
+    def _bar_mode(self, sid: str, orb: Orb, tag: OrbBar | None, now: float, names: bool) -> str | None:
+        if orb.closing or not orb.isVisible():
+            return None
+        d = self.dictation
+        if d is not None and d.sid == sid:
+            return "transcribing" if d.phase == "transcribing" else "recording"
+        if sid in self.voices:
+            return "playing"
+        aside = (self.menu_open is not None or d is not None or orb.dragging
+                 or (self.reply_box.isVisible() and self.reply_box.sid == sid))
+        if not aside and (orb.hovered or (tag is not None and tag.hovered)):
+            self._bar_until[sid] = now + self.BAR_GRACE_S
+        if not aside and now < self._bar_until.get(sid, 0.0):
+            return "hover"
+        return "name" if names else None
+
+    @staticmethod
+    def _bar_accent(orb: Orb) -> QColor:
+        """The orb's colour on the white bar: its deepest, darkened when too light to read."""
+        colour = QColor(orb.colours[0])
+        return look.mix(colour, QColor(0, 0, 0), 0.25) if colour.lightnessF() > 0.62 else colour
+
+    def _bar_state(self, sid: str, orb: Orb, mode: str) -> dict:
+        state: dict = {"title": self._title(sid), "accent": self._bar_accent(orb)}
+        if mode == "hover":
+            session = self.folder.sessions.get(sid)
+            working = session is None or (session.working and not session.waiting)
+            has = session is not None and (self.item_for(session) is not None or bool(self.state.get(sid).get("lastSpoken")))
+            state["can_play"] = not working and has
+            state["fresh"] = orb.mode == "ready"
+            state["can_talk"] = self.dictation is None
+        elif mode == "playing":
+            voice = self.voices[sid]
+            state["peaks"] = self._peaks_of(voice)
+            state["progress"] = float(getattr(voice, "progress", 0.0))
+            state["paused"] = bool(getattr(voice, "paused", False))
+        elif mode in ("recording", "transcribing"):
+            state["levels"] = self._mic_levels()
+            session = self.folder.sessions.get(sid)
+            state["can_queue"] = session is not None and self._keeps_notes(session)
+        return state
+
+    def _peaks_of(self, voice) -> list[float]:
+        peaks = self._bar_peaks.get(voice.id) if hasattr(voice, "id") else None
+        if peaks is None:
+            samples = getattr(voice, "samples", None)
+            shape = voice_shape(samples, 1, bars=48) if samples is not None else {}
+            peaks = [max(0.12, v / 100) ** 0.8 for v in shape.get("peaks", [])]
+            if len(self._bar_peaks) > 20:
+                self._bar_peaks.clear()
+            if hasattr(voice, "id"):
+                self._bar_peaks[voice.id] = peaks
+        return peaks
+
+    def _mic_levels(self) -> list[float]:
+        """My voice, block by block, as the bar draws it: against the loudest of the last few seconds."""
+        d = self.dictation
+        recorder = getattr(getattr(d, "worker", None), "recorder", None)
+        if recorder is None or not hasattr(recorder, "levels"):
+            return []
+        levels = recorder.levels(80)
+        top = max([0.03, *levels[-60:]])
+        return [max(0.1, min(1.0, v / top)) ** 0.8 for v in levels]
+
+    def bar_action(self, sid: str, name: str, fraction: float | None = None) -> None:
+        """A button of an orb's bar: play, pause, mic, cancel, queue, send, or the waves (move there)."""
+        orb = self.orbs.get(sid)
+        if orb is None:
+            return
+        d = self.dictation
+        if name in ("play", "pause"):
+            if sid in self.voices:
+                self.toggle_pause(sid)
+            else:
+                self._play_or_stop(orb, delay_ms=0)
+        elif name == "wave" and sid in self.voices and fraction is not None:
+            voice = self.voices[sid]
+            seek = getattr(self.player, "seek", None)
+            if seek is not None:
+                seek(voice, fraction)
+        elif name == "mic" and d is None:
+            self.begin_dictation(orb)
+        elif d is not None and d.sid == sid:
+            if name == "cancel":
+                self.cancel_dictation()
+            elif name == "queue":
+                self.queue_dictation()
+            elif name == "send":
+                self.send_dictation()
+        log.info("bar of %s: %s", sid, name)
+
+    def toggle_pause(self, sid: str) -> None:
+        """An answer held where it is, or going on from there."""
+        voice = self.voices.get(sid)
+        if voice is None:
+            return
+        paused = not getattr(voice, "paused", False)
+        pause = getattr(self.player, "pause", None)
+        if pause is not None:
+            pause(voice, paused)
+        else:
+            voice.paused = paused
+        self._refresh(sid)
 
     def _heartbeat(self) -> None:
         try:
@@ -712,7 +823,7 @@ class Manager(QObject):
         if self.dictation and self.dictation.sid == sid:
             mode = "transcribing" if self.dictation.phase == "transcribing" else "listening"
         elif sid in self.voices:
-            mode = "playing"
+            mode = "idle" if getattr(self.voices[sid], "paused", False) else "playing"
         elif session.working and not session.waiting:  # waiting on me is not working
             mode = "working"
         elif item and item.key != heard:
@@ -954,6 +1065,14 @@ class Manager(QObject):
         d.worker.finish()
         self._refresh(d.sid)
 
+    def queue_dictation(self) -> None:
+        """The bar's Queue: what I said is kept for my next prompt, no answer starts (as on the phone)."""
+        d = self.dictation
+        if d is None or d.phase == "transcribing":
+            return
+        d.queued = True
+        self.send_dictation()
+
     def cancel_dictation(self) -> None:
         d, self.dictation = self.dictation, None
         if d is None:
@@ -1117,6 +1236,9 @@ class Manager(QObject):
         if not pressed_now or d is None or d.by_pad or d.phase not in ("starting", "listening"):
             return
         orb = self.orbs.get(d.sid)
+        bar = self.tags.get(d.sid)
+        if bar is not None and bar.contains_global(QPointF(QCursor.pos())):
+            return  # its bar's own buttons: cancel, queue, send
         if orb is not None and not orb.holding and not orb.contains(QPointF(QCursor.pos())):
             log.info("click away from the orb")
             self.cancel_dictation()
@@ -1143,7 +1265,13 @@ class Manager(QObject):
         if orb:
             orb.rendering = False
         self._log_transcript(d.sid, text, seconds)
-        self._deliver(d.sid, text, as_note=d.as_note)
+        session = self.folder.sessions.get(d.sid)
+        if d.queued and text.strip() and session is not None and self._keeps_notes(session):
+            self._write_note(d.sid, {"kind": "said", "text": text, "queued": True})
+            self._note(d.sid, "Kept for your next prompt", GRAY_TEXT, 3)
+            log.info("queued for %s", d.sid)
+        else:
+            self._deliver(d.sid, text, as_note=d.as_note or d.queued)
         self._refresh(d.sid)
         self._resume_auto()
 
@@ -2111,6 +2239,9 @@ class Manager(QObject):
 
     def _play_or_stop(self, orb: Orb, delay_ms: int) -> None:
         sid = orb.sid
+        if sid in self.voices and getattr(self.voices[sid], "paused", False):  # paused from its bar: go on
+            self.toggle_pause(sid)
+            return
         if sid in self.voices:  # second click: stop, with a short fade
             self.player.fade_out(self.voices[sid], 0.5)
             return

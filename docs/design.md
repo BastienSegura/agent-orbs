@@ -49,9 +49,18 @@ One floating orb per agent session you follow: its status at a glance, a short s
   - while dictating: the status in coral and the live words;
   - while waiting on you: the question and its choices, or what needs approval.
 
+## The bar under the orb
+
+Inspired by the phone app, so the orb itself needn't be clicked or held (Bastien, 27/12/2026).
+
+- **On hover** a small white bar opens under the orb (out of its name tag, when names are shown): **play**, the orb's name, **microphone**. Play is filled with the orb's colour while an answer or a question waits unheard, plain once heard, and faded while the agent works (nothing new to play). The mouse can cross from the orb to its bar: the bar stays about 0.35 s after the orb loses the mouse, and as long as the mouse is on it. Hidden while a menu is open, while the orb is dragged, while its reply box is open, and while another orb listens.
+- **While an answer plays** (by the bar, a click or auto speak), the bar shows **pause** and the whole answer's waves in the orb's colour, the heard part full and the rest pale, with a dot where it is, as on the phone. A click on the waves moves there. Paused, the orb rests and a click on it, or on play, goes on; a second click on the orb stops it as before.
+- **While you talk** (the microphone, or a hold on the orb), the bar shows **cancel**, your voice's live waves in one neutral grey for every orb (newest on the right), **Queue** and **send**. Send sends as a click on the orb does; Queue keeps what you said for the next prompt, worded like the phone's queue ("Before this prompt, I also said"), and no answer starts (faded where the session's bridge carries no notes). Clicks on the bar never count as a click away. While transcribing, the bar stays, faded.
+- With **Show names** on, the bar closes back into the name; off, it fades out.
+
 ## Click and right-click
 
-- **Click:** plays the answer after about 0.35 s; a second click stops it with a 0.5 s fade. A working orb ignores clicks (clicking an orb whose answer is still rendering queues the playback).
+- **Click:** plays the answer after about 0.35 s (the bar's play starts at once); a second click stops it with a 0.5 s fade, or goes on if the bar paused it. A working orb ignores clicks (clicking an orb whose answer is still rendering queues the playback).
 - **Double click** (or **Type reply…** in the right-click menu): the **reply box**, a small white panel above the orb, to read and answer without a sound. It shows the latest spoken answer as selectable text (reading it counts as hearing it) and a multi-line input: Enter sends, Shift+Enter starts a new line, Escape closes. Unlike the other orb windows it takes the keyboard, and closing it (Escape, or sending) gives the keyboard back to the app you were in; clicking another app also closes it. What you typed stays as a draft for that orb, across restarts. Sent text goes like dictation: at once, or as a note while the session works. The first click's playback never starts, since a click waits 0.35 s anyway.
 - **Drag and drop:** drag files, images, links or text onto an orb (a white ring while it hovers, a flash on drop), or paste files and images into its reply box: they wait for your next prompt, typed or dictated, and go in front of it (files by their path; an image without a file is saved as one, so the agent can open it). The hover card lists them, the reply box shows them as chips with a cross to remove one, and the card counts them ("2 attached · 1 note for your next prompt"). A dropped file is never moved. Only for a session whose bridge carries notes.
 - **Voices kept:** every voice the app makes is also kept on disk (the data folder's `voice-cache`, ten days), so a restart doesn't make it again.

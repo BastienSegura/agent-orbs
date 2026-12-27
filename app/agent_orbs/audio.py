@@ -45,6 +45,7 @@ class Voice:
         self.wait = 0  # samples of silence before it starts, while the device wakes
         self.tag = tag
         self.done = False
+        self.paused = False  # held where it is (the bar's pause): no sound, no progress
 
     @property
     def progress(self) -> float:
@@ -93,7 +94,20 @@ class Player:
     def fade_out(self, voice: Voice, seconds: float = 0.5) -> None:
         with self._lock:
             if voice in self._voices:
-                voice.fade_step = voice.gain / max(1, int(RATE * seconds))
+                if voice.paused:  # silent already: it just ends
+                    voice.done = True
+                else:
+                    voice.fade_step = voice.gain / max(1, int(RATE * seconds))
+
+    def pause(self, voice: Voice, paused: bool) -> None:
+        """Hold a voice where it is, or let it go on from there."""
+        with self._lock:
+            voice.paused = bool(paused) and not voice.done
+
+    def seek(self, voice: Voice, fraction: float) -> None:
+        """Move a voice to this share of its length (the bar's waves, clicked)."""
+        with self._lock:
+            voice.pos = int(max(0.0, min(0.999, fraction)) * len(voice.samples))
 
     def is_playing(self, voice: Voice | None) -> bool:
         return voice is not None and not voice.done
@@ -140,6 +154,8 @@ class Player:
         mix = np.zeros(frames, dtype=np.float32)
         with self._lock:
             for voice in self._voices:
+                if voice.paused:
+                    continue
                 skip = min(voice.wait, frames)  # still waiting for the device to wake
                 voice.wait -= skip
                 chunk = voice.samples[voice.pos : voice.pos + frames - skip]

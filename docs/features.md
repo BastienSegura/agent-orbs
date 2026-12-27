@@ -46,11 +46,19 @@ Start with the top lessons. They are the expensive part: each one cost hours or 
 - **How:** the orb eases each of its four colours toward its own lightness over about 0.6 s; a world's image is drained the same way, its transparency kept. It follows the agent's own working flag, not the orb's working look: waiting on the user and voicing the answer already count as done, so the orb is in colour before the chime. On by default; the menu's Grey while working, or `greyWorking` in the settings call, turns it off for every orb.
 - **Code:** `app/agent_orbs/orb.py`, `app/agent_orbs/look.py` (`desaturate`, `greyed`).
 
+### The bar under the orb
+
+- **You get:** hover an orb and a small bar opens under it: play, its name, microphone. While an answer plays, its waves in the orb's colour with pause, and a click on the waves moves there. While you talk, your voice's waves in grey with cancel, Queue (kept for your next prompt, no answer starts) and send.
+- **Why:** clicking and holding the orb itself for everything was awkward; the phone app's play button, waves and Queue worked so well that the user wanted them on the computer, Queue above all, for a few rounds of feedback on the same thing before the agent answers.
+- **How:** one small window per orb, which is also its name tag: click-through while it shows only the name, taking clicks (never the keyboard) as a bar. It stays a moment after the mouse leaves the orb so the mouse can reach it. The voice's waves come from the samples playing, the live waves from the microphone's 50 ms blocks. Pause holds the voice in the mixer; Queue writes a queued note like the phone's.
+- **Traps:** a click on the bar's buttons while listening first looked like a click away and cancelled the dictation; the bar is now excluded from that check.
+- **Code:** `app/agent_orbs/orb.py` (`OrbBar`), `app/agent_orbs/app.py` (`_tick_tags`, `bar_action`), `app/agent_orbs/audio.py` (pause, seek), `app/agent_orbs/stt.py` (levels).
+
 ### Names under the orbs
 
 - **You get:** Show names keeps each orb's name in a small white pill under it, all the time, not only on the hover card.
 - **Why:** with many orbs the user wanted to know which is which without hovering each one.
-- **How:** a small click-through window per orb that follows it, fades with the orb's transparency, and steps aside while the orb's card shows, since the card carries the name. Off by default; the menu's Show names, or `names` in the settings call, for every orb at once.
+- **How:** a small click-through window per orb that follows it, fades with the orb's transparency, and opens into the bar on hover. Off by default; the menu's Show names, or `names` in the settings call, for every orb at once.
 - **Code:** `app/agent_orbs/orb.py` (`NameTag`), `app/agent_orbs/app.py`.
 
 ### Waiting on you

@@ -305,6 +305,7 @@ class Recorder:
         self.heard = False  # a sample other than zero since the stream opened
         self.opened_at = 0.0
         self.reopens = 0
+        self._levels: list[float] = []  # each 50 ms block's loudness (RMS), for the bar's live waves
 
     def start(self) -> None:
         self._stream = sounddevice().InputStream(
@@ -315,7 +316,11 @@ class Recorder:
 
     def _callback(self, indata, _frames, _time, _status) -> None:
         samples = indata[:, 0].copy()
+        level = float(np.sqrt(np.mean(samples * samples))) if len(samples) else 0.0
         with self._lock:
+            self._levels.append(level)
+            if len(self._levels) > 400:
+                del self._levels[:-200]
             self._chunks.append(samples)
             if not self.heard and np.any(np.abs(samples) >= SILENT_BELOW):
                 self.heard = True
@@ -335,6 +340,11 @@ class Recorder:
         self.reopens += 1
         self.start()
         return True
+
+    def levels(self, n: int) -> list[float]:
+        """The loudness of the last n blocks of 50 ms, the newest last."""
+        with self._lock:
+            return list(self._levels[-n:])
 
     def only_zeros(self) -> bool:
         """Nothing but exact zeros came: a dead microphone, not someone quiet."""

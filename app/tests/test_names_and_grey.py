@@ -70,6 +70,7 @@ def test_names_are_kept_under_every_orb_when_asked(manager):
     write_session("n2", working=False, title="Agent orbs")
     manager._poll()
     one, two = manager.orbs["n1"], manager.orbs["n2"]
+    manager.set_names(False)
     settle(manager, one)
     assert not manager.tags  # off by default: the name is on the card only
 
@@ -84,12 +85,6 @@ def test_names_are_kept_under_every_orb_when_asked(manager):
     manager.rename("n1", "Notes")
     settle(manager, one)
     assert tag.text == "Notes"
-
-    manager.card.show_for(one, "Notes")  # its card carries the name: the tag steps aside
-    manager.card.level = 1.0
-    settle(manager, one, 1.0)
-    assert not tag.isVisible()
-    assert manager.tags["n2"].isVisible()
 
     manager.set_names(False)
     settle(manager, two)

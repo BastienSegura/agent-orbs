@@ -11,6 +11,7 @@ Works with **Claude Code**, **Codex** and **OpenCode**, on **Windows, macOS and 
 ## What it does
 
 - **Status at a glance:** a slow breath when idle, a grey orb with a spinning arc in colour while the agent works (so a coloured orb has something for you), ripples and a soft chime when an answer is ready. Names can stay under the orbs all the time.
+- **A bar under the orb:** hover it for play, its name and a microphone; while an answer plays, its waves in the orb's colour (pause, click to move); while you talk, your voice's waves with cancel, Queue (kept for your next prompt) and send.
 - **Click to listen:** the agent writes a short spoken version of each answer (1-3 plain sentences); the orb renders it in the background and plays it when you click. Your written reply stays complete.
 - **Reply box:** double-click an orb to read its answer silently and type a reply in a small panel above it; Escape gives the keyboard back to your app, and drafts are kept per orb.
 - **Drop context on an orb:** files, images, links or text dropped on an orb (or pasted into its reply box) go in front of your next prompt.

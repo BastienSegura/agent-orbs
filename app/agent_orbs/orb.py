@@ -870,60 +870,171 @@ class Card(QWidget):
         p.end()
 
 
-class NameTag(QWidget):
-    """An orb's name, kept under it while names are shown (Bastien, 27/12/2026). It never takes the mouse,
-    and steps aside while the orb's card shows, which carries the name already."""
+
+def _icon(p: QPainter, kind: str, c: QPointF, s: float, colour: QColor) -> None:
+    """The bar's icons, drawn: play, pause, mic, send, close."""
+    p.save()
+    p.translate(c)
+    pen = QPen(colour, max(1.4, s * 0.12))
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    if kind == "play":
+        path = QPainterPath()
+        path.moveTo(-s * 0.2, -s * 0.36)
+        path.lineTo(s * 0.44, 0)
+        path.lineTo(-s * 0.2, s * 0.36)
+        path.closeSubpath()
+        p.setPen(QPen(colour, s * 0.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.setBrush(colour)
+        p.drawPath(path)
+    elif kind == "pause":
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(colour)
+        for dx in (-s * 0.19, s * 0.19):
+            p.drawRoundedRect(QRectF(dx - s * 0.1, -s * 0.34, s * 0.2, s * 0.68), s * 0.06, s * 0.06)
+    elif kind == "mic":
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(colour)
+        p.drawRoundedRect(QRectF(-s * 0.15, -s * 0.46, s * 0.3, s * 0.52), s * 0.15, s * 0.15)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(pen)
+        p.drawArc(QRectF(-s * 0.29, -s * 0.3, s * 0.58, s * 0.52), 180 * 16, 180 * 16)
+        p.drawLine(QPointF(0, s * 0.22), QPointF(0, s * 0.42))
+    elif kind == "send":
+        p.setPen(pen)
+        p.drawLine(QPointF(0, s * 0.34), QPointF(0, -s * 0.32))
+        p.drawLine(QPointF(-s * 0.26, -s * 0.06), QPointF(0, -s * 0.32))
+        p.drawLine(QPointF(s * 0.26, -s * 0.06), QPointF(0, -s * 0.32))
+    elif kind == "close":
+        p.setPen(pen)
+        p.drawLine(QPointF(-s * 0.24, -s * 0.24), QPointF(s * 0.24, s * 0.24))
+        p.drawLine(QPointF(-s * 0.24, s * 0.24), QPointF(s * 0.24, -s * 0.24))
+    p.restore()
+
+
+class OrbBar(QWidget):
+    """What sits under an orb (Bastien, 27/12/2026, from the phone app): its name while names are shown;
+    on hover a bar with play, the name and the microphone; while an answer plays, its waves in the orb's
+    colour (heard part full, a dot where it is; click to move); while I talk, my voice's waves in grey with
+    cancel, Queue (kept for my next prompt) and send. It never takes the keyboard."""
 
     SHADOW = 10  # room around the pill for its shadow
-    PAD_X, PAD_Y = 9.0, 3.5
-    MAX_W = 180.0
     GAP = 6.0
+    NAME_H, BAR_H = 22.0, 34.0
+    PAD_X = 9.0  # the name alone
+    PAD = 5.0  # a bar's edge to its buttons
+    BTN_R = 12.0
+    MAX_NAME = 150.0
+    WAVE_W = 128.0
+    REC_WAVE_W = 100.0
+    BAR_W, BAR_GAP = 2.4, 1.7
+    INK = QColor("#1d1d1f")
+    SOFT = QColor("#EEEFF2")
+    GRAPHITE = QColor("#5F6368")  # my voice: one neutral grey for every orb, as a chat app draws it
+    MODES = ("name", "hover", "playing", "recording", "transcribing")
 
     def __init__(self, manager: "Manager", orb: Orb) -> None:
-        super().__init__(None, WINDOW_FLAGS | Qt.WindowType.WindowTransparentForInput)
+        super().__init__(None, WINDOW_FLAGS)
         self.manager = manager
         self.orb = orb
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.f_name = _font(11.5, QFont.Weight.DemiBold)
+        self.f_bar = _font(12, QFont.Weight.DemiBold)
         self.text = ""
-        self.shown = ""  # the text as drawn, elided to fit
+        self.mode: str | None = None
+        self.state: dict = {}
         self.level = 0.0
-        self.box_w = self.box_h = 0.0
+        self.box_w = self.box_h = 0.0  # eased toward the mode's size
+        self.target_w = self.target_h = 0.0
+        self.content = 1.0  # the contents fade in after a change of mode
+        self.hits: dict[str, QRectF] = {}  # in the window's coordinates, as last drawn
+        self.hot: str | None = None  # what the cursor is on
+        self.pressed_on: str | None = None
+        self.hovered = False
+        self.through: bool | None = None
         self.setFixedSize(10, 10)
 
+    # window ------------------------------------------------------------------
     def showEvent(self, event) -> None:
         super().showEvent(event)
         native.setup_window(self, self.manager.private)
-        native.set_click_through(self, True)
+        self.through = None
 
     def apply_private(self, private: bool) -> None:
         if self.isVisible():
             native.set_capture_excluded(self, private)
 
-    def _relayout(self, text: str) -> None:
-        self.text = text
-        fm = QFontMetricsF(self.f_name)
-        self.shown = fm.elidedText(text, Qt.TextElideMode.ElideRight, self.MAX_W - 2 * self.PAD_X)
-        self.box_w = math.ceil(fm.horizontalAdvance(self.shown) + 2 * self.PAD_X)
-        self.box_h = math.ceil(fm.height() + 2 * self.PAD_Y)
-        self.setFixedSize(int(self.box_w + 2 * self.SHADOW), int(self.box_h + 2 * self.SHADOW))
+    def contains_global(self, point) -> bool:
+        if not self.isVisible() or self.mode in (None, "name"):
+            return False
+        local = QPointF(point) - QPointF(self.x(), self.y())
+        return QRectF(self.SHADOW, self.SHADOW, self.box_w, self.box_h).contains(local)
 
-    def tick(self, dt: float, text: str, wanted: bool) -> None:
-        if text != self.text:
-            self._relayout(text)
-        self.level = _ease(self.level, 1.0 if wanted and text else 0.0, 10, dt)
-        if not wanted and self.level < 0.02:
+    # size ------------------------------------------------------------------
+    def _target(self, mode: str, text: str) -> tuple[float, float]:
+        if mode == "name":
+            fm = QFontMetricsF(self.f_name)
+            shown = fm.elidedText(text, Qt.TextElideMode.ElideRight, self.MAX_NAME + 30 - 2 * self.PAD_X)
+            return math.ceil(fm.horizontalAdvance(shown) + 2 * self.PAD_X), self.NAME_H
+        bar = self.PAD + 2 * self.BTN_R
+        if mode == "hover":
+            fm = QFontMetricsF(self.f_bar)
+            name = min(self.MAX_NAME, fm.horizontalAdvance(text))
+            return math.ceil(2 * bar + 20 + name), self.BAR_H
+        if mode == "playing":
+            return math.ceil(bar + 10 + self.WAVE_W + 10), self.BAR_H
+        queue = QFontMetricsF(self.f_bar).horizontalAdvance("Queue")
+        return math.ceil(2 * bar + 8 + self.REC_WAVE_W + 8 + queue + 8), self.BAR_H
+
+    def tick(self, dt: float, mode: str | None, state: dict) -> None:
+        text = str(state.get("title", self.text))
+        self.state = state
+        if mode is not None and (mode != self.mode or text != self.text):
+            first = self.mode is None or not self.isVisible()
+            self.target_w, self.target_h = self._target(mode, text)
+            if first:
+                self.box_w, self.box_h = self.target_w, self.target_h
+            if mode != self.mode:
+                self.content = 0.0 if not first else 1.0
+            self.mode = mode
+            self.text = text
+        self.level = _ease(self.level, 1.0 if mode is not None and text else 0.0, 10, dt)
+        if mode is None and self.level < 0.02:
             self.level = 0.0
+            self.mode = None
+            self.hovered = False
             if self.isVisible():
                 self.hide()
             return
+        k = min(1.0, 16 * dt)
+        self.box_w += (self.target_w - self.box_w) * k
+        self.box_h += (self.target_h - self.box_h) * k
+        if abs(self.box_w - self.target_w) < 0.4 and abs(self.box_h - self.target_h) < 0.4:
+            self.box_w, self.box_h = self.target_w, self.target_h
+        self.content = min(1.0, self.content + dt / 0.18)
+        side_w = int(math.ceil(max(self.box_w, self.target_w) + 2 * self.SHADOW))
+        side_h = int(math.ceil(max(self.box_h, self.target_h) + 2 * self.SHADOW))
+        if (self.width(), self.height()) != (side_w, side_h):
+            self.setFixedSize(side_w, side_h)
         if not self.isVisible():
             self._place()
             self.show()
         self._place()
+        through = self.mode in (None, "name")  # a name lets the mouse through; a bar takes clicks
+        if through != self.through:
+            native.set_click_through(self, through)
+            self.through = through
+        cursor = QPointF(QCursor.pos())
+        self.hovered = self.contains_global(cursor)
+        local = cursor - QPointF(self.x(), self.y())
+        hot = next((name for name, rect in self.hits.items() if rect.contains(local)), None) if self.hovered else None
+        if hot != self.hot:
+            self.hot = hot
+            self.setCursor(Qt.CursorShape.PointingHandCursor if hot else Qt.CursorShape.ArrowCursor)
         self.update()
 
     def _place(self) -> None:
@@ -932,37 +1043,164 @@ class NameTag(QWidget):
         reach = orb.draw_d / 2 * (orb.world.scale() if orb.world is not None else 1.0)
         screen = QGuiApplication.screenAt(center.toPoint()) or QGuiApplication.primaryScreen()
         geo = screen.geometry()
+        box_h = max(self.box_h, self.target_h)
         top = center.y() + reach + self.GAP
-        lowest = geo.bottom() - 2 - self.box_h
+        lowest = geo.bottom() - 2 - box_h
         if top > lowest:  # an orb near the screen's bottom edge: tucked up over its rim, still under it
             top = lowest
             if top < center.y() + reach * 0.25:  # it would hide too much of the orb: above it instead
-                top = center.y() - reach - self.GAP - self.box_h
-        left = center.x() - self.box_w / 2
-        left = max(geo.left() + 4, min(left, geo.right() - 4 - self.box_w))
+                top = center.y() - reach - self.GAP - box_h
+        width = max(self.box_w, self.target_w)
+        left = center.x() - width / 2
+        left = max(geo.left() + 4, min(left, geo.right() - 4 - width))
         x, y = int(round(left - self.SHADOW)), int(round(top - self.SHADOW))
         if (self.x(), self.y()) != (x, y):
             self.move(x, y)
 
-    def paintEvent(self, _event) -> None:
-        if not self.shown:
+    # mouse -----------------------------------------------------------------
+    def _hit(self, pos: QPointF) -> str | None:
+        return next((name for name, rect in self.hits.items() if rect.contains(pos)), None)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.pressed_on = self._hit(event.position())
+        elif event.button() == Qt.MouseButton.RightButton and self.manager.dictation is None:
+            self.manager.show_menu(self.orb, event.globalPosition().toPoint())
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() != Qt.MouseButton.LeftButton:
             return
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        p.setOpacity(max(0.0, min(1.0, self.level * self.orb.fade * self.orb.opacity_now)))
-        box = QRectF(self.SHADOW, self.SHADOW, self.box_w, self.box_h)
-        radius = self.box_h / 2
+        hit = self._hit(event.position())
+        pressed, self.pressed_on = self.pressed_on, None
+        if hit is None or hit != pressed:
+            return
+        fraction = None
+        if hit == "wave":
+            rect = self.hits["wave"]
+            fraction = (event.position().x() - rect.left()) / max(1.0, rect.width())
+        self.manager.bar_action(self.orb.sid, hit, fraction)
+
+    # drawing ---------------------------------------------------------------
+    def _pill(self, p: QPainter, box: QRectF) -> None:
+        radius = box.height() / 2
         p.setPen(Qt.PenStyle.NoPen)
         for i in range(5, 0, -1):  # a soft shadow, as the card's but smaller
             grow = i * 1.6
             p.setBrush(QColor(0, 0, 0, int(255 * 0.16 / 5 * (1 - i / 6))))
             p.drawRoundedRect(box.adjusted(-grow, -grow + 2, grow, grow + 2), radius + grow, radius + grow)
-        p.setBrush(QColor.fromRgbF(0.99, 0.99, 0.99, 0.95))
+        p.setBrush(QColor.fromRgbF(0.99, 0.99, 0.99, 0.96))
         p.setPen(QPen(QColor(0, 0, 0, int(255 * 0.09)), 1.0))
         p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), radius - 0.5, radius - 0.5)
-        p.setFont(self.f_name)
-        p.setPen(QColor("#1d1d1f"))
-        fm = QFontMetricsF(self.f_name)
-        p.drawText(QPointF(box.left() + self.PAD_X, box.top() + self.PAD_Y + fm.ascent()), self.shown)
+
+    def _button(self, p: QPainter, name: str, c: QPointF, kind: str, fill: QColor, ink: QColor,
+                enabled: bool = True) -> None:
+        r = self.BTN_R
+        if enabled:
+            self.hits[name] = QRectF(c.x() - r - 2, c.y() - r - 2, 2 * r + 4, 2 * r + 4)
+        if enabled and self.hot == name:
+            fill = look.mix(fill, BLACK, 0.08)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(fill)
+        p.drawEllipse(c, r, r)
+        p.save()
+        if not enabled:
+            p.setOpacity(p.opacity() * 0.35)
+        _icon(p, kind, c + (QPointF(r * 0.04, 0) if kind == "play" else QPointF(0, 0)), r * 1.05, ink)
+        p.restore()
+
+    def _bars(self, p: QPainter, rect: QRectF, values: list[float], colour: QColor, rest: QColor | None = None,
+              upto: float = 1.0, dot: bool = False, fade_left: bool = False) -> None:
+        step = self.BAR_W + self.BAR_GAP
+        n = len(values)
+        if not n:
+            return
+        x0 = rect.right() - (n * step - self.BAR_GAP) if fade_left else rect.left()
+        mid = rect.center().y()
+        p.setPen(Qt.PenStyle.NoPen)
+        for i, v in enumerate(values):
+            h = max(self.BAR_W, min(1.0, v) * rect.height())
+            c = QColor(colour if rest is None or (i + 0.5) / n <= upto else rest)
+            if fade_left:
+                c.setAlphaF(c.alphaF() * (0.35 + 0.65 * (i / max(1, n - 1)) ** 0.6))
+            p.setBrush(c)
+            p.drawRoundedRect(QRectF(x0 + i * step, mid - h / 2, self.BAR_W, h), self.BAR_W / 2, self.BAR_W / 2)
+        if dot:
+            p.setBrush(colour)
+            p.drawEllipse(QPointF(x0 + max(0.0, min(1.0, upto)) * (n * step - self.BAR_GAP), mid), 4.2, 4.2)
+
+    def paintEvent(self, _event) -> None:
+        if self.mode is None or not self.text:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        fade = self.level * self.orb.fade * (self.orb.opacity_now if self.mode == "name" else 1.0)
+        p.setOpacity(max(0.0, min(1.0, fade)))
+        box = QRectF(self.SHADOW, self.SHADOW, self.box_w, self.box_h)
+        self._pill(p, box)
+        p.setClipRect(box)
+        p.setOpacity(p.opacity() * self.content)
+        self.hits = {}
+        st = self.state
+        accent = QColor(st.get("accent") or self.GRAPHITE)
+        cy = box.center().y()
+        r = self.BTN_R
+        left = QPointF(box.left() + self.PAD + r, cy)
+        right = QPointF(box.right() - self.PAD - r, cy)
+        if self.mode == "name":
+            p.setFont(self.f_name)
+            p.setPen(self.INK)
+            fm = QFontMetricsF(self.f_name)
+            shown = fm.elidedText(self.text, Qt.TextElideMode.ElideRight, box.width() - 2 * self.PAD_X)
+            p.drawText(box, Qt.AlignmentFlag.AlignCenter, shown)
+        elif self.mode == "hover":
+            fresh = bool(st.get("fresh"))
+            can_play = bool(st.get("can_play"))
+            if fresh and can_play:
+                self._button(p, "play", left, "play", accent, QColor("white"))
+            else:
+                self._button(p, "play", left, "play", self.SOFT, self.INK, enabled=can_play)
+            self._button(p, "mic", right, "mic", self.SOFT, self.INK, enabled=bool(st.get("can_talk", True)))
+            p.setFont(self.f_bar)
+            p.setPen(self.INK)
+            fm = QFontMetricsF(self.f_bar)
+            area = QRectF(left.x() + r + 10, box.top(), right.x() - r - 10 - (left.x() + r + 10), box.height())
+            p.drawText(area, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter,
+                       fm.elidedText(self.text, Qt.TextElideMode.ElideRight, area.width()))
+        elif self.mode == "playing":
+            paused = bool(st.get("paused"))
+            self._button(p, "pause", left, "play" if paused else "pause", accent, QColor("white"))
+            area = QRectF(left.x() + r + 10, box.top() + 9, box.right() - 8 - (left.x() + r + 10), box.height() - 18)
+            peaks = list(st.get("peaks") or [])
+            if peaks:
+                n = max(1, int((area.width() + self.BAR_GAP) // (self.BAR_W + self.BAR_GAP)))
+                values = [peaks[min(len(peaks) - 1, int(i * len(peaks) / n))] for i in range(n)]
+                self._bars(p, area, values, accent, rest=look.mix(accent, QColor("white"), 0.68),
+                           upto=float(st.get("progress", 0.0)), dot=True)
+                self.hits["wave"] = area.adjusted(0, -8, 0, 8)
+        else:  # recording, transcribing
+            live = self.mode == "recording"
+            self._button(p, "cancel", left, "close", self.SOFT, self.INK, enabled=live)
+            self._button(p, "send", right, "send", self.GRAPHITE, QColor("white"), enabled=live)
+            fm = QFontMetricsF(self.f_bar)
+            qw = fm.horizontalAdvance("Queue")
+            queue = QRectF(right.x() - r - 8 - qw, box.top(), qw, box.height())
+            can_queue = live and bool(st.get("can_queue", True))  # only where the bridge keeps notes
+            p.save()
+            if not can_queue:
+                p.setOpacity(p.opacity() * 0.35)
+            p.setFont(self.f_bar)
+            p.setPen(look.mix(self.GRAPHITE, BLACK, 0.35) if self.hot == "queue" else self.GRAPHITE)
+            p.drawText(queue, Qt.AlignmentFlag.AlignCenter, "Queue")
+            p.restore()
+            if can_queue:
+                self.hits["queue"] = queue.adjusted(-4, 4, 4, -4)
+            area = QRectF(left.x() + r + 8, box.top() + 9, queue.left() - 8 - (left.x() + r + 8), box.height() - 18)
+            n = max(1, int((area.width() + self.BAR_GAP) // (self.BAR_W + self.BAR_GAP)))
+            levels = list(st.get("levels") or [])[-n:]
+            values = [0.0] * (n - len(levels)) + levels
+            colour = QColor(self.GRAPHITE)
+            if not live:
+                colour.setAlphaF(0.45)
+            self._bars(p, area, values, colour, fade_left=True)
         p.end()
