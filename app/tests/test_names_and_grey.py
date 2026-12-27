@@ -118,3 +118,24 @@ def test_an_agent_turns_both_on_and_off_for_every_orb(manager):
     assert manager.config.data["names"] is True  # kept across restarts
     manager.phone_settings("a1", {"names": False, "greyWorking": "on"})
     assert not manager.show_names and manager.grey_working
+
+
+def test_a_tag_stays_under_an_orb_near_the_bottom_edge(manager):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QGuiApplication
+
+    manager.set_names(True)
+    write_session("e1", working=False, title="Edge")
+    manager._poll()
+    orb = manager.orbs["e1"]
+    geo = QGuiApplication.primaryScreen().geometry()
+    r = orb.draw_d / 2
+    for gap_below in (r + 12, r + 4):  # short of room for the tag, then as close as an orb is kept to the edge
+        orb.move_center(QPointF(geo.center().x(), geo.bottom() - gap_below))
+        settle(manager, orb, 0.5)
+        tag = manager.tags["e1"]
+        assert tag.y() + tag.SHADOW > orb.center_global().y()  # still under the orb
+        assert tag.y() + tag.SHADOW + tag.box_h <= geo.bottom()
+    orb.move_center(QPointF(geo.center().x(), geo.bottom() - 2))  # half off the screen: above it
+    settle(manager, orb, 0.5)
+    assert manager.tags["e1"].y() + manager.tags["e1"].SHADOW + manager.tags["e1"].box_h < orb.center_global().y()

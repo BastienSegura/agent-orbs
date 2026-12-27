@@ -933,8 +933,11 @@ class NameTag(QWidget):
         screen = QGuiApplication.screenAt(center.toPoint()) or QGuiApplication.primaryScreen()
         geo = screen.geometry()
         top = center.y() + reach + self.GAP
-        if top + self.box_h > geo.bottom() - 4:  # no room under it: above
-            top = center.y() - reach - self.GAP - self.box_h
+        lowest = geo.bottom() - 2 - self.box_h
+        if top > lowest:  # an orb near the screen's bottom edge: tucked up over its rim, still under it
+            top = lowest
+            if top < center.y() + reach * 0.25:  # it would hide too much of the orb: above it instead
+                top = center.y() - reach - self.GAP - self.box_h
         left = center.x() - self.box_w / 2
         left = max(geo.left() + 4, min(left, geo.right() - 4 - self.box_w))
         x, y = int(round(left - self.SHADOW)), int(round(top - self.SHADOW))

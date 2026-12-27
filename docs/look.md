@@ -170,7 +170,7 @@ The octave step is a rotation of about 34 degrees with a scale of about 2, which
 
 ## Name tags
 
-- **Show names** (the menu, off by default) keeps each orb's name under it: the name you gave it, else its session's title. A white pill like the card (99% white at 95%, 1 pt hairline in black at 9%, a small soft shadow), 11.5 pt semibold near black, padded 9 by 3.5 pt, at most 180 pt wide and truncated at the end. It sits 6 pt under the orb's body (a world's too, rings aside), or above it when the screen's edge leaves no room, and follows the orb as it moves.
+- **Show names** (the menu, off by default) keeps each orb's name under it: the name you gave it, else its session's title. A white pill like the card (99% white at 95%, 1 pt hairline in black at 9%, a small soft shadow), 11.5 pt semibold near black, padded 9 by 3.5 pt, at most 180 pt wide and truncated at the end. It sits 6 pt under the orb's body (a world's too, rings aside); near the screen's bottom edge it tucks up over the orb's rim, and goes above the orb only when it would cover more than its lowest part. It follows the orb as it moves.
 - It fades with the orb's transparency, steps aside while the orb's card shows (the card carries the name), and fades out with the orb.
 
 ## Ready: an answer is waiting
