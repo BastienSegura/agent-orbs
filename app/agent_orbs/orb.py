@@ -514,6 +514,10 @@ class Orb(QWidget):
 
     def _hold_fired(self) -> None:
         if self.pressed and not self.dragging and self.manager.dictation is None:
+            # the timer can run out late, behind a busy frame: a button already let go is a click whose
+            # release is still on its way, never a hold (Bastien, 27/12/2026: clicks often started listening)
+            if native.left_button_down() is False:
+                return
             self.holding = True
             self.manager.begin_dictation(self)
 
@@ -529,8 +533,9 @@ class Orb(QWidget):
             self.press_global = event.globalPosition()
             self.press_pos = self.pos()
             if not self._dictating_here():
-                self.hold_timer.start()
-                self.manager.orb_pressed(self)
+                self.manager.orb_pressed(self)  # it may wake the sound output, which takes a moment
+                hold_ms = getattr(self.manager, "hold_ms", None)
+                self.hold_timer.start(hold_ms(self) if hold_ms else self.hold_timer.interval())
         elif event.button() == Qt.MouseButton.RightButton:
             if self._dictating_here():
                 self.manager.cancel_dictation()

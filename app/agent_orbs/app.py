@@ -233,6 +233,27 @@ class Manager(QObject):
     def private(self) -> bool:
         return bool(self.config.data.get("private"))
 
+    HOLD_MS = 500  # a press held this long starts listening (0.3 s turned too many clicks into listening)
+    HOLD_READY_EXTRA_MS = 300  # more on an orb whose answer I haven't heard: the click that plays it is likely
+
+    @property
+    def hold_base(self) -> int:
+        """How long a press is held before the orb listens, in ms (config "hold", 200 to 1500)."""
+        try:
+            return max(200, min(1500, int(self.config.data.get("hold", self.HOLD_MS))))
+        except (TypeError, ValueError):
+            return self.HOLD_MS
+
+    def hold_ms(self, orb: Orb) -> int:
+        """This press's hold time: longer while the orb has an answer or a question I haven't heard (Bastien,
+        27/12/2026: "the orb should wait a little bit more before listening, especially when there is a message
+        I didn't hear yet")."""
+        return self.hold_base + (self.HOLD_READY_EXTRA_MS if orb.mode == "ready" else 0)
+
+    def set_hold(self, ms: int) -> None:
+        self.config.set("hold", max(200, min(1500, int(ms))))
+        log.info("hold to talk: %s ms", self.hold_base)
+
     @property
     def show_names(self) -> bool:
         """Every orb's name kept under it, not only on its card (Bastien, 27/12/2026)."""
@@ -883,7 +904,7 @@ class Manager(QObject):
 
     # ---------------------------------------------------------------- dictation
     def begin_dictation(self, orb: Orb) -> None:
-        """Hold for 0.3 s: the orb turns coral and the microphone opens."""
+        """Held long enough (hold_ms): the orb turns coral and the microphone opens."""
         if self.dictation is not None:
             return
         if not Transcriber.available():
@@ -1482,6 +1503,7 @@ class Manager(QObject):
             "name": str(saved.get("name") or ""),
             "names": self.show_names,  # these two are the app's, for every orb
             "greyWorking": self.grey_working,
+            "hold": self.hold_base,
         }
 
     def phone_settings(self, sid: str, changes: dict) -> dict:
@@ -1489,7 +1511,8 @@ class Manager(QObject):
         enough; POST /api/orbs/<id>/settings): any of fx {radio, cave: 0 to 100, 0 off}, light, voice (an English
         Kokoro voice such as bf_emma, "" back to the usual ones), autospeak,
         size (pt: the nearest of the menu's), transparency (0 to 80 %), keepCard (0 to 30 s), colour, look, name;
-        and for every orb at once: names (each orb's name kept under it), greyWorking (grey while its agent works).
+        and for every orb at once: names (each orb's name kept under it), greyWorking (grey while its agent works),
+        hold (ms a press is held before the orb listens).
         A sleeping orb takes the voice settings; the rest wait for it to be awake. Returns what was applied,
         what was refused, and the settings now."""
         orb = self.orbs.get(sid)
@@ -1553,6 +1576,9 @@ class Manager(QObject):
                     applied.append(key)
                 elif key == "greyWorking":  # every orb's
                     self.set_grey_working(on(value))
+                    applied.append(key)
+                elif key == "hold":  # every orb's, in ms
+                    self.set_hold(int(value))
                     applied.append(key)
                 else:
                     refused.append(key)

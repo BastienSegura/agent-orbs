@@ -189,9 +189,10 @@ Start with the top lessons. They are the expensive part: each one cost hours or 
 
 ### Hold to talk
 
-- **You get:** hold an orb for 0.3 s: it turns coral, "Starting microphone…", then "Listening · Click to send". Release and talk as long as you like; the words appear live on the card. One click sends. To cancel: click anywhere else, drag about 60 pt away before releasing, or right-click.
+- **You get:** hold an orb for half a second (0.8 s on an orb with an answer you haven't heard): it turns coral, "Starting microphone…", then "Listening · Click to send". Release and talk as long as you like; the words appear live on the card. One click sends. To cancel: click anywhere else, drag about 60 pt away before releasing, or right-click.
 - **Why:** talking is faster than typing, and once the orb is held the hands are free.
 - **How:** Parakeet TDT 0.6B v3 (int8 ONNX) on the processor; live words refreshed about once a second, then a clean final reading of the whole recording. Starting stops any playback; while the microphone is on there is no chime and other orbs ignore clicks. Spoken shortcuts become written ones ("dollar orb" becomes `$orb`). Every transcript is logged on the machine.
+- **Traps:** at 0.3 s, too many clicks meant to play an answer started listening instead. A press first wakes the sound output (opening it blocks for a moment), and a busy frame can hold the event loop, so the hold timer could run out before the release was even read. The hold now starts counting after the wake, it is longer (0.5 s, 0.8 s on an unheard answer, `hold` in the settings call), and when it runs out the physical button is checked: already let go, it is a click.
 - **Code:** `app/agent_orbs/stt.py`, `app/agent_orbs/orb.py`, `app/agent_orbs/app.py`.
 
 ### Delivering what was said
@@ -277,7 +278,7 @@ Start with the top lessons. They are the expensive part: each one cost hours or 
 
 - **You get:** "cave at 40", "make it smaller", "a British voice": the agent changes the orb at once, with no menu.
 - **Why:** the user works by voice and doesn't touch menus. Every setting must be reachable by the agent and apply live.
-- **How:** `GET` and `POST /api/orbs/<id>/settings` on the computer, with any of `fx` (radio, cave), `light`, `voice`, `autospeak`, `size`, `transparency`, `keepCard`, `colour`, `look`, `name`, and for every orb at once `names` and `greyWorking`. The answer says what was applied, what was refused, and the settings now. Each orb session is told its own id and the exact call. A sleeping orb takes `fx`, `light` and `autospeak`; the rest needs it awake.
+- **How:** `GET` and `POST /api/orbs/<id>/settings` on the computer, with any of `fx` (radio, cave), `light`, `voice`, `autospeak`, `size`, `transparency`, `keepCard`, `colour`, `look`, `name`, and for every orb at once `names`, `greyWorking` and `hold`. The answer says what was applied, what was refused, and the settings now. Each orb session is told its own id and the exact call. A sleeping orb takes `fx`, `light` and `autospeak`; the rest needs it awake.
 - **Traps:** a call from this computer is trusted only when it reaches `127.0.0.1` directly, not through the private-network proxy, which always adds forwarding headers even when a caller forges the host name.
 - **Code:** `app/agent_orbs/app.py`, `app/agent_orbs/phone.py`, `app/agent_orbs/bridge/common.py`.
 

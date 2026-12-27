@@ -79,7 +79,7 @@ Claude Code builds that load mods can use [`bridges/claude-code-mod/`](bridges/c
 
 - Type **`$orb`** in a session (or `$orb Some name`). The orb appears with the answer, and the app starts by itself.
 - **Click** to hear the latest answer; click again to stop.
-- **Hold** for 0.3 s to talk; release, speak, click to send. Click anywhere else, drag away, or right-click to cancel.
+- **Hold** for half a second to talk (0.8 s on an orb with an answer you haven't heard, so a slow click still plays it); release, speak, click to send. Click anywhere else, drag away, or right-click to cancel.
 - **Xbox controller** (Windows), even in a game: press the Xbox button for a menu of your orbs, press again to move, double press to listen, hold to talk, then press to send; with nothing open, a hold answers the orb you heard last. See [design](docs/design.md#xbox-controller-windows). Turn off the Game Bar's use of that button in Windows settings first.
 - **Right-click** for size, transparency, keep card, auto speak, radio, cave, light voice, colour, chime, voice, show names, grey while working and more.
 - **`$orb off`** or **Remove orb** takes it away.
@@ -111,6 +111,7 @@ curl -s -X POST -H "X-Orbs: 1" -H "Content-Type: application/json" \
 | `name` | the orb's name |
 | `names` | `true`: every orb keeps its name under it, all the time (for every orb at once) |
 | `greyWorking` | `true` (the default): an orb is grey while its agent works, its arc alone in colour (for every orb at once) |
+| `hold` | ms a press is held before the orb listens, 200-1500 (default 500; an orb with an answer you haven't heard waits 300 more), for every orb at once |
 
 The answer says what was `applied`, what was `refused` and the `settings` now. A sleeping orb takes `fx`, `light` and `autospeak`; the rest needs it awake.
 

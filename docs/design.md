@@ -71,7 +71,7 @@ One floating orb per agent session you follow: its status at a glance, a short s
 
 ## Dictation
 
-- Hold an orb for 0.3 s: it turns coral, "Starting microphone…", then "Listening · Click to send".
+- Hold an orb for 0.5 s (0.8 s while it has an answer or a question you haven't heard, where a click is the likely intent): it turns coral, "Starting microphone…", then "Listening · Click to send".
 - Release and talk for as long as you need; the words appear live on the card.
 - One click: "Transcribing…", then the text goes to that session as your prompt.
 - **While the session works, what you say becomes a note** ("Listening · Click to keep as a note", then "Kept for your next prompt"): nothing is sent, and the card shows "1 note for your next prompt". Your next prompt, typed or dictated, goes out with the notes in front of it ("While you were working, I said: …"). **Clear notes** in the right-click menu drops them. A dictation begun while the session works stays a note even if the turn ends before you send it (you were still talking): it waits for your next prompt like the others. A bridge without notes queues the text as its own prompt instead.
