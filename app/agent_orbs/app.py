@@ -102,6 +102,7 @@ class Listening:
     partial: str = ""
     cancel_armed: bool = False
     by_pad: bool = False  # started from the controller: a mouse click in a game doesn't cancel it
+    as_note: bool = False  # begun while the session worked: a note, even if the turn ends before I send
 
 
 @dataclass
@@ -866,6 +867,8 @@ class Manager(QObject):
         self._runs += 1
         run = self._runs
         self.dictation = Listening(orb.sid, run)
+        begun_in = self.folder.sessions.get(orb.sid)
+        self.dictation.as_note = bool(begun_in and self._takes_note(begun_in))
         self.dictation.worker = Dictation(
             self.transcriber,
             on_started=lambda: self.heard_started.emit(run),
@@ -1086,7 +1089,7 @@ class Manager(QObject):
         if orb:
             orb.rendering = False
         self._log_transcript(d.sid, text, seconds)
-        self._deliver(d.sid, text)
+        self._deliver(d.sid, text, as_note=d.as_note)
         self._refresh(d.sid)
         self._resume_auto()
 
@@ -1112,10 +1115,11 @@ class Manager(QObject):
         except OSError:
             log.exception("transcript log")
 
-    def _deliver(self, sid: str, text: str, as_prompt: bool = False) -> None:
+    def _deliver(self, sid: str, text: str, as_prompt: bool = False, as_note: bool = False) -> None:
         """Hands the text to the session's bridge, which submits it as my
         prompt; a bridge that can't goes through the clipboard. as_prompt: a
-        prompt even while a turn runs (it then waits for its turn), not a note."""
+        prompt even while a turn runs (it then waits for its turn), not a note.
+        as_note: a note even if the turn has ended (a dictation begun while it ran)."""
         if not text.strip():
             self._note(sid, "Nothing heard", GRAY_TEXT, 3)
             return
@@ -1126,7 +1130,7 @@ class Manager(QObject):
             self._note(sid, f"Copied · paste it with {PASTE_KEY}", GRAY_TEXT, 6)
             log.info("dictation for %s copied to the clipboard", sid)
             return
-        if not as_prompt and self._takes_note(session):
+        if not as_prompt and (self._takes_note(session) or (as_note and self._keeps_notes(session))):
             self._keep_note(sid, text)
             return
         pending = paths.INBOX / f"{sid}.json"
@@ -1138,6 +1142,11 @@ class Manager(QObject):
         write_json(pending, {"id": delivery_id, "text": text, "at": int(time.time() * 1000)})
         self.deliveries[sid] = (delivery_id, text, time.monotonic() + DELIVERY_TIMEOUT_S)
         self._note(sid, "Sending…", GRAY_TEXT, DELIVERY_TIMEOUT_S + 1)
+
+    @staticmethod
+    def _keeps_notes(session: Session) -> bool:
+        """Whether the session's bridge can carry notes to my next prompt."""
+        return session.dictation == "inbox" and session.keeps_notes
 
     @staticmethod
     def _takes_note(session: Session) -> bool:
@@ -2493,7 +2502,8 @@ class Manager(QObject):
         d = self.dictation  # dictating: always shown, coral status and live words
         if d and d.sid in self.orbs and d.sid in self.folder.sessions:
             session = self.folder.sessions[d.sid]
-            action = "keep as a note" if self._takes_note(session) else "send"
+            note = self._takes_note(session) or (d.as_note and self._keeps_notes(session))
+            action = "keep as a note" if note else "send"
             status = {
                 "starting": "Starting microphone…",
                 "listening": f"Listening · Click or Xbox button to {action}" if self.pad.connected

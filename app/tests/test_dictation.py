@@ -298,6 +298,41 @@ def test_what_i_say_to_a_working_session_waits_as_a_note(manager):
     assert manager.note_count("d1") == 0
 
 
+def test_a_dictation_begun_while_it_works_stays_a_note_when_the_turn_ends_first(manager):
+    """Bastien, 27/12/2026: speaking long, the turn ended before he sent, and his
+    words went as a prompt; begun while it worked, they stay a note."""
+    manager.clear_notes("d1")
+    write_session("d1", working=True, notes=True)
+    manager._poll()
+    orb = manager.orbs["d1"]
+    manager.begin_dictation(orb)
+    fake = FakeDictation.last
+    fake.on_started()
+    flush()
+    assert manager.dictation.as_note
+    write_session("d1", working=False, notes=True)  # the turn ends while he still talks
+    manager._poll()
+    session = manager.folder.sessions["d1"]
+    assert manager._takes_note(session) is False
+    manager.send_dictation()
+    fake.on_final("And the bags too.", 3.0)
+    flush()
+    assert not (paths.INBOX / "d1.json").exists()
+    assert manager.note_count("d1") == 1
+    manager.clear_notes("d1")
+    # begun while it was idle: a prompt, as before
+    manager.begin_dictation(orb)
+    fake = FakeDictation.last
+    fake.on_started()
+    flush()
+    assert not manager.dictation.as_note
+    manager.send_dictation()
+    fake.on_final("Go on.", 1.0)
+    flush()
+    assert (paths.INBOX / "d1.json").exists() and manager.note_count("d1") == 0
+    (paths.INBOX / "d1.json").unlink()
+
+
 def test_an_idle_session_or_an_old_bridge_gets_the_prompt_at_once(manager):
     manager.clear_notes("d1")
     write_session("d1", working=False, notes=True)
