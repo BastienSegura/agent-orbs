@@ -102,6 +102,8 @@ class Orb(QWidget):
         self._sky_image = None
 
         self.mode = "idle"
+        self.busy = False  # its agent is working (not waiting on me, not just voicing its answer)
+        self.grey_mix = 0.0  # eased: 1 is all grey but the working arc (Bastien, 27/12/2026)
         self.rendering = False  # audio being made, or speech being read: spinner
         self.pending_play = False
         self.born = time.monotonic()
@@ -281,6 +283,9 @@ class Orb(QWidget):
         self.ph_p += (1.5 if self.mode == "playing" else 1.1) * dt
         coral = 1.0 if self.mode in ("listening", "transcribing") else 0.0
         self.listen_mix = _ease(self.listen_mix, coral, 6, dt)
+        # while its agent works the orb goes grey, so a coloured orb is one with something for me
+        grey = self.busy and not coral and getattr(self.manager, "grey_working", True)
+        self.grey_mix = _ease(self.grey_mix, 1.0 if grey else 0.0, 4, dt)
         if self.colour_blend < 1.0:
             self.colour_blend = min(1.0, self.colour_blend + dt / 0.6)
         self.draw_d = _ease(self.draw_d, self.diameter, 8, dt)
@@ -358,8 +363,11 @@ class Orb(QWidget):
         mixed = self.listen_mix * look.LISTEN_MIX
         coral = [QColor(c) for c in look.CORAL_STOPS]
         deep, mid, light, cloud = (look.mix(c, k, mixed) for c, k in zip(self._current_stops(), coral))
-        glow_color = look.mix(mid, look.CORAL_GLOW, self.listen_mix)
-        shadow_base = look.mix(deep, look.CORAL_SHADOW, self.listen_mix)
+        # mid stays in colour for the working arc and the ripples; the body, its clouds and glow go grey
+        drain = self.grey_mix if self.grey_mix > 0.002 else 0.0
+        body_stops = [look.desaturate(c, drain) for c in (deep, mid, light, cloud)]
+        glow_color = look.mix(body_stops[1], look.CORAL_GLOW, self.listen_mix)
+        shadow_base = look.mix(body_stops[0], look.CORAL_SHADOW, self.listen_mix)
 
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -390,12 +398,12 @@ class Orb(QWidget):
             reach = world.halo_radius() * Rw
             reach += (max(reach, 1.75 * R) - reach) * self.listen_mix  # listening reaches past coronas and discs
             radius = reach * glow_r / (1.46 * R)
-            colour = look.mix(QColor(world.glow), look.CORAL_GLOW, self.listen_mix)
-            g = QRadialGradient(QPointF(0, 0), radius)
-            g.setColorAt(0.0, _with_alpha(colour, min(0.88, alpha)))
-            g.setColorAt(0.6, _with_alpha(colour, min(0.88, alpha)))
-            g.setColorAt(1.0, _with_alpha(colour, 0.0))
-            painter.setBrush(g)
+            colour = look.mix(look.desaturate(QColor(world.glow), drain), look.CORAL_GLOW, self.listen_mix)
+            halo = QRadialGradient(QPointF(0, 0), radius)
+            halo.setColorAt(0.0, _with_alpha(colour, min(0.88, alpha)))
+            halo.setColorAt(0.6, _with_alpha(colour, min(0.88, alpha)))
+            halo.setColorAt(1.0, _with_alpha(colour, 0.0))
+            painter.setBrush(halo)
             painter.drawEllipse(QPointF(0, 0), radius, radius)
 
         # 2. ripples during a burst
@@ -427,12 +435,12 @@ class Orb(QWidget):
         if world is None:
             wob = p["wobble"] * swell
             path = self._droplet(R, wob, phi)
-            painter.setBrush(mid)
+            painter.setBrush(body_stops[1])
             painter.drawPath(path)
 
             # 4. clouds: the 72 x 72 sky, enlarged into a square 8% larger, clipped
             if self._sky_image is None or self._sky_count % self.sky_stride == 0:
-                stops = [deep, mid, light, cloud]
+                stops = body_stops
                 if self.theme == "spiral":
                     self._sky_image = self.vortex.render(self.spin_t, self.cloud_t, p["warp"], stops)
                 else:
@@ -455,13 +463,14 @@ class Orb(QWidget):
             self._sky_count += 1
             if self._sky_image is None:  # its maps are being made (the very first start): a plain ball
                 ball = QRadialGradient(QPointF(-body * 0.35, -body * 0.4), body * 1.5)
-                ball.setColorAt(0.0, QColor(world.glow).lighter(130))
-                ball.setColorAt(1.0, QColor(world.glow).darker(320))
+                ball.setColorAt(0.0, look.desaturate(QColor(world.glow), drain).lighter(130))
+                ball.setColorAt(1.0, look.desaturate(QColor(world.glow), drain).darker(320))
                 painter.setBrush(ball)
                 painter.drawPath(path)
             else:
                 half = Rw * world.extent
-                painter.drawImage(QRectF(-half, -half, 2 * half, 2 * half), self._sky_image)
+                image = look.greyed(self._sky_image, drain) if drain else self._sky_image
+                painter.drawImage(QRectF(-half, -half, 2 * half, 2 * half), image)
 
         # 5. spinner: a thin arc just outside, turning clockwise
         if self.spin_alpha > 0.01:
@@ -853,4 +862,99 @@ class Card(QWidget):
             for i, line in enumerate(lines):
                 p.drawText(QPointF(x0, y + i * line_h + bm.ascent()), line)
             p.restore()
+        p.end()
+
+
+class NameTag(QWidget):
+    """An orb's name, kept under it while names are shown (Bastien, 27/12/2026). It never takes the mouse,
+    and steps aside while the orb's card shows, which carries the name already."""
+
+    SHADOW = 10  # room around the pill for its shadow
+    PAD_X, PAD_Y = 9.0, 3.5
+    MAX_W = 180.0
+    GAP = 6.0
+
+    def __init__(self, manager: "Manager", orb: Orb) -> None:
+        super().__init__(None, WINDOW_FLAGS | Qt.WindowType.WindowTransparentForInput)
+        self.manager = manager
+        self.orb = orb
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.f_name = _font(11.5, QFont.Weight.DemiBold)
+        self.text = ""
+        self.shown = ""  # the text as drawn, elided to fit
+        self.level = 0.0
+        self.box_w = self.box_h = 0.0
+        self.setFixedSize(10, 10)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        native.setup_window(self, self.manager.private)
+        native.set_click_through(self, True)
+
+    def apply_private(self, private: bool) -> None:
+        if self.isVisible():
+            native.set_capture_excluded(self, private)
+
+    def _relayout(self, text: str) -> None:
+        self.text = text
+        fm = QFontMetricsF(self.f_name)
+        self.shown = fm.elidedText(text, Qt.TextElideMode.ElideRight, self.MAX_W - 2 * self.PAD_X)
+        self.box_w = math.ceil(fm.horizontalAdvance(self.shown) + 2 * self.PAD_X)
+        self.box_h = math.ceil(fm.height() + 2 * self.PAD_Y)
+        self.setFixedSize(int(self.box_w + 2 * self.SHADOW), int(self.box_h + 2 * self.SHADOW))
+
+    def tick(self, dt: float, text: str, wanted: bool) -> None:
+        if text != self.text:
+            self._relayout(text)
+        self.level = _ease(self.level, 1.0 if wanted and text else 0.0, 10, dt)
+        if not wanted and self.level < 0.02:
+            self.level = 0.0
+            if self.isVisible():
+                self.hide()
+            return
+        if not self.isVisible():
+            self._place()
+            self.show()
+        self._place()
+        self.update()
+
+    def _place(self) -> None:
+        orb = self.orb
+        center = orb.center_global()
+        reach = orb.draw_d / 2 * (orb.world.scale() if orb.world is not None else 1.0)
+        screen = QGuiApplication.screenAt(center.toPoint()) or QGuiApplication.primaryScreen()
+        geo = screen.geometry()
+        top = center.y() + reach + self.GAP
+        if top + self.box_h > geo.bottom() - 4:  # no room under it: above
+            top = center.y() - reach - self.GAP - self.box_h
+        left = center.x() - self.box_w / 2
+        left = max(geo.left() + 4, min(left, geo.right() - 4 - self.box_w))
+        x, y = int(round(left - self.SHADOW)), int(round(top - self.SHADOW))
+        if (self.x(), self.y()) != (x, y):
+            self.move(x, y)
+
+    def paintEvent(self, _event) -> None:
+        if not self.shown:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        p.setOpacity(max(0.0, min(1.0, self.level * self.orb.fade * self.orb.opacity_now)))
+        box = QRectF(self.SHADOW, self.SHADOW, self.box_w, self.box_h)
+        radius = self.box_h / 2
+        p.setPen(Qt.PenStyle.NoPen)
+        for i in range(5, 0, -1):  # a soft shadow, as the card's but smaller
+            grow = i * 1.6
+            p.setBrush(QColor(0, 0, 0, int(255 * 0.16 / 5 * (1 - i / 6))))
+            p.drawRoundedRect(box.adjusted(-grow, -grow + 2, grow, grow + 2), radius + grow, radius + grow)
+        p.setBrush(QColor.fromRgbF(0.99, 0.99, 0.99, 0.95))
+        p.setPen(QPen(QColor(0, 0, 0, int(255 * 0.09)), 1.0))
+        p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), radius - 0.5, radius - 0.5)
+        p.setFont(self.f_name)
+        p.setPen(QColor("#1d1d1f"))
+        fm = QFontMetricsF(self.f_name)
+        p.drawText(QPointF(box.left() + self.PAD_X, box.top() + self.PAD_Y + fm.ascent()), self.shown)
         p.end()

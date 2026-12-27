@@ -166,6 +166,12 @@ The octave step is a rotation of about 34 degrees with a scale of about 2, which
 - Each orb has its own speed (0.48 to 0.88 radians per second, one lap every 7 to 13 s) and its own starting angle, both from the session id.
 - Every 14 to 30 s (the first time after 12 to 26 s), a 1.35-second flourish: a raised-cosine speed boost, (2π / 1.35)(1 − cos 2πu), adds exactly one extra lap, while the arc stretches to about 190 degrees and back (sin πu).
 - The spinner shows while the agent works, while dictated speech is transcribed and while the spoken answer renders.
+- **Grey while working** (on by default, the menu's "Grey while working"): while its agent works, the orb is drained of its colour (each stop eased toward its own Rec. 709 lightness over about 0.6 s; a world's image the same, its transparency kept) and only the arc keeps the orb's colour. A coloured orb is then one with something for you: an answer, a question, or nothing new. Waiting on you and voicing the answer are not working, so the orb is already in colour then; listening turns it coral as usual.
+
+## Name tags
+
+- **Show names** (the menu, off by default) keeps each orb's name under it: the name you gave it, else its session's title. A white pill like the card (99% white at 95%, 1 pt hairline in black at 9%, a small soft shadow), 11.5 pt semibold near black, padded 9 by 3.5 pt, at most 180 pt wide and truncated at the end. It sits 6 pt under the orb's body (a world's too, rings aside), or above it when the screen's edge leaves no room, and follows the orb as it moves.
+- It fades with the orb's transparency, steps aside while the orb's card shows (the card carries the name), and fades out with the orb.
 
 ## Ready: an answer is waiting
 

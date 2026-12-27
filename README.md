@@ -10,7 +10,7 @@ Works with **Claude Code**, **Codex** and **OpenCode**, on **Windows, macOS and 
 
 ## What it does
 
-- **Status at a glance:** a slow breath when idle, a spinning arc while the agent works, ripples and a soft chime when an answer is ready.
+- **Status at a glance:** a slow breath when idle, a grey orb with a spinning arc in colour while the agent works (so a coloured orb has something for you), ripples and a soft chime when an answer is ready. Names can stay under the orbs all the time.
 - **Click to listen:** the agent writes a short spoken version of each answer (1-3 plain sentences); the orb renders it in the background and plays it when you click. Your written reply stays complete.
 - **Reply box:** double-click an orb to read its answer silently and type a reply in a small panel above it; Escape gives the keyboard back to your app, and drafts are kept per orb.
 - **Drop context on an orb:** files, images, links or text dropped on an orb (or pasted into its reply box) go in front of your next prompt.
@@ -81,7 +81,7 @@ Claude Code builds that load mods can use [`bridges/claude-code-mod/`](bridges/c
 - **Click** to hear the latest answer; click again to stop.
 - **Hold** for 0.3 s to talk; release, speak, click to send. Click anywhere else, drag away, or right-click to cancel.
 - **Xbox controller** (Windows), even in a game: press the Xbox button for a menu of your orbs, press again to move, double press to listen, hold to talk, then press to send; with nothing open, a hold answers the orb you heard last. See [design](docs/design.md#xbox-controller-windows). Turn off the Game Bar's use of that button in Windows settings first.
-- **Right-click** for size, transparency, keep card, auto speak, radio, cave, light voice, colour, chime, voice and more.
+- **Right-click** for size, transparency, keep card, auto speak, radio, cave, light voice, colour, chime, voice, show names, grey while working and more.
 - **`$orb off`** or **Remove orb** takes it away.
 - **Sleeping orbs and the wake page.** When a thread closes (the Claude app quit or restarted, or left a thread idle), its orb sleeps. The orb page (right-click → **Wake page…**, or the phone) lists them under **Asleep**: **Wake** reopens that thread in the Claude desktop app and its orb comes back in about ten seconds (then the Claude app goes back down, unless it was in front); a message sent to a sleeping orb from the phone is passed on to its thread by an awake orb, which wakes it even with nobody at the computer; **Wake all** wakes them one after the other; **×** forgets one.
 - **Start at login** (Windows): `python -m agent_orbs.login --install` (in the app's virtual environment; `--uninstall` undoes it). At login the orbs app starts and, if orbs sleep, opens the wake page. If your agent runs inside the Claude desktop app, run this from a terminal outside it: that app is an MSIX package with its own copy of `%LOCALAPPDATA%` and `%APPDATA%`, which `agent_orbs.login` finds for the orb data; the virtual environment's Python must also exist outside it (with uv, a junction from `%APPDATA%\uv\python\<version>` to the package's `LocalCache\Roaming\uv\python\<version>` does it).
@@ -109,6 +109,8 @@ curl -s -X POST -H "X-Orbs: 1" -H "Content-Type: application/json" \
 | `colour` | a palette colour's name, as in the menu |
 | `look` | `clouds`, `spiral`, `space` or `space:<design>/<variant>` |
 | `name` | the orb's name |
+| `names` | `true`: every orb keeps its name under it, all the time (for every orb at once) |
+| `greyWorking` | `true` (the default): an orb is grey while its agent works, its arc alone in colour (for every orb at once) |
 
 The answer says what was `applied`, what was `refused` and the `settings` now. A sleeping orb takes `fx`, `light` and `autospeak`; the rest needs it awake.
 

@@ -32,7 +32,7 @@ from .artifacts import Artifacts
 from .audio import Player, Voice
 from .bridge.common import write_instructions
 from .clouds import djb2_seed
-from .orb import Card, Orb
+from .orb import Card, NameTag, Orb
 from .pad import Pad, Taps
 from .padmenu import PadMenu, Row
 from .phone import PhoneServer, wav_bytes
@@ -175,6 +175,7 @@ class Manager(QObject):
         self.pad_frozen: list[str] = []  # the open menu's order: it doesn't shuffle under me
         self.orbs: dict[str, Orb] = {}
         self.dying: list[Orb] = []
+        self.tags: dict[str, NameTag] = {}  # per orb, its name under it, while names are shown
         self.audio: dict[str, dict[str, np.ndarray]] = {}
         self._after_wake: dict[str, tuple[list[str], float]] = {}  # messages for sleeping orbs, sent once awake
         self._relays: dict[str, dict] = {}  # sleeping orb -> its message, being passed on by an awake orb's bridge
@@ -233,6 +234,17 @@ class Manager(QObject):
         return bool(self.config.data.get("private"))
 
     @property
+    def show_names(self) -> bool:
+        """Every orb's name kept under it, not only on its card (Bastien, 27/12/2026)."""
+        return bool(self.config.data.get("names", False))
+
+    @property
+    def grey_working(self) -> bool:
+        """An orb is grey while its agent works, its working arc alone in colour, so a coloured orb is one
+        with something for me (Bastien, 27/12/2026)."""
+        return bool(self.config.data.get("greyWorking", True))
+
+    @property
     def chime_name(self) -> str:
         """breath, bell, drop or off (an older true/false setting reads as breath/off)."""
         value = self.config.data.get("chime", "breath")
@@ -263,7 +275,27 @@ class Manager(QObject):
                 self.dying.remove(orb)
         self._update_card(now)
         self.card.tick(dt)
+        self._tick_tags(dt)
         self.pad_menu.tick(dt)
+
+    def _tick_tags(self, dt: float) -> None:
+        """Name tags follow their orbs, step aside while the orb's card shows, and fade out with it."""
+        names = self.show_names
+        for sid, orb in self.orbs.items():
+            tag = self.tags.get(sid)
+            if tag is None:
+                if not names:
+                    continue
+                tag = self.tags[sid] = NameTag(self, orb)
+            on_card = self.card.isVisible() and self.card.orb is orb and self.card.level > 0.05
+            tag.tick(dt, self._title(sid), names and orb.isVisible() and not orb.closing and not on_card)
+        for sid in [s for s in self.tags if s not in self.orbs]:
+            tag = self.tags[sid]
+            tag.tick(dt, tag.text, False)
+            if not tag.isVisible():
+                del self.tags[sid]
+                tag.close()
+                tag.deleteLater()
 
     def _heartbeat(self) -> None:
         try:
@@ -272,7 +304,7 @@ class Manager(QObject):
             log.exception("heartbeat")
 
     def _keep_on_top(self) -> None:
-        for widget in [*self.orbs.values(), self.card, self.pad_menu, self.reply_box]:
+        for widget in [*self.orbs.values(), *self.tags.values(), self.card, self.pad_menu, self.reply_box]:
             if widget.isVisible():
                 native.keep_on_top(widget)
 
@@ -673,6 +705,7 @@ class Manager(QObject):
                     self.quiet.add(item.key)  # an old answer at start-up: no chime when it's ready
         else:
             mode = "idle"
+        orb.busy = bool(session.working and not session.waiting)
         if mode == "ready" and item and self.announced.get(sid) != item.key:
             self.announced[sid] = item.key
             if self.first_poll or item.key in self.quiet:
@@ -1447,13 +1480,16 @@ class Manager(QObject):
             "colour": orb.color_name if orb is not None else str(saved.get("color") or ""),
             "look": str(saved.get("look") or ""),
             "name": str(saved.get("name") or ""),
+            "names": self.show_names,  # these two are the app's, for every orb
+            "greyWorking": self.grey_working,
         }
 
     def phone_settings(self, sid: str, changes: dict) -> dict:
         """Changes an orb's settings without its menu, for an agent (Bastien works by voice: "cave at 40" is
         enough; POST /api/orbs/<id>/settings): any of fx {radio, cave: 0 to 100, 0 off}, light, voice (an English
         Kokoro voice such as bf_emma, "" back to the usual ones), autospeak,
-        size (pt: the nearest of the menu's), transparency (0 to 80 %), keepCard (0 to 30 s), colour, look, name.
+        size (pt: the nearest of the menu's), transparency (0 to 80 %), keepCard (0 to 30 s), colour, look, name;
+        and for every orb at once: names (each orb's name kept under it), greyWorking (grey while its agent works).
         A sleeping orb takes the voice settings; the rest wait for it to be awake. Returns what was applied,
         what was refused, and the settings now."""
         orb = self.orbs.get(sid)
@@ -1511,6 +1547,12 @@ class Manager(QObject):
                     (applied if self.phone_look(sid, str(value)) == "set" else refused).append(key)
                 elif key == "name" and orb is not None:
                     self.rename(sid, str(value))
+                    applied.append(key)
+                elif key == "names":  # every orb's
+                    self.set_names(on(value))
+                    applied.append(key)
+                elif key == "greyWorking":  # every orb's
+                    self.set_grey_working(on(value))
                     applied.append(key)
                 else:
                     refused.append(key)
@@ -2159,6 +2201,12 @@ class Manager(QObject):
             act.setCheckable(True)
             act.setChecked(name == self.config.profile_name)
             voice_acts[act] = name
+        names_act = menu.addAction("Show names")
+        names_act.setCheckable(True)
+        names_act.setChecked(self.show_names)
+        grey_act = menu.addAction("Grey while working")
+        grey_act.setCheckable(True)
+        grey_act.setChecked(self.grey_working)
         private_act = menu.addAction("Hide from screen sharing")
         private_act.setCheckable(True)
         private_act.setChecked(self.private)
@@ -2222,9 +2270,13 @@ class Manager(QObject):
             self.config.set("profile", voice_acts[chosen])
             self.audio.clear()
             log.info("voice profile: %s", voice_acts[chosen])
+        elif chosen is names_act:
+            self.set_names(names_act.isChecked())
+        elif chosen is grey_act:
+            self.set_grey_working(grey_act.isChecked())
         elif chosen is private_act:
             self.config.set("private", private_act.isChecked())
-            for widget in [*self.orbs.values(), self.card, self.pad_menu, self.reply_box]:
+            for widget in [*self.orbs.values(), *self.tags.values(), self.card, self.pad_menu, self.reply_box]:
                 widget.apply_private(self.private)
         elif chosen is wake_act:
             self.wake_page()
@@ -2311,6 +2363,16 @@ class Manager(QObject):
             timer.setSingleShot(True)
             timer.timeout.connect(lambda: self._refresh(sid))
         timer.start(700)
+
+    def set_names(self, on: bool) -> None:
+        """Every orb's name under it, or only on its card; at once, for every orb."""
+        self.config.set("names", bool(on))
+        log.info("names shown: %s", bool(on))
+
+    def set_grey_working(self, on: bool) -> None:
+        """Orbs grey while their agent works (the arc in colour), or in colour all the time; at once."""
+        self.config.set("greyWorking", bool(on))
+        log.info("grey while working: %s", bool(on))
 
     def set_chime(self, name: str) -> None:
         """Choose the arrival chime; a preview plays at once."""

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtGui import QColor
+import numpy as np
+from PySide6.QtGui import QColor, QImage
 
 # name: (deep, mid, light, cloud)
 CLASSIC: dict[str, tuple[str, str, str, str]] = {
@@ -91,6 +92,30 @@ def mix(a: QColor, b: QColor, t: float) -> QColor:
         a.blueF() + (b.blueF() - a.blueF()) * t,
         1.0,
     )
+
+
+def grey(c: QColor) -> QColor:
+    """The colour's own lightness, as a grey (Rec. 709 weights)."""
+    v = 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF()
+    return QColor.fromRgbF(v, v, v, 1.0)
+
+
+def desaturate(c: QColor, t: float) -> QColor:
+    """c drained of its colour by t (0 = as it is, 1 = grey)."""
+    return mix(c, grey(c), t) if t > 0 else c
+
+
+def greyed(image: QImage, t: float) -> QImage:
+    """An image drained of its colour by t, its transparency kept: a world while its agent works.
+    Premultiplied pixels stay premultiplied, since a grey of them is the grey of the colour times its alpha."""
+    img = image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+    w, h, line = img.width(), img.height(), img.bytesPerLine()
+    px = np.frombuffer(img.constBits(), np.uint8, count=h * line).reshape(h, line)[:, : w * 4]
+    px = px.reshape(h, w, 4).astype(np.float32)  # B, G, R, A in memory
+    v = 0.0722 * px[..., 0] + 0.7152 * px[..., 1] + 0.2126 * px[..., 2]
+    px[..., :3] += (v[..., None] - px[..., :3]) * min(1.0, max(0.0, t))
+    out = np.clip(px + 0.5, 0, 255).astype(np.uint8)
+    return QImage(out.tobytes(), w, h, w * 4, QImage.Format.Format_ARGB32_Premultiplied).copy()
 
 
 def window_side(diameter: float) -> int:
