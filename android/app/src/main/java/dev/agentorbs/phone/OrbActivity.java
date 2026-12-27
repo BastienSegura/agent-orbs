@@ -60,6 +60,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private static final int PICK_PHOTO = 3;
     private static final long WORDS_SHOWN_MS = 5000;
     private final Set<Long> unfolded = new HashSet<>(); // voice messages whose words were opened
+    private final java.util.Map<String, String> saidSources = new java.util.HashMap<>(); // laptop dictation: its file -> its id
     private final Set<String> transcripts = new HashSet<>(); // answers whose transcript is open
     private final List<WaveView> answerWaves = new ArrayList<>(); // tagged with what plays them
     private final List<WaveView> trayWaves = new ArrayList<>(); // the queued voice cards' (the tray is drawn apart)
@@ -713,7 +714,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
             long end = e.optLong("at") * 1000;
             List<JSONObject> turn = turns.get(i);
             turn.sort((a, b) -> Long.compare(a.optLong("at"), b.optLong("at")));
-            fileAt = place(turnItems(turn, e.optString("prompt"), e.optLong("promptAt")), files, fileAt, end);
+            fileAt = place(turnItems(turn, e.optString("prompt"), e.optLong("promptAt"), e), files, fileAt, end);
             if (i == history.length() - 1 && orb != null && orb.preparing && e.optLong("at") >= orb.active - 60) {
                 thread.addView(workingRow()); // its voice is being made: the answer shows once it can be heard
                 preparingShown = true;
@@ -725,7 +726,8 @@ public class OrbActivity extends Activity implements Audio.Listener {
         later.sort((a, b) -> Long.compare(a.optLong("at"), b.optLong("at")));
         // the prompt the orb works on (none for a turn a task or a timer started), and what it sent since
         // (while its voice is made, the prompt is the answered one's, drawn above: not again here)
-        place(turnItems(later, busy && !orb.preparing ? orb.lastPrompt : "", nowPromptAt), files, fileAt, Long.MAX_VALUE);
+        place(turnItems(later, busy && !orb.preparing ? orb.lastPrompt : "", nowPromptAt, orb == null ? null : orb.promptVoice), files, fileAt,
+                Long.MAX_VALUE);
         if (orb == null) {
             return;
         }
@@ -1054,7 +1056,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
      * Your messages of one exchange, in time order, and the prompt the computer got among them:
      * one of yours when it is that prompt, else the prompt as text, where it came in time.
      */
-    private List<Item> turnItems(List<JSONObject> turn, String prompt, long promptAt) {
+    private List<Item> turnItems(List<JSONObject> turn, String prompt, long promptAt, JSONObject voice) {
         List<Item> out = new ArrayList<>();
         JSONObject same = null;
         for (JSONObject m : turn) {
@@ -1076,7 +1078,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         for (JSONObject m : turn) {
             if (!drawn && promptAt > 0 && m.optLong("at") > promptAt) {
                 boolean withCards = flushCards(cards, out, promptAt);
-                out.add(new Item(promptAt, closeUnder(withCards, promptView(prompt, promptAt))));
+                out.add(new Item(promptAt, closeUnder(withCards, promptView(prompt, promptAt, voice))));
                 drawn = true;
             }
             if (goesWithPrompt(m)) {
@@ -1089,7 +1091,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         boolean withCards = flushCards(cards, out, !drawn && promptAt > 0 ? promptAt : -1);
         if (!drawn) { // with no time known, right after your messages, before what it sent
             out.add(new Item(promptAt > 0 ? promptAt : out.isEmpty() ? 0 : out.get(out.size() - 1).at,
-                    closeUnder(withCards, promptView(prompt, promptAt))));
+                    closeUnder(withCards, promptView(prompt, promptAt, voice))));
         }
         return out;
     }
@@ -1226,8 +1228,27 @@ public class OrbActivity extends Activity implements Audio.Listener {
         return box;
     }
 
-    /** A prompt typed on the laptop, with when it came. */
-    private View promptView(String prompt, long promptAt) {
+    /**
+     * A prompt from the laptop, with when it came: typed, a text bubble; dictated, a voice message as the ones
+     * recorded here, its recording fetched when first played (Bastien, 27/12/2026).
+     */
+    private View promptView(String prompt, long promptAt, JSONObject voice) {
+        String said = voice == null ? "" : voice.optString("promptVoice");
+        if (!said.isEmpty()) {
+            try {
+                String file = Voices.saidFile(this, id, said).getPath();
+                saidSources.put(file, said);
+                long at = promptAt > 0 ? promptAt : Long.parseLong(said.split("-")[0]);
+                JSONObject m = new JSONObject().put("kind", "voice").put("file", file).put("text", prompt)
+                        .put("ms", voice.optLong("promptMs")).put("at", at).put("result", "sent");
+                if (voice.optJSONArray("promptPeaks") != null) {
+                    m.put("peaks", voice.optJSONArray("promptPeaks"));
+                }
+                return voiceBubble(m);
+            } catch (Exception ignored) {
+                // drawn as text below
+            }
+        }
         LinearLayout box = rightBox();
         View bubble = bubbleMine(prompt);
         ((LinearLayout.LayoutParams) bubble.getLayoutParams()).topMargin = 0;
@@ -1899,6 +1920,23 @@ public class OrbActivity extends Activity implements Audio.Listener {
 
     // hearing your own voice message again -------------------------------------------------------
     private void playClip(String file, float from) {
+        String said = saidSources.get(file);
+        if (said != null && !new File(file).exists()) { // dictated on the laptop: its recording comes first
+            String path = "/api/orbs/" + Api.enc(id) + "/said/" + Api.enc(said) + "/audio";
+            android.content.Context c = getApplicationContext();
+            io.execute(() -> {
+                try {
+                    Api.Reply reply = Api.call(c, "GET", path, null, null, 30_000);
+                    if (reply.status == 200) {
+                        Voices.keep(new File(file), reply.body);
+                    }
+                } catch (Exception ignored) {
+                    // the player says it isn't here
+                }
+                ui.post(() -> audio.playClip(file, from, id, orb != null ? orb.title : "", orb != null ? orb.colors : null));
+            });
+            return;
+        }
         audio.playClip(file, from, id, orb != null ? orb.title : "", orb != null ? orb.colors : null);
     }
 

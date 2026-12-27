@@ -16,6 +16,7 @@ final class Orb {
     String state = "idle"; // new, working, waiting, idle
     String summary = "";
     String lastPrompt = "";
+    JSONObject promptVoice; // the turn's prompt, dictated on the laptop: its voice (promptVoice, promptMs, promptPeaks)
     String theme = "clouds"; // or spiral: the texture inside, as on the laptop
     long promptAt; // when the prompt of the turn under way came (epoch ms), 0 if unknown
     int staged;
@@ -55,6 +56,7 @@ final class Orb {
             orb.state = o.optString("state", "idle");
             orb.summary = o.optString("summary");
             orb.lastPrompt = o.optString("lastPrompt");
+            orb.promptVoice = o.optString("promptVoice").isEmpty() ? null : o;
             orb.theme = o.optString("theme", "clouds");
             orb.promptAt = o.optLong("promptAt"); // epoch ms, 0 if unknown
             orb.staged = o.optInt("staged");

@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import uuid
+import wave
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,7 +42,7 @@ from .speech import (CAVE, CAVE_STRENGTH, CHIMES, EFFECTS, LIGHT_PROFILE, Speake
                      fallback_text, known_voice, kokoro_profile, make_chime)
 from .speech import RATE as SPEECH_RATE
 from .store import AppState, Config, Session, SessionFolder, read_json, write_json
-from .stt import Dictation, Transcriber
+from .stt import RATE as STT_RATE, Dictation, Transcriber
 
 log = logging.getLogger("orbs")
 
@@ -1295,6 +1296,7 @@ class Manager(QObject):
         if orb:
             orb.rendering = False
         self._log_transcript(d.sid, text, seconds)
+        self._keep_said(d.sid, text, getattr(d.worker, "audio", None))
         session = self.folder.sessions.get(d.sid)
         if d.queued and text.strip() and session is not None and self._keeps_notes(session):
             self._write_note(d.sid, {"kind": "said", "text": text, "queued": True})
@@ -1318,6 +1320,84 @@ class Manager(QObject):
         self._note(d.sid, message, GRAY_TEXT, 5)
         self.player.play(self.alert, 0.8, tag="alert")
         self._refresh(d.sid)
+
+    SAID_KEEP = 60  # per orb: more than its 40 exchanges hold
+    SAID_DAYS = 30
+
+    def _keep_said(self, sid: str, text: str, audio) -> None:
+        """A dictation's recording, kept with its words: when it becomes my message, the phone shows it as a
+        voice message, as the ones I record there (Bastien, 27/12/2026: "why is it a regular text message?")."""
+        if audio is None or not len(audio) or not text.strip():
+            return
+        try:
+            folder = paths.SAID / sid
+            folder.mkdir(parents=True, exist_ok=True)
+            now = int(time.time() * 1000)
+            said_id = f"{now}-{uuid.uuid4().hex[:6]}"
+            samples = np.asarray(audio, dtype=np.float32)
+            pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2")
+            part = folder / f"{said_id}.wav.part"
+            with wave.open(str(part), "wb") as out:
+                out.setnchannels(1)
+                out.setsampwidth(2)
+                out.setframerate(STT_RATE)
+                out.writeframes(pcm.tobytes())
+            part.replace(folder / f"{said_id}.wav")
+            shape = voice_shape(samples, STT_RATE)
+            write_json(folder / f"{said_id}.json", {"id": said_id, "text": text.strip(), "at": now,
+                                                    "ms": shape.get("voiceMs", 0), "peaks": shape.get("peaks", [])})
+            kept = sorted(folder.glob("*.json"))
+            old_cut = now - self.SAID_DAYS * 86_400_000
+            for meta in kept[:-self.SAID_KEEP] + [m for m in kept if int(m.stem.split("-")[0]) < old_cut]:
+                meta.unlink(missing_ok=True)
+                meta.with_suffix(".wav").unlink(missing_ok=True)
+            self._said_cache.pop(sid, None)
+        except (OSError, ValueError):
+            log.exception("keeping a dictation's recording")
+
+    _said_cache: dict[str, tuple[float, list[dict]]] = {}
+
+    def _said(self, sid: str) -> list[dict]:
+        """My kept dictations for an orb, oldest first (read again when the folder changes)."""
+        folder = paths.SAID / sid
+        try:
+            stamp = folder.stat().st_mtime
+        except OSError:
+            return []
+        cached = self._said_cache.get(sid)
+        if cached and cached[0] == stamp:
+            return cached[1]
+        metas = [m for m in (read_json(p) for p in sorted(folder.glob("*.json"))) if isinstance(m, dict) and m.get("id")]
+        self._said_cache[sid] = (stamp, metas)
+        return metas
+
+    @staticmethod
+    def _squash(text: str) -> str:
+        return re.sub(r"[^\w]+", " ", text.lower()).strip()
+
+    def _said_for(self, sid: str, prompt: str, before_ms: int = 0) -> dict:
+        """The voice of a prompt I dictated on the laptop, as the phone draws a voice message: its id, length
+        and wave; {} for one I typed, or one with more than my words in it."""
+        words = self._squash(prompt)
+        if not words:
+            return {}
+        for meta in reversed(self._said(sid)):
+            if before_ms and int(meta.get("at", 0)) > before_ms:
+                continue
+            said = self._squash(str(meta.get("text", "")))
+            if said == words or (len(prompt) >= self.PROMPT_KEEP and said.startswith(words)):  # cut at PROMPT_KEEP
+                return {"promptVoice": meta["id"], "promptMs": int(meta.get("ms", 0)), "promptPeaks": meta.get("peaks", [])}
+        return {}
+
+    def said_audio(self, sid: str, said_id: str) -> bytes | None:
+        """A kept dictation's recording, as WAV (GET /api/orbs/<id>/said/<said>/audio)."""
+        if not re.fullmatch(r"\d{10,16}-[0-9a-f]{6}", said_id):
+            return None
+        path = paths.SAID / sid / f"{said_id}.wav"
+        try:
+            return path.read_bytes()
+        except OSError:
+            return None
 
     def _log_transcript(self, sid: str, text: str, seconds: float) -> None:
         line = f"{datetime.now().isoformat(timespec='seconds')}\t{sid}\t{seconds:.1f}s\t{text}\n"
@@ -1588,6 +1668,7 @@ class Manager(QObject):
                 "state": state,
                 "summary": item.text if item else str(self.state.get(sid).get("lastSpoken", "")),
                 "lastPrompt": self.phone_prompt(session),
+                **self._said_for(sid, self.phone_prompt(session)),  # dictated here: a voice message on the phone
                 "promptAt": session.turn_prompt_at if session.prompts_per_turn else session.prompt_at,  # epoch ms
                 "staged": self.note_count(sid),
                 "notes": self._takes_note(session),
@@ -1943,8 +2024,12 @@ class Manager(QObject):
     def phone_history(self, sid: str) -> list[dict]:
         path = paths.HISTORY / f"{sid}.json"
         items = list((read_json(path) or {}).get("items", [])) if path.exists() else []
-        return [{**e, "prompt": self.clean_prompt(str(e.get("prompt") or "")),
-                 **self._voice_shape(sid, str(e.get("id") or ""), str(e.get("spoken") or ""))} for e in items]
+        out = []
+        for e in items:
+            prompt = self.clean_prompt(str(e.get("prompt") or ""))
+            out.append({**e, "prompt": prompt, **self._voice_shape(sid, str(e.get("id") or ""), str(e.get("spoken") or "")),
+                        **self._said_for(sid, prompt, int(e.get("at", 0) or 0) * 1000 + 5000)})
+        return out
 
     @staticmethod
     def _doing(session: Session) -> dict | None:

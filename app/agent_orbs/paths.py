@@ -68,6 +68,7 @@ ATTACHMENTS = ROOT / "attachments"
 REQUESTS = ROOT / "requests"  # new sessions asked for from the phone, for one orb's bridge to start
 RELAY = ROOT / "relay"  # messages for sleeping orbs, for one awake orb's bridge to pass on to their thread
 HISTORY = ROOT / "history"
+SAID = ROOT / "said"  # my laptop dictations' recordings, per orb: the phone shows them as voice messages
 ARTIFACTS = ROOT / "artifacts"  # files orbs sent to the phone (artifacts.py)
 VOICE_CACHE = ROOT / "voice-cache"
 MODELS = ROOT / "models"

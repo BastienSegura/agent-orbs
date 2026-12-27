@@ -25,6 +25,11 @@ final class Voices {
         return new File(new File(c.getCacheDir(), "voices"), safe + "-" + voice + ".wav");
     }
 
+    /** A message I dictated on the laptop: its recording, fetched when first played. */
+    static File saidFile(Context c, String orbId, String said) {
+        return file(c, orbId, "s-" + said.replaceAll("[^A-Za-z0-9-]", ""));
+    }
+
     /** An older answer's voice (its history entry), kept once heard or fetched ahead. */
     static File entryFile(Context c, String orbId, String entry) {
         return file(c, orbId, "e-" + entry.replaceAll("[^A-Za-z0-9-]", ""));

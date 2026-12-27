@@ -384,6 +384,7 @@ class Dictation:
         self.recorder = Recorder()
         self._state = "listening"  # listening -> finishing | cancelled
         self._wake = threading.Event()
+        self.audio: np.ndarray | None = None  # the whole recording, once read: kept with what it became
         self._settled = ""  # text of the pieces already read at pauses
         self._settled_upto = 0
         threading.Thread(target=self._run, name="orb-dictation", daemon=True).start()
@@ -433,6 +434,7 @@ class Dictation:
             else:
                 text = self._live_text(audio)
             keep_recording(audio, "laptop")
+            self.audio = audio
             self.on_final(normalize(text), seconds)
         except Exception as exc:
             log.exception("dictation")

@@ -522,6 +522,10 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
             match = re.fullmatch(r"/api/orbs/([^/]+)/settings", path)
             if match:  # what an agent changes for me by voice: see POST below
                 return self._json(200, server.call(manager.orb_settings, unquote(match.group(1))))
+            match = re.fullmatch(r"/api/orbs/([^/]+)/said/([^/]+)/audio", path)
+            if match:  # a message I dictated on the laptop: its recording, the phone's voice message
+                wav = server.call(manager.said_audio, unquote(match.group(1)), unquote(match.group(2)))
+                return self._send(200, wav, "audio/wav") if wav else self._json(404, {"state": "gone"})
             match = re.fullmatch(r"/api/orbs/([^/]+)/(?:history/([^/]+)/)?audio", path)
             if match:
                 ahead = "prefetch=1" in (self.path.split("?", 1)[1] if "?" in self.path else "")
