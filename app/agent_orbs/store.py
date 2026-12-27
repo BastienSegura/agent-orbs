@@ -61,6 +61,7 @@ class Session:
     title: str = ""
     folder: str = ""
     working: bool = False
+    agents: int = 0  # its agents still at work once the turn has ended (background subagents)
     waiting: str | None = None  # what it waits on: question, plan, permission prompt, input needed
     waiting_since: int = 0
     waiting_question: str = ""
@@ -97,6 +98,7 @@ class Session:
             title=str(data.get("title") or ""),
             folder=str(data.get("folder") or ""),
             working=bool(data.get("working")),
+            agents=max(0, int(data.get("agents") or 0)),
             waiting=(waiting.get("what") or "input needed") if waiting else None,
             waiting_since=int(waiting.get("since") or 0) if waiting else 0,
             waiting_question=str(waiting.get("question") or "") if waiting else "",

@@ -71,6 +71,7 @@ const S = {
   modelTitle: '',
   profile: 'butler',
   working: false,
+  agents: 0, // its subagents still at work once the turn has ended: the orb keeps working (27/12/2026)
   turnId: undefined as string | undefined,
   lastPrompt: '',
   promptAt: 0, // when the user's last prompt came: a turn a task or a timer starts keeps it
@@ -306,6 +307,16 @@ async function loadProfile($: Engine): Promise<void> {
   S.profile = typeof config?.profile === 'string' ? config.profile : 'butler'
 }
 
+// The session's agents still at work (background subagents), but the one whose turn ends now.
+async function agentsAtWork($: Engine, ending?: string): Promise<number> {
+  try {
+    const agents = await $.agent.list()
+    return agents.filter(a => a.id !== ending && (a.status === 'running' || a.status === 'pending')).length
+  } catch {
+    return 0
+  }
+}
+
 async function save($: Engine): Promise<void> {
   if (!S.joined) return
   const now = await $.clock.now()
@@ -323,6 +334,7 @@ async function save($: Engine): Promise<void> {
     starts: S.app === 'Claude', // can start a new session asked from the phone (requests/<id>.json)
     relays: S.app === 'Claude', // can pass a message on to a sleeping orb's thread (relay/<id>.json)
     working: S.working,
+    agents: S.agents,
     waiting: S.waiting ?? null,
     lastPrompt: S.lastPrompt.slice(0, 6000),
     promptAt: S.promptAt || null,
@@ -923,11 +935,18 @@ export const register: Register = on => {
       S.quiet = false
       S.plan = undefined
       S.action = ''
+      S.agents = await agentsAtWork($)
       // A reload mid-turn forgets the turn's id: the spoken version given
       // since the turn began belongs to the turn that ends now.
       if (S.spokenFresh && S.spoken) S.spoken = { ...S.spoken, turnId: e.turnId }
       S.spokenFresh = false
       await save($)
+    } else if (e.agentId !== undefined && S.joined && !S.working && S.agents) {
+      const left = await agentsAtWork($, e.agentId) // a subagent done after the turn: one fewer at work
+      if (left !== S.agents) {
+        S.agents = left
+        await save($)
+      }
     }
     return done
   })
@@ -944,7 +963,9 @@ export const register: Register = on => {
       } else {
         S.waiting = undefined
       }
-      if (before !== S.waiting) await save($)
+      const agents = S.agents
+      if (e.status === 'idle') S.agents = 0 // idle: no agent of its own at work
+      if (before !== S.waiting || agents !== S.agents) await save($)
     }
     return next(e)
   })

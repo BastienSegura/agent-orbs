@@ -870,9 +870,11 @@ class Manager(QObject):
                 self._ensure_audio(sid, item)
                 if self.first_poll:
                     self.quiet.add(item.key)  # an old answer at start-up: no chime when it's ready
+        elif session.agents and not session.waiting:  # its agents still at work: it works (27/12/2026)
+            mode = "working"
         else:
             mode = "idle"
-        orb.busy = bool(session.working and not session.waiting)
+        orb.busy = bool((session.working or (session.agents and mode == "working")) and not session.waiting)
         if mode == "ready" and item and self.announced.get(sid) != item.key:
             self.announced[sid] = item.key
             if self.first_poll or item.key in self.quiet:
@@ -1049,6 +1051,8 @@ class Manager(QObject):
         self._begin(sid, item)
 
     # ---------------------------------------------------------------- dictation
+    STOP_FOR_MIC_S = 0.012  # an answer cut when I start talking: a click-free ramp, nothing more
+
     def begin_dictation(self, orb: Orb) -> None:
         """Held long enough (hold_ms): the orb turns coral and the microphone opens."""
         if self.dictation is not None:
@@ -1059,8 +1063,8 @@ class Manager(QObject):
             self.player.play(self.alert, 0.8, tag="alert")
             return
         sound = self.player.describe() if hasattr(self.player, "describe") else "?"
-        for voice in list(self.voices.values()):  # starting stops playback
-            self.player.fade_out(voice, 0.3)
+        for voice in list(self.voices.values()):  # starting stops playback at once: no fade for the
+            self.player.fade_out(voice, self.STOP_FOR_MIC_S)  # microphone to catch (Bastien, 27/12/2026)
         self.reply_box.close_box()
         orb.pending_play = False
         self.want_play.pop(orb.sid, None)
@@ -1664,7 +1668,7 @@ class Manager(QObject):
             elif session.working:
                 state = "working"
             else:
-                state = "new" if new else "idle"
+                state = "new" if new else ("working" if session.agents else "idle")
             out.append({
                 "id": sid,
                 "title": self._title(sid),
