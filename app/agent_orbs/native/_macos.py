@@ -80,6 +80,14 @@ def keep_on_top(widget) -> None:
         window.setLevel_(NSStatusWindowLevel)
 
 
+def stack_on_top(widgets) -> None:
+    """Ours on top, the first above the rest, in one pass: each window goes right under the one before it, so
+    none ever passes over another for a moment (raising each to the top in turn made an orb flash over the
+    card every 3 s, 27/12/2026)."""
+    for widget in reversed(list(widgets)):  # the lowest first, the top one last
+        keep_on_top(widget)
+
+
 def set_capture_excluded(widget, on: bool) -> None:
     window = _window(widget)
     if window is not None:

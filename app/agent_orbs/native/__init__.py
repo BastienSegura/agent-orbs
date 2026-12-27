@@ -9,6 +9,7 @@ Each module offers the same names:
     setup_window(widget, private)   when a window is first shown
     set_click_through(widget, on)
     keep_on_top(widget)
+    stack_on_top(widgets)              ours on top, the first above the rest, none passing over another
     set_capture_excluded(widget, on)
     left_button_down() -> bool | None   (None: unknown here)
     bring_forward(pids, app) -> bool

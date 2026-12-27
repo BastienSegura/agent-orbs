@@ -660,6 +660,7 @@ class Card(QWidget):
         self.f_title = _font(12.5, QFont.Weight.DemiBold)
         self.f_status = _font(11.5, QFont.Weight.Medium)
         self.f_live = _font(12.5, QFont.Weight.Medium)
+        self.f_live.setItalic(True)  # my words, spoken: italic, as a transcription is (27/12/2026)
         self.f_body = _font(12.5, QFont.Weight.Normal)
         self.content: tuple = ()
         self.orb: Orb | None = None
@@ -730,15 +731,17 @@ class Card(QWidget):
             y += 5
             lay["status"] = (y, sm.elidedText(status, Qt.TextElideMode.ElideRight, inner - 13.5))
             y += sm.height()
-        if live:
+        wanted = getattr(self.manager, "live_lines", 99)
+        if live and wanted:
             lm = QFontMetricsF(self.f_live)
             line_h = lm.height() + 2.8
-            lines = _wrap(live, self.f_live, inner - 2.5 - 16)
-            visible = max(1, int((320 - 16) // line_h))
-            lines = lines[-visible:]  # always the newest words
+            lines = _wrap(live, self.f_live, inner - 16)
+            visible = max(1, min(wanted, int((320 - 16) // line_h)))
+            cut = len(lines) > visible
+            lines = lines[-visible:]  # always the newest words; the oldest shown fades when there were more
             box_h = len(lines) * line_h + 14
             y += 8
-            lay["live"] = (y, box_h, lines, line_h)
+            lay["live"] = (y, box_h, lines, line_h, cut)
             y += box_h
         if body:
             bm = QFontMetricsF(self.f_body)
@@ -840,20 +843,19 @@ class Card(QWidget):
             p.drawText(QPointF(x0 + 6.5 + 7, y + sm.ascent()), text)
         alpha = getattr(self, "body_alpha", 1.0)
         if "live" in lay:
-            y, box_h, lines, line_h = lay["live"]
+            y, box_h, lines, line_h, cut = lay["live"]
             p.save()
             p.setOpacity(self.level * alpha)
             live_box = QRectF(x0, y, inner, box_h)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(_with_alpha(self.CORAL, 0.08))
             p.drawRoundedRect(live_box, 8, 8)
-            p.setBrush(_with_alpha(self.CORAL, 0.75))
-            p.drawRoundedRect(QRectF(x0, y, 2.5, box_h), 1.25, 1.25)
             p.setPen(QColor("#1d1d1f"))
             p.setFont(self.f_live)
             lm = QFontMetricsF(self.f_live)
             for i, line in enumerate(lines):
-                p.drawText(QPointF(x0 + 2.5 + 8, y + 7 + i * line_h + lm.ascent()), line)
+                p.setOpacity(self.level * alpha * (0.45 if cut and i == 0 and len(lines) > 1 else 1.0))
+                p.drawText(QPointF(x0 + 8, y + 7 + i * line_h + lm.ascent()), line)
             p.restore()
         if "body" in lay:
             p.save()
@@ -969,7 +971,8 @@ class OrbBar(QWidget):
             native.set_capture_excluded(self, private)
 
     def contains_global(self, point) -> bool:
-        if not self.isVisible() or self.mode in (None, "name"):
+        """The cursor on the pill: a name too, so hovering the name opens the bar (27/12/2026)."""
+        if not self.isVisible() or self.mode is None:
             return False
         local = QPointF(point) - QPointF(self.x(), self.y())
         return QRectF(self.SHADOW, self.SHADOW, self.box_w, self.box_h).contains(local)
@@ -986,7 +989,7 @@ class OrbBar(QWidget):
             name = min(self.MAX_NAME, fm.horizontalAdvance(text))
             return math.ceil(2 * bar + 20 + name), self.BAR_H
         if mode == "playing":
-            return math.ceil(bar + 10 + self.WAVE_W + 10), self.BAR_H
+            return math.ceil(2 * bar + 10 + self.WAVE_W + 8), self.BAR_H
         queue = QFontMetricsF(self.f_bar).horizontalAdvance("Queue")
         return math.ceil(2 * bar + 8 + self.REC_WAVE_W + 8 + queue + 8), self.BAR_H
 
@@ -1170,7 +1173,9 @@ class OrbBar(QWidget):
         elif self.mode == "playing":
             paused = bool(st.get("paused"))
             self._button(p, "pause", left, "play" if paused else "pause", accent, QColor("white"))
-            area = QRectF(left.x() + r + 10, box.top() + 9, box.right() - 8 - (left.x() + r + 10), box.height() - 18)
+            # the microphone: the answer stops and I answer at once, without hearing it all (27/12/2026)
+            self._button(p, "mic", right, "mic", self.SOFT, self.INK, enabled=bool(st.get("can_talk", True)))
+            area = QRectF(left.x() + r + 10, box.top() + 9, right.x() - r - 8 - (left.x() + r + 10), box.height() - 18)
             peaks = list(st.get("peaks") or [])
             if peaks:
                 n = max(1, int((area.width() + self.BAR_GAP) // (self.BAR_W + self.BAR_GAP)))

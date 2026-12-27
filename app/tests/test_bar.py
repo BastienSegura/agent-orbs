@@ -147,7 +147,7 @@ def test_the_bar_draws_every_mode(manager):
     flush()
     orb = manager.orbs["d1"]
     bar = OrbBar(manager, orb)
-    hits = {"name": set(), "hover": {"play", "mic"}, "playing": {"pause", "wave"},
+    hits = {"name": set(), "hover": {"play", "mic"}, "playing": {"pause", "wave", "mic"},
             "recording": {"cancel", "queue", "send"}, "transcribing": set()}
     for mode in OrbBar.MODES:
         state = {"title": "Agent orbs", "accent": manager._bar_accent(orb), "can_play": True, "fresh": True,
@@ -175,3 +175,76 @@ def test_pause_holds_the_voice_and_seek_moves_it():
     p.fade_out(voice)  # paused: it simply ends
     p._callback(out, 100, None, None)
     assert voice.done and voice not in p._voices
+
+
+def test_hovering_the_name_opens_the_bar(manager):
+    manager.set_names(True)
+    bar_tick(manager)
+    bar = manager.tags["d1"]
+    assert bar.mode == "name"
+    middle = QPointF(bar.x() + bar.SHADOW + bar.box_w / 2, bar.y() + bar.SHADOW + bar.box_h / 2)
+    assert bar.contains_global(middle)  # the name counts as the bar's place
+    bar.hovered = True
+    bar_tick(manager, 1)
+    assert bar.mode == "hover"
+    manager.set_names(False)
+
+
+def test_the_microphone_while_an_answer_plays_stops_it_and_listens(manager):
+    write_session("d1", working=False, replyId="t1", replyText="Done.", spoken={"turnId": "t1", "text": "Done, sir."})
+    manager._poll()
+    flush()
+    manager.bar_action("d1", "play")
+    assert "d1" in manager.voices
+    assert manager._bar_state("d1", manager.orbs["d1"], "playing")["can_talk"]
+    manager.bar_action("d1", "mic")
+    assert manager.dictation is not None and manager.dictation.sid == "d1"
+    assert "d1" in manager.player.faded  # the answer fades out as I start
+    bar_tick(manager)
+    assert manager.tags["d1"].mode == "recording"
+    manager.cancel_dictation()
+
+
+def test_the_card_while_i_talk_shows_my_newest_words_and_no_hint(manager):
+    orb = manager.orbs["d1"]
+    manager.begin_dictation(orb)
+    FakeDictation.last.on_started()
+    flush()
+    words = " ".join(f"word{i}" for i in range(120))
+    manager.dictation.partial = words
+    manager._update_card(0.0)
+    card = manager.card
+    title, status, _grey, live, _body = card.content
+    assert status == "" and live == words  # no "Listening · Click to send"
+    assert "·" not in title  # no folder after the name
+    assert len(card.layout_["live"][2]) == 3 and card.layout_["live"][4]  # the newest three lines, older cut
+    assert card.f_live.italic()
+    manager.set_card(status=True, lines=0, folder=True)
+    card.content = ()
+    manager._update_card(0.0)
+    title, status, _grey, _live, _body = card.content
+    assert status.startswith("Listening") and "live" not in card.layout_ and "·" in title
+    manager.set_card(status=False, lines=3, folder=False)
+    manager.cancel_dictation()
+
+
+def test_ours_are_stacked_card_over_bars_over_orbs(manager, monkeypatch):
+    from agent_orbs import app as orbs_app
+
+    stacks = []
+    monkeypatch.setattr(orbs_app.native, "stack_on_top", lambda widgets: stacks.append(list(widgets)))
+    orb = manager.orbs["d1"]
+    orb.hovered = True
+    bar_tick(manager)
+    manager.card.show_for(orb, "Test")
+    manager._keep_on_top()
+    order = stacks[-1]
+    assert order.index(manager.card) < order.index(manager.tags["d1"]) < order.index(orb)
+
+
+def test_card_settings_by_voice(manager):
+    result = manager.phone_settings("d1", {"liveLines": "all", "listenStatus": "on", "cardFolder": True})
+    assert set(result["applied"]) == {"liveLines", "listenStatus", "cardFolder"}
+    assert result["settings"]["liveLines"] == manager.LIVE_ALL
+    manager.phone_settings("d1", {"liveLines": 3, "listenStatus": False, "cardFolder": False})
+    assert manager.live_lines == 3 and not manager.listen_status and not manager.card_folder

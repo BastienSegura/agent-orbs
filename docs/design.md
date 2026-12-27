@@ -46,7 +46,7 @@ One floating orb per agent session you follow: its status at a glance, a short s
   - while working: your last prompt;
   - while playing: the spoken text;
   - after 1.5 s on a heard orb: the last spoken text;
-  - while dictating: the status in coral and the live words;
+  - while dictating: your newest words, in italic (three lines by default);
   - while waiting on you: the question and its choices, or what needs approval.
 
 ## The bar under the orb
@@ -54,9 +54,12 @@ One floating orb per agent session you follow: its status at a glance, a short s
 Inspired by the phone app, so the orb itself needn't be clicked or held (Bastien, 27/12/2026).
 
 - **On hover** a small white bar opens under the orb (out of its name tag, when names are shown): **play**, the orb's name, **microphone**. Play is filled with the orb's colour while an answer or a question waits unheard, plain once heard, and faded while the agent works (nothing new to play). The mouse can cross from the orb to its bar: the bar stays about 0.35 s after the orb loses the mouse, and as long as the mouse is on it. Hidden while a menu is open, while the orb is dragged, while its reply box is open, and while another orb listens.
-- **While an answer plays** (by the bar, a click or auto speak), the bar shows **pause** and the whole answer's waves in the orb's colour, the heard part full and the rest pale, with a dot where it is, as on the phone. A click on the waves moves there. Paused, the orb rests and a click on it, or on play, goes on; a second click on the orb stops it as before.
+- **Hovering the name** opens the bar as hovering the orb does.
+- **While an answer plays** (by the bar, a click or auto speak), the bar shows **pause**, a **microphone** (the answer stops and the orb listens: answer without hearing it all) and the whole answer's waves in the orb's colour, the heard part full and the rest pale, with a dot where it is, as on the phone. A click on the waves moves there. Paused, the orb rests and a click on it, or on play, goes on; a second click on the orb stops it as before.
 - **While you talk** (the microphone, or a hold on the orb), the bar shows **cancel**, your voice's live waves in one neutral grey for every orb (newest on the right), **Queue** and **send**. Send sends as a click on the orb does; Queue keeps what you said for the next prompt, worded like the phone's queue ("Before this prompt, I also said"), and no answer starts (faded where the session's bridge carries no notes). Clicks on the bar never count as a click away. While transcribing, the bar stays, faded.
 - With **Show names** on, the bar closes back into the name; off, it fades out.
+
+- **Stacking:** every few seconds ours go back on top in one pass, each right under the one before: the reply box, the pad's menu, the card, the bars, the orbs. Raising each to the top in turn made an orb flash over the card.
 
 ## Click and right-click
 

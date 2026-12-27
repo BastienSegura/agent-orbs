@@ -48,10 +48,10 @@ Start with the top lessons. They are the expensive part: each one cost hours or 
 
 ### The bar under the orb
 
-- **You get:** hover an orb and a small bar opens under it: play, its name, microphone. While an answer plays, its waves in the orb's colour with pause, and a click on the waves moves there. While you talk, your voice's waves in grey with cancel, Queue (kept for your next prompt, no answer starts) and send.
+- **You get:** hover an orb and a small bar opens under it: play, its name, microphone. While an answer plays, its waves in the orb's colour with pause and a microphone (stop and answer at once), and a click on the waves moves there. While you talk, your voice's waves in grey with cancel, Queue (kept for your next prompt, no answer starts) and send.
 - **Why:** clicking and holding the orb itself for everything was awkward; the phone app's play button, waves and Queue worked so well that the user wanted them on the computer, Queue above all, for a few rounds of feedback on the same thing before the agent answers.
 - **How:** one small window per orb, which is also its name tag: click-through while it shows only the name, taking clicks (never the keyboard) as a bar. It stays a moment after the mouse leaves the orb so the mouse can reach it. The voice's waves come from the samples playing, the live waves from the microphone's 50 ms blocks. Pause holds the voice in the mixer; Queue writes a queued note like the phone's.
-- **Traps:** a click on the bar's buttons while listening first looked like a click away and cancelled the dictation; the bar is now excluded from that check.
+- **Traps:** a click on the bar's buttons while listening first looked like a click away and cancelled the dictation; the bar is now excluded from that check. The name tag let the mouse through, so hovering it did nothing; the pointer is now read against the pill, name or bar. Raising every window to the top in turn every few seconds made an orb flash over the card: they are now stacked in one pass, each right under the one before.
 - **Code:** `app/agent_orbs/orb.py` (`OrbBar`), `app/agent_orbs/app.py` (`_tick_tags`, `bar_action`), `app/agent_orbs/audio.py` (pause, seek), `app/agent_orbs/stt.py` (levels).
 
 ### Names under the orbs
@@ -286,7 +286,7 @@ Start with the top lessons. They are the expensive part: each one cost hours or 
 
 - **You get:** "cave at 40", "make it smaller", "a British voice": the agent changes the orb at once, with no menu.
 - **Why:** the user works by voice and doesn't touch menus. Every setting must be reachable by the agent and apply live.
-- **How:** `GET` and `POST /api/orbs/<id>/settings` on the computer, with any of `fx` (radio, cave), `light`, `voice`, `autospeak`, `size`, `transparency`, `keepCard`, `colour`, `look`, `name`, and for every orb at once `names`, `greyWorking` and `hold`. The answer says what was applied, what was refused, and the settings now. Each orb session is told its own id and the exact call. A sleeping orb takes `fx`, `light` and `autospeak`; the rest needs it awake.
+- **How:** `GET` and `POST /api/orbs/<id>/settings` on the computer, with any of `fx` (radio, cave), `light`, `voice`, `autospeak`, `size`, `transparency`, `keepCard`, `colour`, `look`, `name`, and for every orb at once `names`, `greyWorking`, `hold`, `liveLines`, `listenStatus` and `cardFolder`. The answer says what was applied, what was refused, and the settings now. Each orb session is told its own id and the exact call. A sleeping orb takes `fx`, `light` and `autospeak`; the rest needs it awake.
 - **Traps:** a call from this computer is trusted only when it reaches `127.0.0.1` directly, not through the private-network proxy, which always adds forwarding headers even when a caller forges the host name.
 - **Code:** `app/agent_orbs/app.py`, `app/agent_orbs/phone.py`, `app/agent_orbs/bridge/common.py`.
 

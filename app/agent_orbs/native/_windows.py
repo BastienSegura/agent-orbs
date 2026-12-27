@@ -107,6 +107,17 @@ def keep_on_top(widget) -> None:
     )
 
 
+def stack_on_top(widgets) -> None:
+    """Ours on top, the first above the rest, in one pass: each window goes right under the one before it, so
+    none ever passes over another for a moment (raising each to the top in turn made an orb flash over the
+    card every 3 s, 27/12/2026)."""
+    above = HWND_TOPMOST
+    for widget in widgets:
+        hwnd = _hwnd(widget)
+        user32.SetWindowPos(hwnd, above, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)
+        above = hwnd
+
+
 def set_capture_excluded(widget, on: bool) -> None:
     if not user32.SetWindowDisplayAffinity(_hwnd(widget), WDA_EXCLUDEFROMCAPTURE if on else WDA_NONE):
         log.warning("SetWindowDisplayAffinity failed: %s", ctypes.get_last_error())

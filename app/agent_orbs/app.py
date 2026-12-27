@@ -258,6 +258,35 @@ class Manager(QObject):
         log.info("hold to talk: %s ms", self.hold_base)
 
     @property
+    def card_folder(self) -> bool:
+        """The session's folder after the orb's name on its card ("Agent orbs · life"); off by default (27/12/2026)."""
+        return bool(self.config.data.get("cardFolder", False))
+
+    @property
+    def listen_status(self) -> bool:
+        """The card's "Listening · Click to send" kind of line while I talk; off by default, the orb and its bar
+        say it already (27/12/2026)."""
+        return bool(self.config.data.get("listenStatus", False))
+
+    LIVE_ALL = 99
+
+    @property
+    def live_lines(self) -> int:
+        """How many of the newest lines of my live words the card shows while I talk: 0 none, 99 all that fit."""
+        try:
+            return max(0, min(self.LIVE_ALL, int(self.config.data.get("liveLines", 3))))
+        except (TypeError, ValueError):
+            return 3
+
+    def set_card(self, folder: bool | None = None, status: bool | None = None, lines: int | None = None) -> None:
+        for key, value in (("cardFolder", folder), ("listenStatus", status)):
+            if value is not None:
+                self.config.set(key, bool(value))
+        if lines is not None:
+            self.config.set("liveLines", max(0, min(self.LIVE_ALL, int(lines))))
+        log.info("card: folder %s, listening status %s, live lines %s", self.card_folder, self.listen_status, self.live_lines)
+
+    @property
     def show_names(self) -> bool:
         """Every orb's name kept under it, not only on its card (Bastien, 27/12/2026)."""
         return bool(self.config.data.get("names", False))
@@ -361,6 +390,7 @@ class Manager(QObject):
             state["peaks"] = self._peaks_of(voice)
             state["progress"] = float(getattr(voice, "progress", 0.0))
             state["paused"] = bool(getattr(voice, "paused", False))
+            state["can_talk"] = self.dictation is None
         elif mode in ("recording", "transcribing"):
             state["levels"] = self._mic_levels()
             session = self.folder.sessions.get(sid)
@@ -436,9 +466,9 @@ class Manager(QObject):
             log.exception("heartbeat")
 
     def _keep_on_top(self) -> None:
-        for widget in [*self.orbs.values(), *self.tags.values(), self.card, self.pad_menu, self.reply_box]:
-            if widget.isVisible():
-                native.keep_on_top(widget)
+        """Back on top every few seconds, in one order: the reply box, the pad's menu, the card, the bars, the orbs."""
+        widgets = [self.reply_box, self.pad_menu, self.card, *self.tags.values(), *self.orbs.values()]
+        native.stack_on_top([w for w in widgets if w.isVisible()])
 
     # ---------------------------------------------------------------- sessions
     def _poll(self) -> None:
@@ -1632,6 +1662,9 @@ class Manager(QObject):
             "names": self.show_names,  # these two are the app's, for every orb
             "greyWorking": self.grey_working,
             "hold": self.hold_base,
+            "cardFolder": self.card_folder,
+            "listenStatus": self.listen_status,
+            "liveLines": self.live_lines,
         }
 
     def phone_settings(self, sid: str, changes: dict) -> dict:
@@ -1640,7 +1673,7 @@ class Manager(QObject):
         Kokoro voice such as bf_emma, "" back to the usual ones), autospeak,
         size (pt: the nearest of the menu's), transparency (0 to 80 %), keepCard (0 to 30 s), colour, look, name;
         and for every orb at once: names (each orb's name kept under it), greyWorking (grey while its agent works),
-        hold (ms a press is held before the orb listens).
+        hold (ms a press is held before the orb listens), cardFolder, listenStatus, liveLines (0 to 10, "all").
         A sleeping orb takes the voice settings; the rest wait for it to be awake. Returns what was applied,
         what was refused, and the settings now."""
         orb = self.orbs.get(sid)
@@ -1707,6 +1740,16 @@ class Manager(QObject):
                     applied.append(key)
                 elif key == "hold":  # every orb's, in ms
                     self.set_hold(int(value))
+                    applied.append(key)
+                elif key == "cardFolder":  # every orb's
+                    self.set_card(folder=on(value))
+                    applied.append(key)
+                elif key == "listenStatus":  # every orb's
+                    self.set_card(status=on(value))
+                    applied.append(key)
+                elif key == "liveLines":  # every orb's: 0 none, "all" as many as fit
+                    all_ = isinstance(value, str) and value.strip().lower() in ("all", "every", "max")
+                    self.set_card(lines=self.LIVE_ALL if all_ else int(value))
                     applied.append(key)
                 else:
                     refused.append(key)
@@ -2364,6 +2407,21 @@ class Manager(QObject):
         grey_act = menu.addAction("Grey while working")
         grey_act.setCheckable(True)
         grey_act.setChecked(self.grey_working)
+        card_menu = menu.addMenu("Card")
+        folder_act = card_menu.addAction("Show folder")
+        folder_act.setCheckable(True)
+        folder_act.setChecked(self.card_folder)
+        status_act = card_menu.addAction("Listening status")
+        status_act.setCheckable(True)
+        status_act.setChecked(self.listen_status)
+        lines_menu = card_menu.addMenu("Live words")
+        lines_acts = {}
+        for count, label in ((0, "Off"), (1, "1 line"), (2, "2 lines"), (3, "3 lines"), (5, "5 lines"),
+                             (self.LIVE_ALL, "All")):
+            act = lines_menu.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(count == self.live_lines)
+            lines_acts[act] = count
         private_act = menu.addAction("Hide from screen sharing")
         private_act.setCheckable(True)
         private_act.setChecked(self.private)
@@ -2431,6 +2489,12 @@ class Manager(QObject):
             self.set_names(names_act.isChecked())
         elif chosen is grey_act:
             self.set_grey_working(grey_act.isChecked())
+        elif chosen is folder_act:
+            self.set_card(folder=folder_act.isChecked())
+        elif chosen is status_act:
+            self.set_card(status=status_act.isChecked())
+        elif chosen in lines_acts:
+            self.set_card(lines=lines_acts[chosen])
         elif chosen is private_act:
             self.config.set("private", private_act.isChecked())
             for widget in [*self.orbs.values(), *self.tags.values(), self.card, self.pad_menu, self.reply_box]:
@@ -2653,7 +2717,7 @@ class Manager(QObject):
     # ---------------------------------------------------------------- card
     def _card_title(self, session: Session) -> str:
         title = self._title(session.id)
-        if session.folder and session.folder.lower() not in title.lower():
+        if self.card_folder and session.folder and session.folder.lower() not in title.lower():
             title = f"{title} · {session.folder}"
         return title
 
@@ -2731,6 +2795,8 @@ class Manager(QObject):
             }[d.phase]
             if d.cancel_armed:
                 status = "Release to cancel"
+            elif not self.listen_status:
+                status = ""
             self.card.show_for(
                 self.orbs[d.sid], self._card_title(self.folder.sessions[d.sid]),
                 status=status, status_grey=d.cancel_armed, live=d.partial, follow_hover=False,

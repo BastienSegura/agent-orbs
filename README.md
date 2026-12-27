@@ -113,6 +113,9 @@ curl -s -X POST -H "X-Orbs: 1" -H "Content-Type: application/json" \
 | `names` | `true`: every orb keeps its name under it, all the time (for every orb at once) |
 | `greyWorking` | `true` (the default): an orb is grey while its agent works, its arc alone in colour (for every orb at once) |
 | `hold` | ms a press is held before the orb listens, 200-1500 (default 500; an orb with an answer you haven't heard waits 300 more), for every orb at once |
+| `liveLines` | how many of your newest words' lines the card shows while you talk: 0 none, 1-10, `"all"` (default 3), for every orb at once |
+| `listenStatus` | `true`: the card's "Listening · Click to send" line while you talk (default off), for every orb at once |
+| `cardFolder` | `true`: the session's folder after the orb's name on its card (default off), for every orb at once |
 
 The answer says what was `applied`, what was `refused` and the `settings` now. A sleeping orb takes `fx`, `light` and `autospeak`; the rest needs it awake.
 
