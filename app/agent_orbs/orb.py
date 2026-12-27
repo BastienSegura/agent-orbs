@@ -878,7 +878,7 @@ class Card(QWidget):
 
 
 def _icon(p: QPainter, kind: str, c: QPointF, s: float, colour: QColor) -> None:
-    """The bar's icons, drawn: play, pause, mic, send, close."""
+    """The bar's icons, drawn: play, pause, mic, send, close, queue."""
     p.save()
     p.translate(c)
     pen = QPen(colour, max(1.4, s * 0.12))
@@ -915,6 +915,13 @@ def _icon(p: QPainter, kind: str, c: QPointF, s: float, colour: QColor) -> None:
         p.setPen(pen)
         p.drawLine(QPointF(-s * 0.24, -s * 0.24), QPointF(s * 0.24, s * 0.24))
         p.drawLine(QPointF(-s * 0.24, s * 0.24), QPointF(s * 0.24, -s * 0.24))
+    elif kind == "queue":  # a list with a plus: kept for the next prompt
+        p.setPen(pen)
+        p.drawLine(QPointF(-s * 0.34, -s * 0.26), QPointF(s * 0.34, -s * 0.26))
+        p.drawLine(QPointF(-s * 0.34, 0), QPointF(s * 0.34, 0))
+        p.drawLine(QPointF(-s * 0.34, s * 0.26), QPointF(0, s * 0.26))
+        p.drawLine(QPointF(s * 0.14, s * 0.26), QPointF(s * 0.42, s * 0.26))
+        p.drawLine(QPointF(s * 0.28, s * 0.12), QPointF(s * 0.28, s * 0.4))
     p.restore()
 
 
@@ -922,16 +929,16 @@ class OrbBar(QWidget):
     """What sits under an orb (Bastien, 27/12/2026, from the phone app): its name while names are shown;
     on hover a bar with play, the name and the microphone; while an answer plays, its voice's live waves in
     the orb's colour, with pause and the microphone; while I talk, my voice's live waves in grey with cancel,
-    Queue (kept for my next prompt) and send. It never takes the keyboard."""
+    queue (kept for my next prompt) and send. It never takes the keyboard."""
 
     SHADOW = 10  # room around the pill for its shadow
     GAP = 6.0
     NAME_H, BAR_H = 22.0, 34.0
     PAD_X = 9.0  # the name alone
-    PAD = 5.0  # a bar's edge to its buttons
-    BTN_R = 12.0
+    PAD = 4.0  # a bar's edge to its buttons
+    BTN_R = 11.0
     MAX_NAME = 150.0
-    BAR_FIXED_W = 168.0  # every state the same size, no jump when play starts; short: live waves only (27/12/2026)
+    BAR_FIXED_W = 118.0  # every state the same size, no jump when play starts; 30% shorter again (27/12/2026)
     BAR_W, BAR_GAP = 2.4, 1.7
     INK = QColor("#1d1d1f")
     SOFT = QColor("#EEEFF2")
@@ -1154,7 +1161,7 @@ class OrbBar(QWidget):
             p.setFont(self.f_bar)
             p.setPen(self.INK)
             fm = QFontMetricsF(self.f_bar)
-            area = QRectF(left.x() + r + 10, box.top(), right.x() - r - 10 - (left.x() + r + 10), box.height())
+            area = QRectF(left.x() + r + 6, box.top(), right.x() - r - 6 - (left.x() + r + 6), box.height())
             p.drawText(area, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter,
                        fm.elidedText(self.text, Qt.TextElideMode.ElideRight, area.width()))
         elif self.mode == "playing":
@@ -1163,7 +1170,7 @@ class OrbBar(QWidget):
             # the microphone: the answer stops and I answer at once, without hearing it all (27/12/2026)
             self._button(p, "mic", right, "mic", self.SOFT, self.INK, enabled=bool(st.get("can_talk", True)))
             # its voice as it is heard, not the whole answer laid out (27/12/2026)
-            area = QRectF(left.x() + r + 8, box.top() + 9, right.x() - r - 8 - (left.x() + r + 8), box.height() - 18)
+            area = QRectF(left.x() + r + 6, box.top() + 9, right.x() - r - 6 - (left.x() + r + 6), box.height() - 18)
             colour = QColor(accent)
             if paused:
                 colour.setAlphaF(0.45)
@@ -1172,20 +1179,11 @@ class OrbBar(QWidget):
             live = self.mode == "recording"
             self._button(p, "cancel", left, "close", self.SOFT, self.INK, enabled=live)
             self._button(p, "send", right, "send", self.GRAPHITE, QColor("white"), enabled=live)
-            fm = QFontMetricsF(self.f_bar)
-            qw = fm.horizontalAdvance("Queue")
-            queue = QRectF(right.x() - r - 8 - qw, box.top(), qw, box.height())
-            can_queue = live and bool(st.get("can_queue", True))  # only where the bridge keeps notes
-            p.save()
-            if not can_queue:
-                p.setOpacity(p.opacity() * 0.35)
-            p.setFont(self.f_bar)
-            p.setPen(look.mix(self.GRAPHITE, BLACK, 0.35) if self.hot == "queue" else self.GRAPHITE)
-            p.drawText(queue, Qt.AlignmentFlag.AlignCenter, "Queue")
-            p.restore()
-            if can_queue:
-                self.hits["queue"] = queue.adjusted(-4, 4, 4, -4)
-            area = QRectF(left.x() + r + 8, box.top() + 9, queue.left() - 8 - (left.x() + r + 8), box.height() - 18)
+            # kept for my next prompt, no answer starts; only where the bridge keeps notes
+            queue = QPointF(right.x() - 2 * r - 4, cy)
+            self._button(p, "queue", queue, "queue", self.SOFT, self.INK,
+                         enabled=live and bool(st.get("can_queue", True)))
+            area = QRectF(left.x() + r + 5, box.top() + 9, queue.x() - r - 5 - (left.x() + r + 5), box.height() - 18)
             colour = QColor(self.GRAPHITE)
             if not live:
                 colour.setAlphaF(0.45)
