@@ -6,6 +6,8 @@
 
 Works with **Claude Code**, **Codex** and **OpenCode**, on **Windows, macOS and Linux**. Speech runs on your machine: nothing goes to a cloud voice service.
 
+**Building your own?** This repository is meant as a reference as much as an app: point your agent at [AGENTS.md](AGENTS.md) and let it build what fits you. Every feature, why it exists, the traps it cost and where its code is: [features](docs/features.md).
+
 ## What it does
 
 - **Status at a glance:** a slow breath when idle, a spinning arc while the agent works, ripples and a soft chime when an answer is ready.
@@ -20,7 +22,7 @@ Works with **Claude Code**, **Codex** and **OpenCode**, on **Windows, macOS and 
 - **A butler or a colleague:** voice profiles pair a voice with a speaking style the agent follows. The default is a composed British butler ("Done, sir. The three prompts are open. Shall I draft the comment?").
 - **Stays out of the way:** borderless, always on top, never takes keyboard focus, hidden from screen sharing on request.
 
-More: [design](docs/design.md) · [look](docs/look.md) · [voice](docs/voice.md) · [protocol](docs/protocol.md).
+More: [features](docs/features.md) · [design](docs/design.md) · [look](docs/look.md) · [voice](docs/voice.md) · [protocol](docs/protocol.md) · [ideas not built](docs/ideas.md).
 
 ## How it works
 
