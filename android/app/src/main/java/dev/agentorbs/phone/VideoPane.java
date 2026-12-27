@@ -185,10 +185,14 @@ final class VideoPane extends FrameLayout implements MediaController.MediaPlayer
         }
     }
 
+    /**
+     * To the exact moment, not the keyframe before it: the laptop's clips (Sentinel's above all) often hold a
+     * single keyframe, at the start, so a tap ten seconds in went back to the start (Bastien, 27/12/2026).
+     */
     @Override
     public void seekTo(int pos) {
         if (prepared) {
-            player.seekTo(pos);
+            player.seekTo(pos, MediaPlayer.SEEK_CLOSEST);
         }
     }
 

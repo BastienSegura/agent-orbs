@@ -396,7 +396,7 @@ Start with the top lessons. They are the expensive part: each one cost hours or 
 
 - **You get:** files the agents sent, in the chat and on an Artifacts screen (by day, then by orb), with a strip of the newest on the home screen. Viewers: images to zoom, audio and video streamed (videos loop), PDFs page by page with pinch to 5x, text with Markdown formatted. Open with, Share, and Copy name, which copies the name, the orb, the day and where the computer keeps the file, so any agent can open it from a paste.
 - **How:** files download by themselves (up to 100 MB). Previews are kept in memory, so cards don't flicker on redraw. A small read-only provider shares files from the app's cache.
-- **Traps:** PDFs exhausted memory until pages were drawn only as they scroll into view; two downloads of the same file corrupted it, so there is one download per file.
+- **Traps:** PDFs exhausted memory until pages were drawn only as they scroll into view; two downloads of the same file corrupted it, so there is one download per file. A tap on a video's timeline went back to its start: Android seeks to the keyframe before the point by default, and the computer's clips (Sentinel's 15-second ones) hold a single keyframe, at the start. The video now seeks to the exact moment (`SEEK_CLOSEST`, Orbs 0.81).
 - **Code:** `android/app/src/main/java/dev/agentorbs/phone/ArtifactsActivity.java`, `ArtifactActivity.java`, `Gallery.java`, `ZoomPages.java`, `ZoomImageView.java`, `FilesProvider.java`, `app/agent_orbs/artifacts.py`.
 
 ### Android: the floating orb
