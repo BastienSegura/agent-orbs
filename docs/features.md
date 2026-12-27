@@ -39,6 +39,20 @@ Start with the top lessons. They are the expensive part: each one cost hours or 
 - **Traps:** ready must wait for the audio (lesson 6).
 - **Code:** `app/agent_orbs/orb.py`, `app/agent_orbs/look.py`, [look.md](look.md).
 
+### Grey while working
+
+- **You get:** while its agent works, an orb turns grey and only its circling arc keeps the orb's colour. So across a row of orbs, colour means "something for you here" and grey means "still busy".
+- **Why:** with several sessions running, the user wanted to see at once which ones had answered, without reading the arcs or hovering.
+- **How:** the orb eases each of its four colours toward its own lightness over about 0.6 s; a world's image is drained the same way, its transparency kept. It follows the agent's own working flag, not the orb's working look: waiting on the user and voicing the answer already count as done, so the orb is in colour before the chime. On by default; the menu's Grey while working, or `greyWorking` in the settings call, turns it off for every orb.
+- **Code:** `app/agent_orbs/orb.py`, `app/agent_orbs/look.py` (`desaturate`, `greyed`).
+
+### Names under the orbs
+
+- **You get:** Show names keeps each orb's name in a small white pill under it, all the time, not only on the hover card.
+- **Why:** with many orbs the user wanted to know which is which without hovering each one.
+- **How:** a small click-through window per orb that follows it, fades with the orb's transparency, and steps aside while the orb's card shows, since the card carries the name. Off by default; the menu's Show names, or `names` in the settings call, for every orb at once.
+- **Code:** `app/agent_orbs/orb.py` (`NameTag`), `app/agent_orbs/app.py`.
+
 ### Waiting on you
 
 - **You get:** when the agent asks a question, wants a plan approved or needs a permission, the orb chimes even mid-turn. A click speaks the question with its choices, the plan, or what needs approval. The card says "Waiting for you".
@@ -78,7 +92,7 @@ Start with the top lessons. They are the expensive part: each one cost hours or 
 
 ### Per-orb settings and the menu
 
-- **You get:** a right-click menu per orb: type reply, size, transparency (0 to 80 %; solid again under the mouse and while listening), keep card, auto speak, radio, cave, light voice, rename, change colour, open session (brings its terminal or app forward), remove orb, clear notes, cancel dictation, theme, palette, chime, voice profile, hide from screen sharing, wake page, quit. Each orb's settings are kept across restarts.
+- **You get:** a right-click menu per orb: type reply, size, transparency (0 to 80 %; solid again under the mouse and while listening), keep card, auto speak, radio, cave, light voice, rename, change colour, open session (brings its terminal or app forward), remove orb, clear notes, cancel dictation, theme, palette, chime, voice profile, show names, grey while working, hide from screen sharing, wake page, quit. Each orb's settings are kept across restarts.
 - **Why:** some orbs matter more than others; one may speak by itself, another stay faint.
 - **How:** settings are saved in the app's state, and every one is also reachable by HTTP (see "Settings by voice").
 - **Code:** `app/agent_orbs/app.py`, `app/agent_orbs/store.py`.
@@ -263,7 +277,7 @@ Start with the top lessons. They are the expensive part: each one cost hours or 
 
 - **You get:** "cave at 40", "make it smaller", "a British voice": the agent changes the orb at once, with no menu.
 - **Why:** the user works by voice and doesn't touch menus. Every setting must be reachable by the agent and apply live.
-- **How:** `GET` and `POST /api/orbs/<id>/settings` on the computer, with any of `fx` (radio, cave), `light`, `voice`, `autospeak`, `size`, `transparency`, `keepCard`, `colour`, `look`, `name`. The answer says what was applied, what was refused, and the settings now. Each orb session is told its own id and the exact call. A sleeping orb takes `fx`, `light` and `autospeak`; the rest needs it awake.
+- **How:** `GET` and `POST /api/orbs/<id>/settings` on the computer, with any of `fx` (radio, cave), `light`, `voice`, `autospeak`, `size`, `transparency`, `keepCard`, `colour`, `look`, `name`, and for every orb at once `names` and `greyWorking`. The answer says what was applied, what was refused, and the settings now. Each orb session is told its own id and the exact call. A sleeping orb takes `fx`, `light` and `autospeak`; the rest needs it awake.
 - **Traps:** a call from this computer is trusted only when it reaches `127.0.0.1` directly, not through the private-network proxy, which always adds forwarding headers even when a caller forges the host name.
 - **Code:** `app/agent_orbs/app.py`, `app/agent_orbs/phone.py`, `app/agent_orbs/bridge/common.py`.
 
