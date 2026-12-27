@@ -179,7 +179,7 @@ class Manager(QObject):
         self.dying: list[Orb] = []
         self.tags: dict[str, OrbBar] = {}  # per orb, what sits under it: its name, or the bar
         self._bar_until: dict[str, float] = {}  # per orb: its hover bar stays until then (crossing to it)
-        self._bar_peaks: dict[int, list[float]] = {}  # a playing voice's waves, by voice id
+        self._bar_blocks: dict[int, np.ndarray] = {}  # a playing voice's loudness, block by block, by voice id
         self.audio: dict[str, dict[str, np.ndarray]] = {}
         self._after_wake: dict[str, tuple[list[str], float]] = {}  # messages for sleeping orbs, sent once awake
         self._relays: dict[str, dict] = {}  # sleeping orb -> its message, being passed on by an awake orb's bridge
@@ -388,8 +388,7 @@ class Manager(QObject):
             state["can_talk"] = self.dictation is None
         elif mode == "playing":
             voice = self.voices[sid]
-            state["peaks"] = self._peaks_of(voice)
-            state["progress"] = float(getattr(voice, "progress", 0.0))
+            state["levels"] = self._play_levels(voice)
             state["paused"] = bool(getattr(voice, "paused", False))
             state["can_talk"] = self.dictation is None
         elif mode in ("recording", "transcribing"):
@@ -398,17 +397,27 @@ class Manager(QObject):
             state["can_queue"] = session is not None and self._keeps_notes(session)
         return state
 
-    def _peaks_of(self, voice) -> list[float]:
-        peaks = self._bar_peaks.get(voice.id) if hasattr(voice, "id") else None
-        if peaks is None:
-            samples = getattr(voice, "samples", None)
-            shape = voice_shape(samples, 1, bars=48) if samples is not None else {}
-            peaks = [max(0.12, v / 100) ** 0.8 for v in shape.get("peaks", [])]
-            if len(self._bar_peaks) > 20:
-                self._bar_peaks.clear()
-            if hasattr(voice, "id"):
-                self._bar_peaks[voice.id] = peaks
-        return peaks
+    PLAY_BLOCK_S = 0.05
+
+    def _play_levels(self, voice) -> list[float]:
+        """The answer as it is heard, block by block up to where it is: live waves, drawn as my own voice is,
+        not the whole answer laid out (Bastien, 27/12/2026)."""
+        samples = getattr(voice, "samples", None)
+        if samples is None:
+            return []
+        per = max(1, int(SPEECH_RATE * self.PLAY_BLOCK_S))
+        key = getattr(voice, "id", id(voice))
+        blocks = self._bar_blocks.get(key)
+        if blocks is None:
+            a = np.asarray(samples, dtype=np.float32)
+            n = len(a) // per
+            blocks = np.sqrt(np.mean(a[:n * per].reshape(n, per) ** 2, axis=1)) if n else np.zeros(0, np.float32)
+            if len(self._bar_blocks) > 20:
+                self._bar_blocks.clear()
+            self._bar_blocks[key] = blocks
+        at = int(getattr(voice, "pos", 0)) // per
+        top = max(0.03, float(blocks.max()) if len(blocks) else 0.0)
+        return [max(0.1, min(1.0, float(v) / top)) ** 0.8 for v in blocks[max(0, at - 80):at]]
 
     def _mic_levels(self) -> list[float]:
         """My voice, block by block, as the bar draws it: against the loudest of the last few seconds."""
@@ -420,8 +429,8 @@ class Manager(QObject):
         top = max([0.03, *levels[-60:]])
         return [max(0.1, min(1.0, v / top)) ** 0.8 for v in levels]
 
-    def bar_action(self, sid: str, name: str, fraction: float | None = None) -> None:
-        """A button of an orb's bar: play, pause, mic, cancel, queue, send, or the waves (move there)."""
+    def bar_action(self, sid: str, name: str) -> None:
+        """A button of an orb's bar: play, pause, mic, cancel, queue or send."""
         orb = self.orbs.get(sid)
         if orb is None:
             return
@@ -431,11 +440,6 @@ class Manager(QObject):
                 self.toggle_pause(sid)
             else:
                 self._play_or_stop(orb, delay_ms=0)
-        elif name == "wave" and sid in self.voices and fraction is not None:
-            voice = self.voices[sid]
-            seek = getattr(self.player, "seek", None)
-            if seek is not None:
-                seek(voice, fraction)
         elif name == "mic" and d is None:
             self.begin_dictation(orb)
         elif d is not None and d.sid == sid:

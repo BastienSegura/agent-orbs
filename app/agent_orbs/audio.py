@@ -104,11 +104,6 @@ class Player:
         with self._lock:
             voice.paused = bool(paused) and not voice.done
 
-    def seek(self, voice: Voice, fraction: float) -> None:
-        """Move a voice to this share of its length (the bar's waves, clicked)."""
-        with self._lock:
-            voice.pos = int(max(0.0, min(0.999, fraction)) * len(voice.samples))
-
     def is_playing(self, voice: Voice | None) -> bool:
         return voice is not None and not voice.done
 

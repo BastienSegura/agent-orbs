@@ -1,5 +1,5 @@
-"""The bar under an orb (Bastien, 27/12/2026): play, name and microphone on hover; the answer's waves while it
-plays, with pause and a click to move; my voice's waves while I talk, with cancel, Queue and send."""
+"""The bar under an orb (Bastien, 27/12/2026): play, name and microphone on hover; the answer's live waves while
+it plays, with pause; my voice's waves while I talk, with cancel, Queue and send."""
 
 import json
 
@@ -147,11 +147,11 @@ def test_the_bar_draws_every_mode(manager):
     flush()
     orb = manager.orbs["d1"]
     bar = OrbBar(manager, orb)
-    hits = {"name": set(), "hover": {"play", "mic"}, "playing": {"pause", "wave", "mic"},
+    hits = {"name": set(), "hover": {"play", "mic"}, "playing": {"pause", "mic"},
             "recording": {"cancel", "queue", "send"}, "transcribing": set()}
     for mode in OrbBar.MODES:
         state = {"title": "Agent orbs", "accent": manager._bar_accent(orb), "can_play": True, "fresh": True,
-                 "peaks": [0.3, 0.8, 0.5], "progress": 0.4, "levels": [0.2, 0.9, 0.4]}
+                 "levels": [0.2, 0.9, 0.4]}
         for _ in range(5):
             bar.tick(0.1, mode, state)
         image = bar.grab()  # drawn, its buttons where a click finds them
@@ -160,7 +160,7 @@ def test_the_bar_draws_every_mode(manager):
     bar.close()
 
 
-def test_pause_holds_the_voice_and_seek_moves_it():
+def test_pause_holds_the_voice():
     p = audio.Player(wake=0.0)
     voice = audio.Voice(np.ones(1000, dtype=np.float32), 1.0, "x")
     p._voices.append(voice)
@@ -170,8 +170,6 @@ def test_pause_holds_the_voice_and_seek_moves_it():
     p.pause(voice, True)
     p._callback(out, 100, None, None)
     assert voice.pos == 100
-    p.seek(voice, 0.5)
-    assert voice.pos == 500
     p.fade_out(voice)  # paused: it simply ends
     p._callback(out, 100, None, None)
     assert voice.done and voice not in p._voices
@@ -257,3 +255,17 @@ def test_the_bar_keeps_one_size_in_every_state(manager):
     assert len(set(sizes.values())) == 1  # no jump when play starts, nor when I talk
     assert bar._target("name", "Steve")[0] < OrbBar.BAR_FIXED_W  # the name alone stays small
     bar.close()
+
+
+def test_the_waves_while_an_answer_plays_are_live(manager):
+    """Only what has been heard, newest at the right: not the whole answer laid out (27/12/2026)."""
+    from agent_orbs.speech import RATE
+
+    voice = audio.Voice(np.concatenate([np.full(RATE, 0.5), np.full(RATE, 0.05)]).astype(np.float32), 1.0, "x")
+    assert manager._play_levels(voice) == []  # nothing heard yet
+    voice.pos = RATE // 2
+    levels = manager._play_levels(voice)
+    assert len(levels) == 10 and levels[-1] == 1.0  # half a second: ten blocks, all loud
+    voice.pos = 2 * RATE
+    levels = manager._play_levels(voice)
+    assert len(levels) == 40 and levels[-1] < 0.2 < levels[0]  # the quiet second at the right, newest

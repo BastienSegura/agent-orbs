@@ -920,9 +920,9 @@ def _icon(p: QPainter, kind: str, c: QPointF, s: float, colour: QColor) -> None:
 
 class OrbBar(QWidget):
     """What sits under an orb (Bastien, 27/12/2026, from the phone app): its name while names are shown;
-    on hover a bar with play, the name and the microphone; while an answer plays, its waves in the orb's
-    colour (heard part full, a dot where it is; click to move); while I talk, my voice's waves in grey with
-    cancel, Queue (kept for my next prompt) and send. It never takes the keyboard."""
+    on hover a bar with play, the name and the microphone; while an answer plays, its voice's live waves in
+    the orb's colour, with pause and the microphone; while I talk, my voice's live waves in grey with cancel,
+    Queue (kept for my next prompt) and send. It never takes the keyboard."""
 
     SHADOW = 10  # room around the pill for its shadow
     GAP = 6.0
@@ -931,7 +931,7 @@ class OrbBar(QWidget):
     PAD = 5.0  # a bar's edge to its buttons
     BTN_R = 12.0
     MAX_NAME = 150.0
-    BAR_FIXED_W = 220.0  # every state of the bar the same size: no jump when play starts (27/12/2026)
+    BAR_FIXED_W = 168.0  # every state the same size, no jump when play starts; short: live waves only (27/12/2026)
     BAR_W, BAR_GAP = 2.4, 1.7
     INK = QColor("#1d1d1f")
     SOFT = QColor("#EEEFF2")
@@ -1072,11 +1072,7 @@ class OrbBar(QWidget):
         pressed, self.pressed_on = self.pressed_on, None
         if hit is None or hit != pressed:
             return
-        fraction = None
-        if hit == "wave":
-            rect = self.hits["wave"]
-            fraction = (event.position().x() - rect.left()) / max(1.0, rect.width())
-        self.manager.bar_action(self.orb.sid, hit, fraction)
+        self.manager.bar_action(self.orb.sid, hit)
 
     # drawing ---------------------------------------------------------------
     def _pill(self, p: QPainter, box: QRectF) -> None:
@@ -1106,25 +1102,21 @@ class OrbBar(QWidget):
         _icon(p, kind, c + (QPointF(r * 0.04, 0) if kind == "play" else QPointF(0, 0)), r * 1.05, ink)
         p.restore()
 
-    def _bars(self, p: QPainter, rect: QRectF, values: list[float], colour: QColor, rest: QColor | None = None,
-              upto: float = 1.0, dot: bool = False, fade_left: bool = False) -> None:
+    def _waves(self, p: QPainter, rect: QRectF, levels: list[float], colour: QColor) -> None:
+        """Live waves: the newest block at the right, older ones fading to the left."""
         step = self.BAR_W + self.BAR_GAP
-        n = len(values)
-        if not n:
-            return
-        x0 = rect.right() - (n * step - self.BAR_GAP) if fade_left else rect.left()
+        n = max(1, int((rect.width() + self.BAR_GAP) // step))
+        recent = list(levels)[-n:]
+        values = [0.0] * (n - len(recent)) + recent
+        x0 = rect.right() - (n * step - self.BAR_GAP)
         mid = rect.center().y()
         p.setPen(Qt.PenStyle.NoPen)
         for i, v in enumerate(values):
             h = max(self.BAR_W, min(1.0, v) * rect.height())
-            c = QColor(colour if rest is None or (i + 0.5) / n <= upto else rest)
-            if fade_left:
-                c.setAlphaF(c.alphaF() * (0.35 + 0.65 * (i / max(1, n - 1)) ** 0.6))
+            c = QColor(colour)
+            c.setAlphaF(c.alphaF() * (0.35 + 0.65 * (i / max(1, n - 1)) ** 0.6))
             p.setBrush(c)
             p.drawRoundedRect(QRectF(x0 + i * step, mid - h / 2, self.BAR_W, h), self.BAR_W / 2, self.BAR_W / 2)
-        if dot:
-            p.setBrush(colour)
-            p.drawEllipse(QPointF(x0 + max(0.0, min(1.0, upto)) * (n * step - self.BAR_GAP), mid), 4.2, 4.2)
 
     def paintEvent(self, _event) -> None:
         if self.mode is None or not self.text:
@@ -1170,14 +1162,12 @@ class OrbBar(QWidget):
             self._button(p, "pause", left, "play" if paused else "pause", accent, QColor("white"))
             # the microphone: the answer stops and I answer at once, without hearing it all (27/12/2026)
             self._button(p, "mic", right, "mic", self.SOFT, self.INK, enabled=bool(st.get("can_talk", True)))
-            area = QRectF(left.x() + r + 10, box.top() + 9, right.x() - r - 8 - (left.x() + r + 10), box.height() - 18)
-            peaks = list(st.get("peaks") or [])
-            if peaks:
-                n = max(1, int((area.width() + self.BAR_GAP) // (self.BAR_W + self.BAR_GAP)))
-                values = [peaks[min(len(peaks) - 1, int(i * len(peaks) / n))] for i in range(n)]
-                self._bars(p, area, values, accent, rest=look.mix(accent, QColor("white"), 0.68),
-                           upto=float(st.get("progress", 0.0)), dot=True)
-                self.hits["wave"] = area.adjusted(0, -8, 0, 8)
+            # its voice as it is heard, not the whole answer laid out (27/12/2026)
+            area = QRectF(left.x() + r + 8, box.top() + 9, right.x() - r - 8 - (left.x() + r + 8), box.height() - 18)
+            colour = QColor(accent)
+            if paused:
+                colour.setAlphaF(0.45)
+            self._waves(p, area, list(st.get("levels") or []), colour)
         else:  # recording, transcribing
             live = self.mode == "recording"
             self._button(p, "cancel", left, "close", self.SOFT, self.INK, enabled=live)
@@ -1196,11 +1186,8 @@ class OrbBar(QWidget):
             if can_queue:
                 self.hits["queue"] = queue.adjusted(-4, 4, 4, -4)
             area = QRectF(left.x() + r + 8, box.top() + 9, queue.left() - 8 - (left.x() + r + 8), box.height() - 18)
-            n = max(1, int((area.width() + self.BAR_GAP) // (self.BAR_W + self.BAR_GAP)))
-            levels = list(st.get("levels") or [])[-n:]
-            values = [0.0] * (n - len(levels)) + levels
             colour = QColor(self.GRAPHITE)
             if not live:
                 colour.setAlphaF(0.45)
-            self._bars(p, area, values, colour, fade_left=True)
+            self._waves(p, area, list(st.get("levels") or []), colour)
         p.end()

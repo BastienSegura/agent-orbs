@@ -60,6 +60,8 @@ def manager(monkeypatch):
         for f in folder.glob("*.json"):
             f.unlink()
     paths.APP_STATE.unlink(missing_ok=True)
+    for f in paths.VOICE_CACHE.glob("*.npy"):  # an earlier test's rendered answer would play without a render
+        f.unlink()
     monkeypatch.setattr(orbs_app, "Player", FakePlayer)
     monkeypatch.setattr(orbs_app, "Speaker", FakeSpeaker)
     m = orbs_app.Manager()
@@ -224,10 +226,13 @@ def test_auto_speak_plays_a_new_answer_and_keeps_the_card(manager):
     write_session("auto", working=False)
     manager._poll()
     manager.state.set("auto", autospeak=True, linger=10)
+    timer = []  # the timer after the chime, held: on a busy machine it could fire within the flush
+    manager._auto_start = lambda sid, key: timer.append((sid, key))
     write_session("auto", working=False, replyId="t3", spoken={"turnId": "t3", "text": "Done, sir."})
     manager._poll()
     flush()
     assert manager.orbs["auto"].mode == "ready" and "chime" in manager.player.played
+    del manager._auto_start
     manager._auto_start("auto", "t3")  # what the timer does after the chime
     assert "auto" in manager.voices and "auto" in manager.auto_playing
     assert manager.state.get("auto")["heard"] == "t3"
