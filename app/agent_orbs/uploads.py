@@ -59,6 +59,54 @@ def save(sid: str, read: Callable[[int], bytes], length: int, name: str) -> Path
     return path
 
 
+def orientation(path: Path) -> int:
+    """A JPEG's EXIF Orientation (1-8: how to turn its pixels to stand upright), 0 if it has none. Phone
+    cameras store a portrait photo's pixels sideways with this tag (6 for the usual hold), and whatever
+    shrinks or previews it must turn it."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(256 * 1024)
+    except OSError:
+        return 0
+    if data[:2] != b"\xff\xd8":
+        return 0
+    i = 2
+    while i + 4 <= len(data) and data[i] == 0xFF:
+        marker, length = data[i + 1], int.from_bytes(data[i + 2:i + 4], "big")
+        if marker == 0xE1 and data[i + 4:i + 10] == b"Exif\0\0":
+            tiff = data[i + 10:i + 2 + length]
+            order = "little" if tiff[:2] == b"II" else "big"
+            ifd = int.from_bytes(tiff[4:8], order)
+            count = int.from_bytes(tiff[ifd:ifd + 2], order)
+            for k in range(count):
+                entry = tiff[ifd + 2 + 12 * k:ifd + 14 + 12 * k]
+                if len(entry) == 12 and int.from_bytes(entry[:2], order) == 0x0112:
+                    value = int.from_bytes(entry[8:10], order)
+                    return value if 1 <= value <= 8 else 0
+            return 0
+        if marker == 0xDA:  # the picture itself: no tag before it
+            return 0
+        i += 2 + length
+    return 0
+
+
+def sent_file(sid: str, name: str, at_ms: int) -> Path | None:
+    """The file the phone sent this orb under that name, the one saved closest to at_ms (the phone's time
+    of sending), within a day; None if none."""
+    folder = paths.ATTACHMENTS / sid
+    suffix = "-" + safe_name(name)
+    best, gap = None, 86400.0
+    try:
+        candidates = [p for p in folder.iterdir() if p.name.endswith(suffix) and p.is_file()]
+    except OSError:
+        return None
+    for path in candidates:
+        off = abs(path.stat().st_mtime - at_ms / 1000)
+        if off < gap:
+            best, gap = path, off
+    return best
+
+
 def ffmpeg() -> str | None:
     named = os.environ.get("AGENT_ORBS_FFMPEG", "")
     if named and Path(named).exists():

@@ -129,9 +129,11 @@ class Artifacts:
         if cached.is_file():
             return cached.read_bytes()
         from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt
-        from PySide6.QtGui import QImage
+        from PySide6.QtGui import QImageReader
 
-        image = QImage(str(meta["path"]))
+        reader = QImageReader(str(meta["path"]))
+        reader.setAutoTransform(True)  # a phone photo's pixels lie sideways: its EXIF tag turns them upright
+        image = reader.read()
         if image.isNull():
             return None
         small = image.scaled(THUMB_PX, THUMB_PX, Qt.AspectRatioMode.KeepAspectRatioByExpanding,

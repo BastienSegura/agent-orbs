@@ -756,6 +756,33 @@ def test_any_file_from_the_phone_waits_for_the_next_prompt_under_its_name(server
     assert Path(note["path"]).read_bytes() == b"hello, orb"
 
 
+def _jpeg_with_orientation(value):
+    """A tiny JPEG head with an EXIF Orientation tag, as a phone camera writes it (little-endian TIFF)."""
+    import struct
+
+    tiff = b"II*\0" + struct.pack("<I", 8) + struct.pack("<H", 1) + struct.pack("<HHIHH", 0x0112, 3, 1, value, 0) \
+        + struct.pack("<I", 0)
+    app1 = b"Exif\0\0" + tiff
+    return b"\xff\xd8\xff\xe1" + struct.pack(">H", len(app1) + 2) + app1 + b"\xff\xda\0\x02 rest"
+
+
+def test_the_phone_learns_how_a_sent_photo_stands_upright(server, manager):
+    from agent_orbs import uploads
+
+    write_session("t1", working=False, notes=True)
+    manager._poll()
+    token = paired(server)
+    sent_at = int(time.time() * 1000)
+    status, _body, _ = ask(server, "POST", "/api/orbs/t1/file?name=20270101_210552.jpg", _jpeg_with_orientation(6),
+                           token=token, kind="image/jpeg")
+    assert status == 200
+    status, body, _ = ask(server, "GET", f"/api/orbs/t1/turn?name=20270101_210552.jpg&at={sent_at}", token=token)
+    assert status == 200 and json.loads(body) == {"orientation": 6}
+    status, body, _ = ask(server, "GET", f"/api/orbs/t1/turn?name=other.jpg&at={sent_at}", token=token)
+    assert json.loads(body) == {"orientation": 0}
+    assert uploads.orientation(Path(__file__)) == 0
+
+
 def test_a_video_comes_with_its_frames_and_what_is_said_in_it(tmp_path):
     from agent_orbs import uploads
 

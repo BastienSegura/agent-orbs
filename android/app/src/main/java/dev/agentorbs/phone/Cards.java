@@ -905,7 +905,9 @@ final class Cards {
                 BitmapFactory.Options bounds = new BitmapFactory.Options();
                 bounds.inJustDecodeBounds = true;
                 BitmapFactory.decodeFile(file.getPath(), bounds);
-                String view = keepView(c, file, bounds, at); // to look at it full size while you talk about it
+                int turn = orientation(file); // a camera's portrait photo lies sideways, with a tag saying so
+                extra.put("turned", turn); // its previews are made upright: nothing to repair later
+                String view = keepView(c, file, bounds, at, turn); // to look at it full size while you talk about it
                 if (!view.isEmpty()) {
                     extra.put("view", view);
                 }
@@ -914,7 +916,7 @@ final class Cards {
                 while (Math.max(bounds.outWidth, bounds.outHeight) / opts.inSampleSize > 640) {
                     opts.inSampleSize *= 2;
                 }
-                bitmap = BitmapFactory.decodeFile(file.getPath(), opts);
+                bitmap = upright(BitmapFactory.decodeFile(file.getPath(), opts), turn);
             } else if (mime.startsWith("video/")) {
                 android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
                 try {
@@ -948,14 +950,15 @@ final class Cards {
     }
 
     /** A picture as sent, up to 2400 pixels (a phone's screenshot whole): files/views/<at>.jpg, the last 60. */
-    private static String keepView(android.content.Context c, File file, BitmapFactory.Options bounds, long at) {
+    private static String keepView(android.content.Context c, File file, BitmapFactory.Options bounds, long at,
+                                   int turn) {
         try {
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inSampleSize = 1;
             while (Math.max(bounds.outWidth, bounds.outHeight) / opts.inSampleSize > 2400) {
                 opts.inSampleSize *= 2;
             }
-            Bitmap bitmap = BitmapFactory.decodeFile(file.getPath(), opts);
+            Bitmap bitmap = upright(BitmapFactory.decodeFile(file.getPath(), opts), turn);
             if (bitmap == null) {
                 return "";
             }
@@ -971,6 +974,117 @@ final class Cards {
             return out.getPath();
         } catch (Throwable e) {
             return "";
+        }
+    }
+
+    /** A picture's EXIF orientation (1-8), 0 if it has none or can't be read. */
+    static int orientation(File file) {
+        try {
+            return new android.media.ExifInterface(file.getPath()).getAttributeInt(
+                    android.media.ExifInterface.TAG_ORIENTATION, 0);
+        } catch (Throwable e) {
+            return 0;
+        }
+    }
+
+    /**
+     * The picture turned as its EXIF orientation says, so it stands upright: BitmapFactory ignores the tag,
+     * and a preview re-encoded from it loses the tag, so the turn must be made in its pixels.
+     */
+    static Bitmap upright(Bitmap b, int orientation) {
+        if (b == null || orientation <= 1 || orientation > 8) {
+            return b;
+        }
+        android.graphics.Matrix m = new android.graphics.Matrix();
+        switch (orientation) {
+            case 2: m.setScale(-1, 1); break; // mirrored
+            case 3: m.setRotate(180); break;
+            case 4: m.setScale(1, -1); break; // flipped
+            case 5: m.setRotate(90); m.postScale(-1, 1); break; // transposed
+            case 6: m.setRotate(90); break; // a phone held upright
+            case 7: m.setRotate(-90); m.postScale(-1, 1); break; // transversed
+            default: m.setRotate(-90); break; // 8
+        }
+        try {
+            Bitmap turned = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
+            if (turned != b) {
+                b.recycle();
+            }
+            return turned;
+        } catch (Throwable e) { // short of memory: sideways rather than nothing
+            return b;
+        }
+    }
+
+    /**
+     * Photos sent before 0.83 kept previews made without the camera's tag, so a portrait photo shows sideways.
+     * The laptop still has each as sent: it says how each stands, and its previews here are turned once, in
+     * place. Blocking: on a worker. True if a preview changed (the chat should redraw).
+     */
+    static boolean turnOld(android.content.Context c, String orbId) {
+        boolean changed = false;
+        for (JSONObject m : Sent.list(c, orbId)) {
+            boolean picture = "photo".equals(m.optString("kind")) || m.optString("mime").startsWith("image/");
+            if (!picture || m.has("turned") || m.optString("result").isEmpty()) {
+                continue; // not a picture, already upright, or still on its way (its preview is made upright)
+            }
+            String thumb = m.optString("thumb");
+            String view = m.optString("view");
+            boolean any = !thumb.isEmpty() && new File(thumb).isFile() || !view.isEmpty() && new File(view).isFile();
+            int turn = 0;
+            if (any) {
+                try {
+                    Api.Reply reply = Api.call(c, "GET", "/api/orbs/" + Api.enc(orbId) + "/turn?name="
+                            + Api.enc(m.optString("name")) + "&at=" + m.optLong("at"), null, null, 15_000);
+                    if (reply.status != 200) {
+                        return changed; // a laptop without this yet, or away: another time
+                    }
+                    turn = reply.json().optInt("orientation", 0);
+                } catch (Exception e) {
+                    return changed; // unreachable: another time
+                }
+                if (turn > 1) {
+                    for (String path : new String[]{thumb, view}) {
+                        if (!path.isEmpty() && turnFile(path, turn)) {
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            Sent.put(c, orbId, m.optLong("at"), "turned", turn);
+        }
+        return changed;
+    }
+
+    /** A kept preview turned upright in place, and forgotten by the memory cache. */
+    private static boolean turnFile(String path, int turn) {
+        File file = new File(path);
+        if (!file.isFile()) {
+            return false;
+        }
+        try {
+            Bitmap bitmap = upright(BitmapFactory.decodeFile(path), turn);
+            if (bitmap == null) {
+                return false;
+            }
+            File next = new File(path + ".turning");
+            try (java.io.FileOutputStream stream = new java.io.FileOutputStream(next)) {
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 88, stream);
+            }
+            bitmap.recycle();
+            if (!next.renameTo(file)) {
+                //noinspection ResultOfMethodCallIgnored
+                next.delete();
+                return false;
+            }
+            for (String key : KEPT.snapshot().keySet()) {
+                if (key.equals(path) || key.startsWith(path + "@")) {
+                    KEPT.remove(key);
+                }
+            }
+            return true;
+        } catch (Throwable e) {
+            return false;
         }
     }
 

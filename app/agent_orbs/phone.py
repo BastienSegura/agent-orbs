@@ -519,6 +519,13 @@ def _handler(server: PhoneServer) -> type[BaseHTTPRequestHandler]:
                 shown = items[-limit:] if 0 < limit < len(items) else items
                 before = items[-limit - 1].get("at", 0) if 0 < limit < len(items) else 0
                 return self._json(200, {"items": shown, "total": len(items), "before": before})
+            match = re.fullmatch(r"/api/orbs/([^/]+)/turn", path)
+            if match:  # ?name=&at=: how a photo the phone sent stands upright (EXIF), for its previews made
+                # before 0.83, which lost the tag; 0 when no such file is kept
+                query = dict(p.split("=", 1) for p in (self.path.split("?", 1)[1] if "?" in self.path else "").split("&") if "=" in p)
+                at = int(query["at"]) if query.get("at", "").isdigit() else 0
+                found = uploads.sent_file(unquote(match.group(1)), unquote(query.get("name", "")), at)
+                return self._json(200, {"orientation": uploads.orientation(found) if found else 0})
             match = re.fullmatch(r"/api/orbs/([^/]+)/settings", path)
             if match:  # what an agent changes for me by voice: see POST below
                 return self._json(200, server.call(manager.orb_settings, unquote(match.group(1))))

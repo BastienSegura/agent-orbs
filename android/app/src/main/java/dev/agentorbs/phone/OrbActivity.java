@@ -83,6 +83,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
     private static final ExecutorService AHEAD = Executors.newSingleThreadExecutor(); // voices fetched ahead, beside the polling
     // what you send goes on even if you close the chat at once (the chat's own pool stops with it)
     private static final ExecutorService SENDS = Tasks.SENDS;
+    private static final ExecutorService TURNS = Executors.newSingleThreadExecutor();
     protected Audio audio;
     protected String id;
     private Orb orb;
@@ -273,6 +274,7 @@ public class OrbActivity extends Activity implements Audio.Listener {
         WatchService.chatOpen = id;
         poll(++chain);
         tick();
+        turnOldPhotos();
         WatchService.refreshFloats(this); // back from the permission screen: the orb can float now
         if (!(this instanceof PanelActivity)) {
             WatchService.appInFront(this, true);
@@ -2152,6 +2154,9 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 if (extra.has("view")) { // a tap on its card shows it full size
                     Sent.put(app, orbId, at, "view", extra.optString("view"));
                 }
+                if (extra.has("turned")) { // its previews stand upright already
+                    Sent.put(app, orbId, at, "turned", extra.optInt("turned"));
+                }
                 ui.post(() -> {
                     shown = "";
                     redraw();
@@ -2174,6 +2179,22 @@ public class OrbActivity extends Activity implements Audio.Listener {
                 shown = "";
                 redraw();
             });
+        });
+    }
+
+    /** Photos sent before 0.83 showed sideways: their previews are turned upright once, then the chat redraws. */
+    private void turnOldPhotos() {
+        android.content.Context app = getApplicationContext();
+        String orbId = id;
+        Tasks.run(TURNS, () -> { // its own worker: an unreachable laptop holds up nothing else
+            if (Cards.turnOld(app, orbId)) {
+                ui.post(() -> {
+                    if (!isDestroyed() && orbId.equals(id)) {
+                        shown = "";
+                        redraw();
+                    }
+                });
+            }
         });
     }
 
